@@ -1,0 +1,30 @@
+name: Bug report / Помилка
+description: Report something that is not working in PlanUI
+title: "[Bug] "
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce / Кроки відтворення
+      description: What screen did you open and what did you select? Please use sample data.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior / Очікуваний і фактичний результат
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment / Середовище
+      description: Browser and version, operating system, and browser tab or installed PWA.
+      placeholder: Safari on iOS, installed PWA
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or additional details / Скриншоти або деталі
+      description: Remove personal information before attaching a screenshot. Use fictional data if you need to share an example backup.

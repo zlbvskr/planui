@@ -1,141 +1,99 @@
-[English](README.md) | [Українська](README.uk.md)
+[English](README.md) · [Українська](README.uk.md)
 
 # PlanUI
 
-**Your day, projects, goals, life balance, and wishlist — in one fast, offline-first PWA that never leaves your device.**
+**An open-source personal planner for your day, projects, and long-term goals.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
-[![Deploy to GitHub Pages](https://github.com/YOUR_GITHUB_USERNAME/planui/actions/workflows/deploy.yml/badge.svg)](https://github.com/YOUR_GITHUB_USERNAME/planui/actions/workflows/deploy.yml)
-[![PWA Ready](https://img.shields.io/badge/PWA-Offline--First-black.svg)](https://YOUR_GITHUB_USERNAME.github.io/planui/)
+Block out time on a daily timeline, add work shifts to your calendar, and keep project tasks in the same place. PlanUI runs in your browser without an account or an application server. You can install it as a progressive web app (PWA) and use it offline after the first successful online load.
 
-**Live Demo:** https://YOUR_GITHUB_USERNAME.github.io/planui/
+[Open PlanUI](https://zlbvskr.github.io/planui/) · [Quick start](#quick-start) · [Report an issue](https://github.com/zlbvskr/planui/issues/new/choose)
 
----
-
-## What Is PlanUI?
-
-PlanUI is a free, open-source Progressive Web App (PWA) personal planner built for speed and one-handed mobile ergonomics. There are **no accounts, no servers, no analytics, and no tracking** — all your plans, tasks, and notes are stored locally in your browser and never transmitted anywhere.
-
----
-
-## Features & Why PlanUI
-
-### Core Planning Workspace
-- **Day** — Continuous multi-day timeline with drag-and-drop task scheduling, duration resizing, quick jump to date/time, current-time indicator, swipeable week strip, and a 3-detent **Ready** drawer for unscheduled tasks.
-- **Month** — Full calendar grid with all-day and timed events, an upcoming events drawer, customizable work shift templates, and fast shift painting (including overnight shifts and DST transition handling).
-- **Projects** — Organize work into color-coded folders, projects, stages, and tasks with automatic progress calculation (by tasks or custom numeric/boolean measures), Active / Completed / Archive views, and undo support.
-- **Goals** — Track goals over time on a horizontal timeline with pace indicators (ahead, on track, behind), linked to life areas and either manual measures or live folder progress.
-- **Balance** — Interactive animated **Wheel of Life** with 1–10 ratings per area, personal "what a 10 means to me" criteria, rating history, and Focus recommendations (*Focus on* / *Maintain*).
-- **Wishes** — Organize things and experiences you want into folders, track target prices and saved amounts, and move fulfilled items to Received.
-
-### Why People Choose PlanUI
-- **100% Private:** Zero servers, zero logins, zero telemetry, zero cookies.
-- **Instant & Offline-First:** Opens immediately and works seamlessly without an internet connection via Service Worker caching.
-- **Installable App:** Installs like a native app on iOS, Android, and desktop.
-- **Open Source (MIT):** Audit the code, fork it, or host your own copy in minutes.
-- **Tailored to Your Habits:**
-  - **Languages:** Ukrainian (`Українська`) and English (`English`).
-  - **Themes:** System, Light (`#FAF9F6`), and pure OLED Dark (`#000000`).
-  - **First Day of Week:** Monday, Sunday, or Saturday.
-  - **Time Format:** 24-hour or 12-hour (AM/PM).
-  - **Currency:** UAH (`₴`), USD (`$`), EUR (`€`), GBP (`£`), or PLN (`zł`).
-
----
-
-## How It Works
-
-PlanUI is a 100% client-side static web application hosted on **GitHub Pages** and deployed automatically via **GitHub Actions**.
-
-- **Primary Database:** Structured data (tasks, placements, projects, goals, life areas, balance ratings, shifts, events, wishes, and settings) is stored locally in **IndexedDB** via **Dexie** (`planui:db`).
-- **UI & Session State:** Preferences (theme, language, week start, time format, currency), navigation state, backup reminder timestamps, and cross-tab coordination use **`localStorage`** and **`sessionStorage`** with the **`planui:`** key prefix so keys never collide with other apps on `*.github.io`.
-- **No Cookies:** Cookies are never used, meaning no personal data is ever attached to HTTP requests.
-- **Persistent Storage:** On startup, PlanUI requests `navigator.storage.persist()` when supported by your browser to help protect local data from automatic eviction.
-
----
-
-## ⚠ Backups
-
-Because PlanUI stores everything exclusively on your device, **clearing browser site data, switching to another device or browser, or using Incognito/Private mode will result in data loss.**
-
-### How to Back Up & Restore
-1. Tap the **Gear icon** in the top-right corner to open **Settings**.
-2. Under **Data**, tap **Export** (or **Share** on mobile) to save a `planui-backup-YYYY-MM-DD.json` file.
-3. To restore on any device, open **Settings → Import**, select your `.json` file, review the record summary, and confirm replacement.
-
-**Best practices:**
-- Save a backup weekly to cloud storage (iCloud Drive, Google Drive, Dropbox) or a USB drive.
-- PlanUI tracks your last export date (`Last backup: N days ago`) and shows a gentle reminder banner if more than **7 days** have passed without an export.
-- Backup files are **language-independent** — you can export in Ukrainian and import in English (or vice versa), and older legacy backups migrate automatically.
-- **iOS users:** Always install PlanUI to your **Home Screen**. In a regular Safari tab, iOS WebKit may automatically purge site data after ~7 days without visits.
-
----
-
-## Install as a PWA
-
-- **iPhone / iPad (Safari):** Open the app → tap the **Share** button → select **Add to Home Screen**.
-- **Android (Chrome / Edge):** Tap the browser menu (⋮) → **Install app** or **Add to Home screen**.
-- **Desktop (Chrome / Edge):** Click the **Install** icon in the address bar.
-
----
-
-## Deploy Your Own Copy
-
-1. **Fork** this repository on GitHub (keep the repository name `planui`, or use any name — paths are relative).
-2. Go to **Settings → Pages**.
-3. Under **Build and deployment**, set **Source** to **GitHub Actions**.
-4. Push to `main` (or trigger **Deploy to GitHub Pages** manually in the **Actions** tab).
-
----
-
-## Local Development
-
-```bash
-npm install
-npm run dev
-```
-
-Build and preview the production bundle (Service Worker is enabled in production builds):
-
-```bash
-npm run build
-npm run preview
-```
-
----
-
-## Tech Stack
-
-- **UI:** React 19, TypeScript, Tailwind CSS v4
-- **Build & PWA:** Vite, `vite-plugin-pwa` (Workbox)
-- **Local Storage:** Dexie (IndexedDB), Web Storage (`localStorage` / `sessionStorage`)
-- **Dates & Validation:** `@js-temporal/polyfill`, Zod
-
----
-
-## Contributing
-
-Contributions are welcome!
-
-### Adding a New Language
-All translations live in `src/i18n/`:
-1. Add the new locale code to `src/i18n/types.ts` and `src/domain/schemas.ts`.
-2. Copy `src/i18n/en.ts` to `src/i18n/<code >.ts` and translate all keys.
-3. Register the dictionary and plural rules in `src/i18n/index.ts`, then add the language option in `src/ui/DataPanel.tsx`.
-
----
-
-## License
-
-Released under the [MIT License](LICENSE).
-
----
+[![Deploy to GitHub Pages](https://github.com/zlbvskr/planui/actions/workflows/deploy.yml/badge.svg?branch=main)](https://github.com/zlbvskr/planui/actions/workflows/deploy.yml)
+[![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/day.png" alt="Day timeline view" width="220" />
-  <img src="docs/screenshots/month.png" alt="Month calendar with shifts and events" width="220" />
-  <img src="docs/screenshots/add-task.png" alt="Add task sheet" width="220" />
-  <img src="docs/screenshots/balance.png" alt="Wheel of life balance view" width="220" />
-  <img src="docs/screenshots/light-theme.png" alt="Light theme view" width="220" />
+<p>
+  <img src="docs/screenshots/day.jpg" width="185" alt="Daily timeline with two scheduled tasks and the Ready drawer" />
+  <img src="docs/screenshots/month.jpg" width="185" alt="Monthly calendar with highlighted work shifts" />
+  <img src="docs/screenshots/projects.jpg" width="185" alt="Project with a progress bar and three tasks, including one completed task" />
+  <img src="docs/screenshots/balance.jpg" width="185" alt="Wheel of Life with rated areas and suggestions for what to focus on" />
 </p>
+
+The screenshots show the Ukrainian interface with sample data. PlanUI also supports English.
+
+## What you can do
+
+| Section | What it does |
+| --- | --- |
+| **Day** | Time-block tasks on a continuous timeline. Keep work that has yet to be scheduled in **Ready** and drag it onto the timeline when you have a slot. |
+| **Month** | Add timed or all-day events. Create reusable shift templates and apply them to multiple dates, including overnight shifts. |
+| **Projects** | Group work into folders, projects, stages, and tasks. Follow progress by task completion or by a custom measure. |
+| **Goals** | Set a target and track your progress toward a deadline. Enter progress yourself or link a project folder to use its progress. |
+| **Balance** | Rate life areas from 1 to 10, describe what a 10 means to you, and see how your ratings change over time. |
+| **Wishes** | Organize a wishlist into folders, track prices and savings, and mark items as received. |
+
+In **Settings**, you can change the language, theme, first day of the week, time format, and currency.
+
+## Quick start
+
+1. [Open PlanUI in your browser](https://zlbvskr.github.io/planui/).
+2. In **Day**, select **+** next to **Ready**. Enter a title and create the task to add it to the list. To give it a time slot right away, open **Time** and set the date, start time, and duration before creating it.
+3. To schedule an existing task, open **Ready**, select the task, and choose **Schedule**. You can also drag it onto the timeline.
+4. For a calendar event, open **Day → Month** and select **+** beside **Events**. For a work rota, choose **Shifts → Template**, enter the hours, select the dates, and choose **Done**.
+5. To break a larger plan into steps, create a **Project**, open it, and select **Add task**. Choose **Task** or **Stage** in the form.
+
+[See the task creation screen](docs/screenshots/add-task.jpg).
+
+## Install the PWA
+
+Open the [app](https://zlbvskr.github.io/planui/) while you have an internet connection.
+
+- **iPhone or iPad (Safari)** · Open **Share → Add to Home Screen**.
+- **Android (Chrome)** · Open the browser menu and choose **Install app** or **Add to Home screen**.
+- **Desktop (Chrome or Edge)** · Use the install icon in the address bar or the browser’s app menu when available.
+
+Once the service worker finishes caching the app, you can reopen it offline using the same browser profile or installed app.
+
+## Local data and backups
+
+PlanUI stores your plans in IndexedDB in the browser. Each browser profile and site origin has its own data. To carry your plans to another device or browser, export a backup and import it there.
+
+1. In **Settings → Data**, select **Export** to save a file named `planui-backup-YYYY-MM-DD.json`. Some devices also support sharing the file through the system share menu.
+2. To restore, use **Settings → Data → Import** and choose the JSON file.
+3. Review the record counts. If needed, save a copy of the current data before selecting **Replace data**. Import replaces the current records.
+
+Keep the backup somewhere outside browser storage. Clearing site data can remove your plans.
+
+## Development and self-hosting
+
+Use **Node.js 22 LTS (22.12 or later in the 22.x line)** and npm. The GitHub Pages workflow also uses Node.js 22.
+
+~~~bash
+git clone https://github.com/zlbvskr/planui.git
+cd planui
+npm install
+npm run dev
+~~~
+
+Open `http://localhost:3000/`. To check types, build, and preview the production app:
+
+~~~bash
+npm run typecheck
+npm run build
+npm run preview
+~~~
+
+Test offline behavior in the production preview. The development server has service worker registration disabled.
+
+The production build outputs static files to `dist/`. Serve that directory over HTTPS for PWA installation. Paths are relative by default. To set a fixed base path for a custom deployment, supply `VITE_BASE` when building.
+
+To publish a fork on GitHub Pages, choose **GitHub Actions** under **Settings → Pages → Build and deployment**, then run **Deploy to GitHub Pages** from the Actions tab or push to `main`. The [workflow](.github/workflows/deploy.yml) checks types, builds the app, and deploys the result.
+
+PlanUI uses React, TypeScript, and Tailwind CSS for the interface, Dexie for IndexedDB, Temporal for date and time calculations, Zod for data validation, and Vite with Workbox for the PWA build.
+
+## Contributing and license
+
+Bug reports, translations, and pull requests are welcome. See the [contribution guide](CONTRIBUTING.md) for setup and review notes.
+
+PlanUI is distributed under the [MIT License](LICENSE).

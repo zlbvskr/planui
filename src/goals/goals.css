@@ -1,0 +1,542 @@
+/* Goals Screen — OLED Design System v2 */
+
+.goals-view {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-3);
+  padding: 0;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.goals-status {
+  padding: var(--ds-s-2);
+}
+
+.goals-loading-placeholder {
+  height: 11.25rem;
+}
+
+.goals-empty {
+  padding: var(--ds-s-3) 0;
+  text-align: center;
+}
+
+/* Frameless horizontal timeline — strictly wraps the height of its bars */
+.goals-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.goals-timeline-viewport {
+  position: relative;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overflow-anchor: none;
+  touch-action: none;
+  scrollbar-width: none;
+  background: var(--ds-bg);
+}
+
+.goals-timeline-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.goals-timeline-canvas {
+  position: relative;
+  min-width: 100%;
+  overflow: visible;
+  padding-bottom: 0.25rem;
+}
+
+.goals-axis {
+  position: relative;
+  height: 2.25rem;
+  border-bottom: 0;
+  box-shadow: inset 0 -0.5px 0 0 var(--ds-line);
+}
+
+.goals-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 0;
+  box-shadow: inset 0.5px 0 0 0 var(--ds-line);
+  padding: 1rem 0 0 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--ds-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Today vertical line sits BEHIND goal bars so it never crosses over bar text */
+.goals-today-line {
+  position: absolute;
+  top: 1.25rem;
+  bottom: 0;
+  width: 2px;
+  background: var(--ds-danger);
+  opacity: 0.78;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.goals-today-label {
+  position: absolute;
+  top: 0;
+  width: 4rem;
+  height: 1rem;
+  margin-left: -2rem;
+  text-align: center;
+  border-radius: 0.375rem;
+  background: var(--ds-bg);
+  color: var(--ds-danger);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.goals-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+  padding: var(--ds-s-1) 0 0;
+  position: relative;
+  z-index: 2;
+}
+
+.goal-lane {
+  position: relative;
+}
+
+.goal-lane-track {
+  position: relative;
+  height: 2.75rem;
+  width: 100%;
+  z-index: 2;
+}
+
+.goal-bar-hit {
+  position: absolute;
+  top: 0;
+  height: 2.75rem;
+  display: flex;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  border-radius: var(--ds-r-control);
+}
+
+/* Uniform goal bar: 2.75rem height, track + progress fill + high-contrast title */
+.goal-bar {
+  position: relative;
+  width: 100%;
+  height: 2.75rem;
+  border-radius: var(--ds-r-control);
+  overflow: clip;
+  isolation: isolate;
+  background: color-mix(in srgb, var(--sphere-color) 14%, var(--ds-bg));
+}
+
+:root[data-theme='light'] .goal-bar {
+  background: color-mix(in srgb, var(--sphere-color) 20%, var(--ds-elevated));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sphere-color) 30%, var(--ds-line));
+}
+
+.goal-bar[data-clip-left='true'] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.goal-bar[data-clip-right='true'] {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.goal-bar-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1rem;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.goal-bar-fade-left {
+  background: linear-gradient(to right, var(--ds-bg) 0%, transparent 100%);
+}
+
+.goal-bar-fade-right {
+  background: linear-gradient(to left, var(--ds-bg) 0%, transparent 100%);
+}
+
+.goal-bar-completed {
+  opacity: 0.56;
+}
+
+.goal-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  background: color-mix(in srgb, var(--sphere-color) 45%, var(--ds-bg));
+  pointer-events: none;
+}
+
+:root[data-theme='light'] .goal-bar-fill {
+  background: color-mix(in srgb, var(--sphere-color) 46%, var(--ds-card));
+}
+
+.goal-bar-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.goal-bar-sticky {
+  position: sticky;
+  left: 0.75rem;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 0 0.75rem;
+  box-sizing: border-box;
+}
+
+.goal-bar-title {
+  display: block;
+  width: 100%;
+  color: var(--ds-text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.goal-bar-overflow-label {
+  position: absolute;
+  top: 0;
+  height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  max-width: 15rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: var(--ds-bg);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.goal-bar-overflow-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ds-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.goal-jump-chip {
+  position: sticky;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  height: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-r-control);
+  background: var(--ds-card);
+  color: var(--ds-text);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Sphere-grouped goal cards below timeline */
+.goals-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-3);
+}
+
+.goals-sphere-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+  min-width: 0;
+}
+
+.goals-sphere-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0;
+}
+
+.goals-sphere-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.goals-sphere-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--ds-r-circle);
+  flex-shrink: 0;
+}
+
+.goals-sphere-name {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--ds-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goals-sphere-score {
+  flex-shrink: 0;
+  min-width: 2.25rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: var(--ds-r-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.goals-card-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+}
+
+.goal-card-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  border-radius: var(--ds-r-card);
+  border: 1px solid var(--ds-line);
+  background: var(--ds-card);
+  overflow: hidden;
+  overflow: clip;
+  transition:
+    grid-template-rows var(--motion-row) var(--motion-small-ease),
+    opacity var(--motion-row) var(--motion-small-ease);
+}
+
+.goal-card-shell[data-entering='true'] {
+  animation: ds-row-enter var(--motion-row) var(--motion-small-ease) both;
+}
+
+.goal-card-shell[data-collapsing='true'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  border-color: transparent;
+  pointer-events: none;
+}
+
+.goal-card-completed {
+  opacity: 0.56;
+}
+
+.goal-card-surface {
+  position: relative;
+  z-index: 1;
+  background: var(--ds-card);
+  border-radius: var(--ds-r-card);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color var(--motion-press-release) var(--motion-small-ease);
+}
+
+.goal-card-surface[data-dragging='true'] {
+  transition: none;
+  will-change: transform;
+}
+
+.goal-card-surface[data-sliding-out='true'] {
+  transition: transform var(--motion-row-slide) var(--motion-small-ease);
+  will-change: transform;
+}
+
+.goal-card-hit {
+  width: 100%;
+  border: 0;
+  padding: var(--ds-s-2);
+  background: transparent;
+  color: var(--ds-text);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-s-1);
+}
+
+.goal-card-title {
+  color: var(--ds-text);
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.goal-card-meta {
+  color: var(--ds-meta);
+  overflow-wrap: break-word;
+}
+
+.goal-card-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.goal-card-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ds-meta);
+}
+
+.goal-card-value {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.goal-card-percent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 2.5rem;
+  line-height: 1.3;
+  text-align: right;
+  flex-shrink: 0;
+  color: var(--ds-text);
+}
+
+.goal-pace-chip {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding: 0 0.625rem;
+  margin-top: 0.125rem;
+  border-radius: var(--ds-r-control);
+  background: var(--ds-elevated);
+  border: 1px solid var(--ds-line);
+  color: var(--ds-meta);
+}
+
+.goal-pace-chip[data-pace='ahead'],
+.goal-pace-chip[data-pace='behind'] {
+  background: color-mix(in srgb, var(--pace-color) 18%, var(--ds-card));
+  border-color: color-mix(in srgb, var(--pace-color) 36%, transparent);
+  color: var(--pace-color);
+}
+
+:root[data-theme='light'] .goal-pace-chip[data-pace='ahead'],
+:root[data-theme='light'] .goal-pace-chip[data-pace='behind'] {
+  background: color-mix(in srgb, var(--pace-color) 20%, var(--ds-card));
+  border-color: color-mix(in srgb, var(--pace-color) 48%, var(--ds-line));
+  color: color-mix(in srgb, var(--pace-color) 40%, var(--ds-text));
+}
+
+/* Dock left cluster (filter + conditional Today chip) */
+.goals-dock-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-s-1);
+  min-width: 0;
+}
+
+/* Sphere / folder dot inside DsChip */
+.ds-chip-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--ds-r-circle);
+  flex-shrink: 0;
+  margin-right: 0.5rem;
+}
+
+.goal-deadline-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ds-s-1);
+}
+
+.goal-deadline-row > .ds-field {
+  flex: 1;
+}
+
+.goal-deadline-clear {
+  height: 3rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-card-shell[data-entering='true'] {
+    animation-name: ds-fade-in;
+    animation-duration: var(--motion-reduced-fade);
+  }
+  .goal-card-shell,
+  .goal-card-shell[data-collapsing='true'],
+  .goal-card-surface,
+  .goal-card-surface[data-sliding-out='true'] {
+    transition: opacity var(--motion-reduced-fade) linear;
+  }
+}

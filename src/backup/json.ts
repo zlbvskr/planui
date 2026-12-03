@@ -1,0 +1,339 @@
+import { z } from 'zod'
+import type { PlannerDatabase } from '../data/database'
+import { DATABASE_VERSION } from '../data/database'
+import { readDataset } from '../data/repository'
+import { storageError, StorageError } from '../data/errors'
+import {
+  assertMatchingRevision,
+  formatRestoreRevision,
+  getDbClientId,
+  getDbLifecycleState,
+  recordDbRestore,
+  syncDbSessionEpoch,
+  withDbWriteLock,
+} from '../data/coordination'
+import { validateDataset } from '../domain/integrity'
+import { Instant, tableNames } from '../domain/schemas'
+import type { Dataset } from '../domain/types'
+import { MEASURE_TABLES, migrateMeasureCurrencyUnit } from '../data/migrations'
+import { now } from '../time/intervals'
+import { t } from '../i18n'
+
+export const BACKUP_FORMAT = 'planui' as const
+export const LEGACY_BACKUP_FORMATS = ['personal-planner', 'planner-pwa'] as const
+export type BackupFormat = typeof BACKUP_FORMAT | (typeof LEGACY_BACKUP_FORMATS)[number]
+export const BACKUP_VERSION = 1 as const
+export const BACKUP_SCHEMA_VERSION = 1 as const
+export const APP_VERSION = '0.1.0'
+export const MAX_BACKUP_BYTES = 20 * 1024 * 1024
+export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, DATABASE_VERSION] as const
+
+const ACCEPTED_BACKUP_FORMATS: readonly BackupFormat[] = [BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]
+
+const rawEnvelopeSchema = z.strictObject({
+  format: z.enum([BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]),
+  version: z.number().int().optional(),
+  schemaVersion: z.number().int().optional(),
+  databaseVersion: z.number().int(),
+  appVersion: z.string().trim().min(1).max(64).optional(),
+  exportedAt: Instant,
+  data: z.unknown(),
+})
+
+export type ParsedBackup = {
+  format: BackupFormat
+  version: typeof BACKUP_VERSION
+  schemaVersion: typeof BACKUP_SCHEMA_VERSION
+  databaseVersion: typeof DATABASE_VERSION
+  appVersion?: string
+  exportedAt: string
+  data: Dataset
+}
+
+export type DatasetSummary = {
+  totalRecords: number
+  plannerTimeZone: string
+  tasks: number
+  completedTasks: number
+  taskPlacements: number
+  folders: number
+  projects: number
+  archivedProjects: number
+  stages: number
+  goals: number
+  spheres: number
+  archivedSpheres: number
+  balanceEntries: number
+  shiftTemplates: number
+  shifts: number
+  events: number
+  wishFolders: number
+  wishes: number
+}
+
+export type BackupInspection = {
+  backup: ParsedBackup
+  sourceDatabaseVersion: number
+  summary: DatasetSummary
+}
+
+export type RestoreContext = {
+  expectedRevision: string
+  currentSummary: DatasetSummary
+}
+
+export function assertBackupByteSize(byteLength: number) {
+  if (byteLength > MAX_BACKUP_BYTES) {
+    throw new StorageError('validation', t('backup.tooLarge'))
+  }
+}
+
+function parseRawJson(json: string): unknown {
+  if (typeof json !== 'string' || json.trim().length === 0) {
+    throw new StorageError('validation', t('backup.empty'))
+  }
+  assertBackupByteSize(new TextEncoder().encode(json).byteLength)
+  try {
+    return JSON.parse(json)
+  } catch (error) {
+    throw new StorageError('validation', t('backup.invalidJson'), error)
+  }
+}
+
+function assertSupportedVersions(parsed: z.infer<typeof rawEnvelopeSchema>) {
+  const effectiveVersion = parsed.schemaVersion ?? parsed.version
+  if (effectiveVersion === undefined) {
+    throw new StorageError('validation', t('backup.corruptedStructure'))
+  }
+  if (parsed.schemaVersion !== undefined && parsed.version !== undefined && parsed.schemaVersion !== parsed.version) {
+    throw new StorageError('validation', t('backup.corruptedStructure'))
+  }
+  if (effectiveVersion !== BACKUP_SCHEMA_VERSION) {
+    throw new StorageError(
+      'validation',
+      t('backup.unsupportedFormatVersion', { version: effectiveVersion }),
+    )
+  }
+  if (!SUPPORTED_DATABASE_VERSIONS.includes(parsed.databaseVersion as (typeof SUPPORTED_DATABASE_VERSIONS)[number])) {
+    throw new StorageError(
+      'validation',
+      t('backup.unsupportedSchemaVersion', { version: parsed.databaseVersion }),
+    )
+  }
+}
+
+function cloneRecordArray(value: unknown, tableName: string): Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    throw new StorageError('validation', t('backup.invalidTable', { table: tableName }))
+  }
+  return value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new StorageError('validation', t('backup.invalidRecord', { table: tableName }))
+    }
+    return { ...(item as Record<string, unknown>) }
+  })
+}
+
+export function migrateBackupData(databaseVersion: number, rawData: unknown): unknown {
+  if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+    throw new StorageError('validation', t('backup.missingTables'))
+  }
+
+  const source = rawData as Record<string, unknown>
+  if (!Object.hasOwn(source, 'tasks') || !Object.hasOwn(source, 'settings')) {
+    return rawData
+  }
+
+  const migrated: Record<string, unknown> = { ...source }
+  const tasks = cloneRecordArray(source.tasks, 'tasks')
+  const settings = cloneRecordArray(source.settings, 'settings')
+
+  if (databaseVersion === 1) {
+    for (const row of tasks) {
+      row.defaultDurationMinutes ??= 30
+      if (row.readyState === undefined) {
+        row.readyState = row.completedAt !== null ? 'completed' : row.isReady ? 'ready' : 'waiting'
+      }
+      row.completionHistory ??= []
+    }
+    for (const row of settings) {
+      row.defaultDurationMinutes ??= 30
+      row.timeStepMinutes ??= 15
+    }
+  } else if (databaseVersion === 2) {
+    for (const row of tasks) {
+      row.completionHistory ??= []
+    }
+    for (const row of settings) {
+      row.defaultDurationMinutes ??= 30
+      row.timeStepMinutes ??= 15
+    }
+  }
+
+  // v1..v3 backups (and partial v4 files) inherit defaults for new user preferences
+  for (const row of settings) {
+    row.theme ??= 'system'
+    row.weekStart ??= 'monday'
+    row.timeFormat ??= '24h'
+    row.currency ??= 'UAH'
+  }
+
+  migrated.tasks = tasks
+  migrated.settings = settings
+
+  // Migrate legacy 'грн' / 'UAH' measure units to language-independent 'currency'
+  if (databaseVersion < 4) {
+    for (const table of MEASURE_TABLES) {
+      if (!Object.hasOwn(migrated, table)) continue
+      const rows = table === 'tasks' ? tasks : cloneRecordArray(migrated[table], table)
+      for (const row of rows) {
+        migrateMeasureCurrencyUnit(row)
+      }
+      migrated[table] = rows
+    }
+  }
+
+  return migrated
+}
+
+function parseEnvelope(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new StorageError('validation', t('backup.invalidFile'))
+  }
+  const candidate = raw as Record<string, unknown>
+  if (!ACCEPTED_BACKUP_FORMATS.includes(candidate.format as BackupFormat)) {
+    throw new StorageError('validation', t('backup.unknownFormat'))
+  }
+  const result = rawEnvelopeSchema.safeParse(raw)
+  if (!result.success) {
+    throw new StorageError('validation', t('backup.corruptedStructure'), result.error)
+  }
+  assertSupportedVersions(result.data)
+  return result.data
+}
+
+export function parseBackup(json: string): ParsedBackup {
+  const envelope = parseEnvelope(parseRawJson(json))
+  try {
+    const migratedData = migrateBackupData(envelope.databaseVersion, envelope.data)
+    const validated = validateDataset(migratedData)
+    return {
+      format: envelope.format,
+      version: BACKUP_VERSION,
+      schemaVersion: BACKUP_SCHEMA_VERSION,
+      databaseVersion: DATABASE_VERSION,
+      ...(envelope.appVersion !== undefined ? { appVersion: envelope.appVersion } : {}),
+      exportedAt: envelope.exportedAt,
+      data: validated,
+    }
+  } catch (error) {
+    if (error instanceof StorageError) throw error
+    if (error instanceof z.ZodError) {
+      throw new StorageError('validation', t('backup.schemaCheckFailed'), error)
+    }
+    throw new StorageError(
+      'validation',
+      error instanceof Error ? error.message : t('backup.integrityFailed'),
+      error,
+    )
+  }
+}
+
+export function summarizeDataset(data: Dataset): DatasetSummary {
+  const totalRecords = tableNames.reduce((sum, name) => sum + data[name].length, 0)
+  return {
+    totalRecords,
+    plannerTimeZone: data.settings[0]?.plannerTimeZone ?? 'UTC',
+    tasks: data.tasks.length,
+    completedTasks: data.tasks.filter(t => t.completedAt !== null).length,
+    taskPlacements: data.taskPlacements.length,
+    folders: data.folders.length,
+    projects: data.projects.length,
+    archivedProjects: data.projects.filter(p => p.archivedAt !== null).length,
+    stages: data.stages.length,
+    goals: data.goals.length,
+    spheres: data.spheres.length,
+    archivedSpheres: data.spheres.filter(s => s.archivedAt !== null).length,
+    balanceEntries: data.balanceEntries.length,
+    shiftTemplates: data.shiftTemplates.length,
+    shifts: data.shifts.length,
+    events: data.events.length,
+    wishFolders: data.wishFolders.length,
+    wishes: data.wishes.length,
+  }
+}
+
+export function inspectBackup(json: string): BackupInspection {
+  const envelope = parseEnvelope(parseRawJson(json))
+  const backup = parseBackup(json)
+  return {
+    backup,
+    sourceDatabaseVersion: envelope.databaseVersion,
+    summary: summarizeDataset(backup.data),
+  }
+}
+
+export async function exportJSON(db: PlannerDatabase): Promise<string> {
+  const payload = await db.transaction('r', db.tables, async () => ({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    databaseVersion: DATABASE_VERSION,
+    appVersion: APP_VERSION,
+    exportedAt: now(),
+    data: validateDataset(await readDataset(db)),
+  }))
+  return JSON.stringify(payload, null, 2)
+}
+
+export async function readRestoreContext(db: PlannerDatabase): Promise<RestoreContext> {
+  return db.transaction('r', db.tables, async () => {
+    const dataset = validateDataset(await readDataset(db))
+    return {
+      expectedRevision: formatRestoreRevision(db.name, dataset),
+      currentSummary: summarizeDataset(dataset),
+    }
+  })
+}
+
+/** Caller must show validated counts and obtain explicit replacement consent. */
+export async function restoreJSON(
+  db: PlannerDatabase,
+  json: string,
+  confirmation: 'replace-all-data',
+  options?: { expectedRevision?: string },
+): Promise<ParsedBackup> {
+  if (confirmation !== 'replace-all-data') {
+    throw new StorageError('validation', t('backup.confirmRequired'))
+  }
+  if (getDbLifecycleState(db).versionChange) {
+    throw new StorageError('unavailable', t('db.versionChangeError'))
+  }
+  const backup = parseBackup(json) // Validate completely BEFORE locking or touching IndexedDB.
+  try {
+    await withDbWriteLock(db.name, async () => {
+      if (getDbLifecycleState(db).versionChange) {
+        throw new StorageError('unavailable', t('db.versionChangeError'))
+      }
+      await db.transaction('rw', db.tables, async () => {
+        if (options?.expectedRevision !== undefined) {
+          const current = await readDataset(db)
+          assertMatchingRevision(db.name, current, options.expectedRevision)
+        }
+        for (const name of tableNames) {
+          await db.entity(name).clear()
+          if (backup.data[name].length > 0) {
+            await db.entity(name).bulkAdd(backup.data[name])
+          }
+        }
+        validateDataset(await readDataset(db))
+      })
+      // Increment epoch only after IndexedDB transaction has committed.
+      recordDbRestore(db.name, getDbClientId(db))
+      syncDbSessionEpoch(db)
+    })
+    return backup
+  } catch (error) {
+    throw storageError(error)
+  }
+}

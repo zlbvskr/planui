@@ -1,0 +1,23 @@
+/* Wishes View — OLED Design System v2 */
+
+.wish-scroll {
+  flex: 1;
+  min-height: 0;
+  touch-action: pan-y;
+}
+
+.wish-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-2);
+  padding: 0;
+}
+
+.wish-status {
+  padding: var(--ds-s-2);
+}
+
+.wish-empty {
+  padding: var(--ds-s-3) var(--ds-s-1);
+  text-align: center;
+}

@@ -1,0 +1,543 @@
+import { useId, useState } from 'react'
+import { commands } from '../data/client'
+import { attempt } from '../data/errors'
+import type { ProjectItem } from '../domain/project-tree'
+import type { Dataset, Measure } from '../domain/types'
+import { formatProjectsCountUk, formatStagesCountUk, formatTasksCountUk } from '../domain/ukrainian'
+import {
+  DsBottomSheet,
+  DsButton,
+  DsChip,
+  DsColorDots,
+  DsDateField,
+  DsFormGroup,
+  DsFormRow,
+  DsIcon,
+  DsSwitch,
+} from '../ds/components'
+import { DS_ACCENTS } from '../ds/tokens'
+import { isCurrencyMeasureUnit, t, useLocale } from '../i18n'
+import { CURRENCY_META, useCurrency } from '../settings/preferences'
+
+type MeasureChipKey = 'none' | 'currency' | 'pcs' | '%' | 'boolean' | 'custom'
+
+export function ProjectEditSheet({
+  data,
+  item,
+  initialAction,
+  onDeleted,
+  onClose,
+}: {
+  data: Dataset
+  item: ProjectItem
+  initialAction: 'edit' | 'delete'
+  onDeleted: () => void
+  onClose: () => void
+}) {
+  const locale = useLocale()
+  const formId = useId()
+  const currency = useCurrency()
+  const row = data[item.kind].find(r => r.id === item.id)
+  const task = item.kind === 'tasks' ? data.tasks.find(t => t.id === item.id) ?? null : null
+  const projectRow = item.kind === 'projects' ? data.projects.find(p => p.id === item.id) ?? null : null
+
+  const initialTitle = row?.title ?? item.title
+  const initialDeadline = row?.deadline ?? ''
+  const initialNumber = row && 'number' in row && row.number !== null ? String(row.number) : ''
+  const initialColor = row && 'color' in row ? row.color : DS_ACCENTS[0]!.hex
+
+  const initialMeasure = row?.measure ?? null
+  const initialCustomUnit =
+    initialMeasure?.kind === 'numeric' &&
+    !isCurrencyMeasureUnit(initialMeasure.unit) &&
+    initialMeasure.unit !== 'од.' &&
+    initialMeasure.unit !== 'pcs' &&
+    initialMeasure.unit !== '%'
+      ? initialMeasure.unit
+      : null
+
+  const initialMeasureKey: MeasureChipKey = !initialMeasure
+    ? 'none'
+    : initialMeasure.kind === 'boolean'
+      ? 'boolean'
+      : isCurrencyMeasureUnit(initialMeasure.unit)
+        ? 'currency'
+        : initialMeasure.unit === 'од.' || initialMeasure.unit === 'pcs'
+          ? 'pcs'
+          : initialMeasure.unit === '%'
+            ? '%'
+            : 'custom'
+
+  const initialMeasureCurrent = initialMeasure?.kind === 'numeric' ? String(initialMeasure.current) : '0'
+  const initialMeasureTarget =
+    initialMeasure?.kind === 'numeric' && initialMeasure.target !== null ? String(initialMeasure.target) : ''
+  const initialMeasureBool = Boolean(initialMeasure?.kind === 'boolean' && initialMeasure.current)
+
+  const [action, setAction] = useState<'edit' | 'move' | 'delete'>(initialAction)
+  const [title, setTitle] = useState(initialTitle)
+  const [deadline, setDeadline] = useState(initialDeadline)
+  const [number, setNumber] = useState(initialNumber)
+  const [color, setColor] = useState(initialColor)
+
+  const [measureKey, setMeasureKey] = useState<MeasureChipKey>(initialMeasureKey)
+  const [measureCurrent, setMeasureCurrent] = useState<string>(initialMeasureCurrent)
+  const [measureTarget, setMeasureTarget] = useState<string>(initialMeasureTarget)
+  const [measureBool, setMeasureBool] = useState<boolean>(initialMeasureBool)
+
+  const [destination, setDestination] = useState('')
+  const [withContent, setWithContent] = useState(false)
+  const [eraseHistory, setEraseHistory] = useState(false)
+  const [dissolve, setDissolve] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  if (!row) return null
+
+  const isDirty =
+    action === 'edit' &&
+    (title !== initialTitle ||
+      deadline !== initialDeadline ||
+      number !== initialNumber ||
+      color !== initialColor ||
+      measureKey !== initialMeasureKey ||
+      measureCurrent !== initialMeasureCurrent ||
+      measureTarget !== initialMeasureTarget ||
+      measureBool !== initialMeasureBool)
+
+  async function run(operation: () => Promise<unknown>, deleted = false) {
+    setBusy(true)
+    setError('')
+    const r = await attempt(operation)
+    setBusy(false)
+    if (r.ok) {
+      if (deleted) onDeleted()
+      onClose()
+    } else {
+      setError(r.error.message)
+    }
+  }
+
+  function buildNextMeasure(): Measure | null {
+    if (measureKey === 'none') return null
+    if (measureKey === 'boolean') return { kind: 'boolean', current: measureBool }
+    const unit = measureKey === 'custom' ? initialCustomUnit ?? 'pcs' : measureKey
+    const currentVal = measureCurrent.trim() === '' ? 0 : Number(measureCurrent.replace(',', '.'))
+    const targetVal = measureTarget.trim() === '' ? null : Number(measureTarget.replace(',', '.'))
+    if (Number.isNaN(currentVal) || (targetVal !== null && (Number.isNaN(targetVal) || targetVal <= 0))) {
+      throw new Error(t('projects.measureNumbersError', undefined, locale))
+    }
+    return { kind: 'numeric', unit, current: currentVal, target: targetVal }
+  }
+
+  function handleSave() {
+    let nextMeasure: Measure | null
+    try {
+      nextMeasure = buildNextMeasure()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('projects.measureError', undefined, locale))
+      return
+    }
+    const nextProgressMode: 'none' | 'tasks' | 'measure' = nextMeasure ? 'measure' : 'tasks'
+
+    void run(async () => {
+      if (item.kind === 'tasks') {
+        return commands.editTask(item.id, { title, deadline: deadline || null, measure: nextMeasure })
+      }
+      if (item.kind === 'folders') {
+        return commands.edit('folders', item.id, { title, color, deadline: deadline || null, measure: nextMeasure })
+      }
+      if (item.kind === 'projects') {
+        return commands.edit('projects', item.id, {
+          title,
+          progressMode: nextProgressMode,
+          deadline: deadline || null,
+          measure: nextMeasure,
+        })
+      }
+      return commands.edit('stages', item.id, {
+        title,
+        number: number.trim() === '' ? null : Number(number),
+        progressMode: nextProgressMode,
+        deadline: deadline || null,
+        measure: nextMeasure,
+      })
+    })
+  }
+
+  const destinations: readonly { value: string; title: string }[] =
+    item.kind === 'projects'
+      ? [{ value: '', title: t('common.noFolder', undefined, locale) }, ...data.folders.map(f => ({ value: f.id, title: f.title }))]
+      : [
+          ...(item.kind === 'tasks' ? [{ value: '', title: t('common.noProject', undefined, locale) }] : []),
+          ...data.projects
+            .filter(p => !p.archivedAt)
+            .flatMap(p => [
+              { value: p.id, title: p.title },
+              ...(item.kind === 'tasks'
+                ? data.stages
+                    .filter(s => s.projectId === p.id)
+                    .map(s => ({ value: s.id, title: `${p.title} · ${s.title}` }))
+                : []),
+            ]),
+        ]
+
+  const childProjects = item.kind === 'folders' ? data.projects.filter(p => p.folderId === item.id) : []
+  const childStages = data.stages.filter(s =>
+    item.kind === 'projects'
+      ? s.projectId === item.id
+      : item.kind === 'folders'
+        ? childProjects.some(p => p.id === s.projectId)
+        : false,
+  )
+  const affectedTasks = data.tasks.filter(t =>
+    item.kind === 'stages'
+      ? t.stageId === item.id
+      : item.kind === 'projects'
+        ? t.projectId === item.id
+        : item.kind === 'folders'
+          ? data.projects.some(p => p.folderId === item.id && p.id === t.projectId)
+          : t.id === item.id,
+  )
+  const taskHasHistory = Boolean(task && (task.completedAt || task.completionHistory?.length))
+
+  const sheetTitle =
+    action === 'edit'
+      ? t('common.edit', undefined, locale)
+      : action === 'move'
+        ? t('common.move', undefined, locale)
+        : t('common.deleting', undefined, locale)
+
+  return (
+    <DsBottomSheet
+      open
+      title={sheetTitle}
+      dirty={isDirty}
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+      footer={
+        action === 'edit' ? (
+          <DsButton type="submit" form={formId} variant="primary" disabled={busy || !title.trim()}>
+            {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
+          </DsButton>
+        ) : undefined
+      }
+    >
+      {action === 'edit' && (
+        <form
+          id={formId}
+          className="ds-stack-2"
+          onSubmit={e => {
+            e.preventDefault()
+            handleSave()
+          }}
+        >
+          <DsFormGroup>
+            <div className="ds-form-row-input-wrap">
+              <input
+                type="text"
+                className="ds-form-row-input"
+                aria-label={t('common.name', undefined, locale)}
+                placeholder={t('common.name', undefined, locale)}
+                required
+                maxLength={1000}
+                disabled={busy}
+                value={title}
+                onChange={e => {
+                  setTitle(e.target.value)
+                  setError('')
+                }}
+              />
+            </div>
+
+            {item.kind === 'stages' && (
+              <DsFormRow label={t('common.number', undefined, locale)}>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  step="1"
+                  className="ds-form-row-inline-num"
+                  placeholder="1"
+                  disabled={busy}
+                  value={number}
+                  onChange={e => setNumber(e.target.value)}
+                />
+              </DsFormRow>
+            )}
+
+            <DsDateField
+              label={t('common.deadline', undefined, locale)}
+              placeholder={t('common.noDeadline', undefined, locale)}
+              allowClear
+              value={deadline}
+              onChange={setDeadline}
+            />
+          </DsFormGroup>
+
+          <div className="ds-field">
+            <span className="ds-field-label">{t('common.measure', undefined, locale)}</span>
+            <div className="ds-chip-row-scroll" role="group" aria-label={t('common.measure', undefined, locale)}>
+              <DsChip active={measureKey === 'none'} onClick={() => setMeasureKey('none')}>
+                {t('common.noMeasure', undefined, locale)}
+              </DsChip>
+              <DsChip active={measureKey === 'currency'} onClick={() => setMeasureKey('currency')}>
+                {CURRENCY_META[currency].label}
+              </DsChip>
+              <DsChip active={measureKey === 'pcs'} onClick={() => setMeasureKey('pcs')}>
+                {t('unit.pcs', undefined, locale)}
+              </DsChip>
+              <DsChip active={measureKey === '%'} onClick={() => setMeasureKey('%')}>
+                %
+              </DsChip>
+              <DsChip active={measureKey === 'boolean'} onClick={() => setMeasureKey('boolean')}>
+                {t('unit.boolean', undefined, locale)}
+              </DsChip>
+              {initialCustomUnit && (
+                <DsChip active={measureKey === 'custom'} onClick={() => setMeasureKey('custom')}>
+                  {initialCustomUnit}
+                </DsChip>
+              )}
+            </div>
+          </div>
+
+          {measureKey === 'boolean' && (
+            <DsFormGroup>
+              <DsFormRow label={t('common.completedState', undefined, locale)}>
+                <DsSwitch
+                  checked={measureBool}
+                  disabled={busy}
+                  ariaLabel={t('projects.measureStateAria', undefined, locale)}
+                  onChange={setMeasureBool}
+                />
+              </DsFormRow>
+            </DsFormGroup>
+          )}
+
+          {measureKey !== 'none' && measureKey !== 'boolean' && (
+            <DsFormGroup>
+              <DsFormRow label={t('common.current', undefined, locale)}>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="ds-form-row-inline-num"
+                  placeholder="0"
+                  disabled={busy}
+                  value={measureCurrent}
+                  onChange={e => setMeasureCurrent(e.target.value)}
+                />
+              </DsFormRow>
+              <DsFormRow label={t('common.target', undefined, locale)}>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  className="ds-form-row-inline-num"
+                  placeholder="100"
+                  disabled={busy}
+                  value={measureTarget}
+                  onChange={e => setMeasureTarget(e.target.value)}
+                />
+              </DsFormRow>
+            </DsFormGroup>
+          )}
+
+          {item.kind === 'folders' && (
+            <DsFormGroup title={t('common.color', undefined, locale)}>
+              <div className="ds-form-row">
+                <DsIcon name="palette" size={18} />
+                <div style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
+                  <DsColorDots value={color} onChange={setColor} ariaLabel={t('projects.folderColorAria', undefined, locale)} />
+                </div>
+              </div>
+            </DsFormGroup>
+          )}
+
+          {error && (
+            <p role="alert" className="ds-field-error">
+              {error}
+            </p>
+          )}
+
+          {projectRow?.archivedAt && (
+            <DsButton
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                void run(() => commands.edit('projects', item.id, { archivedAt: null }))
+              }}
+            >
+              {t('projects.restoreFromArchive', undefined, locale)}
+            </DsButton>
+          )}
+
+          {task && !task.completedAt && (
+            <DsButton
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                void run(() => commands.markReady(item.id, !task.isReady))
+              }}
+            >
+              {task.isReady ? t('ready.removeFromReady', undefined, locale) : t('ready.addToReady', undefined, locale)}
+            </DsButton>
+          )}
+
+          {item.kind !== 'folders' && (
+            <DsButton
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                setDestination(
+                  item.kind === 'projects'
+                    ? 'folderId' in row
+                      ? row.folderId ?? ''
+                      : ''
+                    : task
+                      ? task.stageId ?? task.projectId ?? ''
+                      : 'projectId' in row
+                        ? row.projectId ?? ''
+                        : '',
+                )
+                setAction('move')
+              }}
+            >
+              {t('common.move', undefined, locale)}
+            </DsButton>
+          )}
+
+          <DsButton variant="danger" disabled={busy} onClick={() => setAction('delete')}>
+            {t('common.delete', undefined, locale)}
+          </DsButton>
+        </form>
+      )}
+
+      {action === 'move' && (
+        <div className="ds-stack-2">
+          <div className="ds-chip-row" role="group" aria-label={t('projects.moveTargetAria', undefined, locale)}>
+            {destinations.map(dest => (
+              <DsChip
+                key={dest.value || '__root'}
+                active={destination === dest.value}
+                onClick={() => setDestination(dest.value)}
+              >
+                {dest.title}
+              </DsChip>
+            ))}
+          </div>
+
+          {error && (
+            <p role="alert" className="ds-field-error">
+              {error}
+            </p>
+          )}
+
+          <DsButton
+            variant="primary"
+            disabled={busy || (item.kind === 'stages' && !destination)}
+            onClick={() => {
+              void run(async () => {
+                if (item.kind === 'projects') {
+                  return commands.edit('projects', item.id, { folderId: destination || null })
+                }
+                if (item.kind === 'stages') {
+                  return commands.moveStage(item.id, destination)
+                }
+                const stage = data.stages.find(s => s.id === destination)
+                return commands.moveTask(item.id, stage?.projectId ?? (destination || null), stage?.id ?? null)
+              })
+            }}
+          >
+            {t('common.move', undefined, locale)}
+          </DsButton>
+
+          <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
+            {t('common.back', undefined, locale)}
+          </DsButton>
+        </div>
+      )}
+
+      {action === 'delete' && (
+        <div className="ds-stack-2">
+          <p className="ds-t-body">
+            {item.kind === 'projects'
+              ? t('projects.deleteProjectHint', undefined, locale)
+              : item.kind === 'folders'
+                ? t('projects.deleteFolderHint', undefined, locale)
+                : item.kind === 'stages'
+                  ? t('projects.deleteStageHint', undefined, locale)
+                  : t('projects.deleteTaskHint', undefined, locale)}
+          </p>
+
+          {item.kind !== 'tasks' && (
+            <p className="ds-t-meta ds-num">
+              {formatProjectsCountUk(childProjects.length)} · {formatStagesCountUk(childStages.length)} · {formatTasksCountUk(affectedTasks.length)}
+            </p>
+          )}
+
+          {item.kind === 'projects' && (
+            <label className="proj-check-option">
+              <input
+                type="checkbox"
+                checked={dissolve}
+                onChange={e => {
+                  setDissolve(e.target.checked)
+                  setWithContent(false)
+                }}
+              />
+              <span className="ds-t-meta">{t('projects.dissolveProjectOption', undefined, locale)}</span>
+            </label>
+          )}
+
+          {item.kind !== 'tasks' && !dissolve && (
+            <label className="proj-check-option">
+              <input
+                type="checkbox"
+                checked={withContent}
+                onChange={e => setWithContent(e.target.checked)}
+              />
+              <span className="ds-t-meta">{t('projects.deleteWithContentOption', undefined, locale)}</span>
+            </label>
+          )}
+
+          {(withContent || taskHasHistory) && (
+            <label className="proj-check-option">
+              <input
+                type="checkbox"
+                checked={eraseHistory}
+                onChange={e => setEraseHistory(e.target.checked)}
+              />
+              <span className="ds-t-meta">{t('projects.eraseHistoryOption', undefined, locale)}</span>
+            </label>
+          )}
+
+          {error && (
+            <p role="alert" className="ds-field-error">
+              {error}
+            </p>
+          )}
+
+          <DsButton
+            variant="danger"
+            disabled={busy || (taskHasHistory && !eraseHistory)}
+            onClick={() => {
+              void run(async () => {
+                if (item.kind === 'tasks') return commands.deleteTask(item.id, 'delete-task', eraseHistory)
+                if (item.kind === 'projects' && dissolve) return commands.dissolveProject(item.id, 'dissolve-project')
+                if (withContent) return commands.deleteProjectContent(item.kind, item.id, 'delete-content', eraseHistory)
+                return commands.removeContainer(item.kind, item.id)
+              }, true)
+            }}
+          >
+            {item.kind === 'projects' && !withContent && !dissolve
+              ? t('common.archive', undefined, locale)
+              : t('common.confirmDelete', undefined, locale)}
+          </DsButton>
+
+          <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
+            {t('common.cancel', undefined, locale)}
+          </DsButton>
+        </div>
+      )}
+    </DsBottomSheet>
+  )
+}

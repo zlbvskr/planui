@@ -1,0 +1,341 @@
+import { useState } from 'react'
+import { Temporal } from '@js-temporal/polyfill'
+import { usePlannerCommands } from '../data/queries'
+import type { PlannerDatabase } from '../data/database'
+import { attempt } from '../data/errors'
+import {
+  historyWithChangedTenDescriptions,
+  scoreColor,
+  scoreInkColor,
+} from '../domain/balance'
+import {
+  formatAssessmentsCountUk,
+  formatGoalsCountUk,
+} from '../domain/ukrainian'
+import type { BalanceAssessment, LifeArea } from '../domain/types'
+import {
+  DsBottomSheet,
+  DsButton,
+  DsChip,
+  DsColorDots,
+  DsField,
+  DsScoreSlider,
+  DsTextArea,
+} from '../ds/components'
+import { formatNumericDate, t, useLocale } from '../i18n'
+import { formatClockTime, useTimeFormat, type TimeFormatPreference } from '../settings/preferences'
+
+function formatHistoryDate(entry: BalanceAssessment, timeFormat: TimeFormatPreference): string {
+  const dateLabel = formatNumericDate(entry.localDate, { withYear: true })
+  const zdt = Temporal.Instant.from(entry.assessedAt).toZonedDateTimeISO(entry.timeZone)
+  return `${dateLabel} · ${formatClockTime(zdt.hour, zdt.minute, timeFormat)}`
+}
+
+export function SphereSheet({
+  db,
+  sphere,
+  activeSpheres,
+  latest,
+  history,
+  goalCount,
+  initialAction,
+  close,
+}: {
+  db: PlannerDatabase
+  sphere: LifeArea
+  activeSpheres: readonly LifeArea[]
+  latest: BalanceAssessment | null
+  history: readonly BalanceAssessment[]
+  goalCount: number
+  initialAction?: 'delete' | 'archive'
+  close: () => void
+}) {
+  useLocale()
+  const timeFormat = useTimeFormat()
+  const commands = usePlannerCommands(db)
+  const [scoreDraft, setScoreDraft] = useState<number>(latest?.score ?? 5)
+  const [tenDraft, setTenDraft] = useState<string>(sphere.tenDescription)
+  const [nameDraft, setNameDraft] = useState<string>(sphere.name)
+  const [colorDraft, setColorDraft] = useState<string>(sphere.color)
+  const [archiveConfirm, setArchiveConfirm] = useState(
+    initialAction === 'delete' || initialAction === 'archive',
+  )
+  const [reassignTargetId, setReassignTargetId] = useState<string>('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const otherActiveSpheres = activeSpheres.filter(s => s.id !== sphere.id)
+  const historyRows = historyWithChangedTenDescriptions(history)
+  const canSaveSettings =
+    !busy &&
+    nameDraft.trim().length > 0 &&
+    (nameDraft.trim() !== sphere.name || colorDraft.toUpperCase() !== sphere.color.toUpperCase())
+  const dirty =
+    !sphere.archivedAt &&
+    (scoreDraft !== (latest?.score ?? 5) ||
+      tenDraft !== sphere.tenDescription ||
+      nameDraft !== sphere.name ||
+      colorDraft.toUpperCase() !== sphere.color.toUpperCase())
+
+  async function saveAssessment() {
+    setBusy(true)
+    setError('')
+    const r = await attempt(() => commands.assessBalance(sphere.id, scoreDraft, tenDraft))
+    setBusy(false)
+    if (r.ok) close()
+    else setError(r.error.message)
+  }
+
+  async function saveSphereDetails() {
+    setBusy(true)
+    setError('')
+    const r = await attempt(() =>
+      commands.edit('spheres', sphere.id, { name: nameDraft, color: colorDraft }),
+    )
+    setBusy(false)
+    if (!r.ok) setError(r.error.message)
+  }
+
+  async function confirmArchive() {
+    setBusy(true)
+    setError('')
+    const r = await attempt(() =>
+      commands.archiveSphere(sphere.id, reassignTargetId || null),
+    )
+    setBusy(false)
+    if (r.ok) close()
+    else setError(r.error.message)
+  }
+
+  async function confirmPermanentDelete() {
+    setBusy(true)
+    setError('')
+    const r = await attempt(() => commands.deleteUnusedSphere(sphere.id, 'delete-unused-sphere'))
+    setBusy(false)
+    if (r.ok) close()
+    else setError(r.error.message)
+  }
+
+  async function restoreFromArchive() {
+    setBusy(true)
+    setError('')
+    const r = await attempt(() => commands.restoreSphere(sphere.id))
+    setBusy(false)
+    if (r.ok) close()
+    else setError(r.error.message)
+  }
+
+  return (
+    <DsBottomSheet
+      open
+      title={sphere.name}
+      dirty={dirty}
+      onClose={() => {
+        if (!busy) close()
+      }}
+    >
+      {!sphere.archivedAt ? (
+        <form
+          className="balance-sheet-form"
+          onSubmit={e => {
+            e.preventDefault()
+            void saveAssessment()
+          }}
+        >
+          <DsScoreSlider
+            label={sphere.name}
+            value={scoreDraft}
+            onChange={next => {
+              setScoreDraft(next)
+              setError('')
+            }}
+          />
+
+          <DsTextArea
+            label={t('balance.tenDescription')}
+            placeholder={t('balance.tenPlaceholder')}
+            rows={2}
+            disabled={busy}
+            maxLength={4000}
+            value={tenDraft}
+            onChange={e => {
+              setTenDraft(e.target.value)
+              setError('')
+            }}
+          />
+
+          {error && (
+            <p className="ds-field-error" role="alert">
+              {error}
+            </p>
+          )}
+
+          <DsButton type="submit" variant="primary" disabled={busy}>
+            {busy ? t('common.saving') : t('common.save')}
+          </DsButton>
+        </form>
+      ) : (
+        <div className="balance-sheet-form">
+          <div className="balance-archived-head">
+            <p className="ds-t-meta">{t('balance.archivedSphere')}</p>
+          </div>
+          {error && (
+            <p className="ds-field-error" role="alert">
+              {error}
+            </p>
+          )}
+          <DsButton
+            variant="primary"
+            disabled={busy}
+            onClick={() => {
+              void restoreFromArchive()
+            }}
+          >
+            {busy ? t('common.restoring') : t('common.restore')}
+          </DsButton>
+        </div>
+      )}
+
+      <section className="balance-history-section" aria-label={t('balance.historyAria')}>
+        <span className="ds-t-meta ds-num">{t('balance.historyCount', { count: history.length })}</span>
+        {historyRows.length === 0 ? (
+          <p className="ds-t-meta">{t('balance.noAssessments')}</p>
+        ) : (
+          <ul className="balance-history-list">
+            {historyRows.map(({ entry, showTenDescription }) => (
+              <li key={entry.id} className="balance-history-item" data-entry-id={entry.id}>
+                <div className="balance-history-head">
+                  <span className="ds-t-meta ds-num">{formatHistoryDate(entry, timeFormat)}</span>
+                  <span
+                    className="balance-score-pill"
+                    style={{
+                      background: scoreColor(entry.score),
+                      color: scoreInkColor(entry.score),
+                    }}
+                  >
+                    {entry.score}
+                  </span>
+                </div>
+                {showTenDescription && (
+                  <p className="balance-history-desc">{entry.tenDescriptionSnapshot.trim()}</p>
+                )}
+                {entry.sphereNameSnapshot !== sphere.name && (
+                  <span className="ds-t-meta">{entry.sphereNameSnapshot}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {!sphere.archivedAt && (
+        <details
+          className="balance-manage-details"
+          open={initialAction === 'delete' || initialAction === 'archive'}
+        >
+          <summary>{t('balance.sphereSettings')}</summary>
+          <div className="balance-manage-body">
+            <DsField
+              label={t('common.name')}
+              required
+              maxLength={1000}
+              value={nameDraft}
+              disabled={busy}
+              onChange={e => {
+                setNameDraft(e.target.value)
+                setError('')
+              }}
+            />
+
+            <div className="ds-field">
+              <span className="ds-field-label">{t('common.color')}</span>
+              <DsColorDots
+                value={colorDraft}
+                onChange={next => {
+                  setColorDraft(next)
+                  setError('')
+                }}
+              />
+            </div>
+
+            <DsButton
+              variant="secondary"
+              disabled={!canSaveSettings}
+              onClick={() => {
+                void saveSphereDetails()
+              }}
+            >
+              {t('balance.saveSettings')}
+            </DsButton>
+
+            {!archiveConfirm ? (
+              <DsButton
+                variant="danger"
+                disabled={busy}
+                onClick={() => setArchiveConfirm(true)}
+              >
+                {t('common.delete')}
+              </DsButton>
+            ) : (
+              <div className="balance-confirm-box">
+                <p className="ds-t-meta ds-num">
+                  {formatAssessmentsCountUk(history.length)} · {formatGoalsCountUk(goalCount)}
+                </p>
+
+                {goalCount > 0 && otherActiveSpheres.length > 0 && (
+                  <div className="ds-field">
+                    <span className="ds-field-label">{t('balance.reassignGoals')}</span>
+                    <div className="ds-chip-row" role="group" aria-label={t('balance.reassignGoals')}>
+                      <DsChip
+                        active={reassignTargetId === ''}
+                        onClick={() => setReassignTargetId('')}
+                      >
+                        {t('balance.keepAsIs')}
+                      </DsChip>
+                      {otherActiveSpheres.map(other => (
+                        <DsChip
+                          key={other.id}
+                          active={reassignTargetId === other.id}
+                          onClick={() => setReassignTargetId(other.id)}
+                        >
+                          <span
+                            className="balance-reassign-dot"
+                            style={{ background: other.color }}
+                            aria-hidden="true"
+                          />
+                          {other.name}
+                        </DsChip>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <DsButton
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    void confirmArchive()
+                  }}
+                >
+                  {t('common.toArchive')}
+                </DsButton>
+
+                {history.length === 0 && goalCount === 0 && (
+                  <DsButton
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      void confirmPermanentDelete()
+                    }}
+                  >
+                    {t('balance.deleteForever')}
+                  </DsButton>
+                )}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+    </DsBottomSheet>
+  )
+}

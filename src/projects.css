@@ -1,0 +1,271 @@
+/* Projects View — OLED Design System v2 */
+
+.proj-scroll {
+  flex: 1;
+  min-height: 0;
+  touch-action: pan-y;
+}
+
+.proj-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-2);
+  padding: 0;
+}
+
+.proj-status {
+  padding: var(--ds-s-2);
+}
+
+.proj-empty {
+  padding: var(--ds-s-3) var(--ds-s-1);
+  text-align: center;
+}
+
+.proj-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+}
+
+/* Swipeable Project Card */
+.proj-card-swipe {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  border-radius: var(--ds-r-card);
+  overflow: hidden;
+  overflow: clip;
+  background: var(--ds-bg);
+}
+
+.proj-card-swipe[data-entering='true'] {
+  animation: ds-row-enter var(--motion-row) var(--motion-small-ease) both;
+}
+
+.proj-card-swipe-inner {
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+  min-height: 0;
+}
+
+.proj-card-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--ds-s-2);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ds-danger) 22%, var(--ds-bg));
+  opacity: 0;
+  transition: opacity var(--motion-small-open) var(--motion-small-ease);
+}
+
+.proj-card-swipe[data-swipe='delete'] .proj-card-swipe-bg,
+.proj-stage-swipe[data-swipe='delete'] .proj-stage-swipe-bg {
+  opacity: 1;
+}
+
+.proj-card-swipe-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-s-1);
+  color: var(--ds-danger);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  font-weight: 400;
+}
+
+.proj-card-btn {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    transform var(--motion-small-open) var(--motion-small-ease),
+    background-color var(--motion-press-release) var(--motion-small-ease),
+    opacity var(--motion-small-open) var(--motion-small-ease);
+}
+
+.proj-card-btn[data-dragging='true'] {
+  transition: none;
+  will-change: transform;
+}
+
+.proj-card-btn[data-sliding-out='true'] {
+  transition: transform var(--motion-row-slide) var(--motion-small-ease);
+  will-change: transform;
+}
+
+.proj-card-btn[data-archived='true'] {
+  opacity: 0.58;
+}
+
+.proj-card-title {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.proj-card-progress {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* Project detail header */
+.proj-detail-head {
+  width: 100%;
+  border: 0;
+  padding: 4px 0 8px;
+  background: transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.proj-detail-head[data-archived='true'] {
+  opacity: 0.62;
+}
+
+.proj-detail-title {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Collapsible Stage Section */
+.proj-stage-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+  border-radius: var(--ds-r-card);
+}
+
+.proj-stage-section[data-reordering='true'] {
+  z-index: 6;
+  background: var(--ds-bg);
+  box-shadow: var(--ds-shadow-drag);
+  touch-action: none;
+  transition: box-shadow var(--motion-small-open) var(--motion-small-ease);
+  will-change: transform;
+}
+
+.proj-stage-section[data-settling='true'] {
+  box-shadow: 0 0 0 transparent;
+  transition: box-shadow var(--motion-small-open) var(--motion-small-ease);
+}
+
+.proj-stage-swipe {
+  position: relative;
+  border-radius: var(--ds-r-control);
+  overflow: hidden;
+  overflow: clip;
+}
+
+.proj-stage-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 var(--ds-s-2);
+  pointer-events: none;
+  background: color-mix(in srgb, var(--ds-danger) 22%, var(--ds-bg));
+  opacity: 0;
+  transition: opacity var(--motion-small-open) var(--motion-small-ease);
+}
+
+.proj-stage-header {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  border: 0;
+  background: var(--ds-bg);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    transform var(--motion-small-open) var(--motion-small-ease),
+    background-color var(--motion-press-release) var(--motion-small-ease),
+    opacity var(--motion-small-open) var(--motion-small-ease);
+}
+
+.proj-stage-header[data-dragging='true'] {
+  transition: none;
+  will-change: transform;
+}
+
+.proj-stage-header[data-sliding-out='true'] {
+  transition: transform var(--motion-row-slide) var(--motion-small-ease);
+  will-change: transform;
+}
+
+.proj-stage-header[data-completed='true'] {
+  opacity: 0.58;
+}
+
+.proj-stage-text {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.proj-stage-text-done {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--ds-meta) 75%, transparent);
+}
+
+/* Safe delete checkboxes */
+.proj-check-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.proj-check-option input[type='checkbox'] {
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--ds-text);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proj-card-swipe[data-entering='true'] {
+    animation-name: ds-fade-in;
+    animation-duration: var(--motion-reduced-fade);
+  }
+  .proj-card-btn,
+  .proj-card-btn[data-sliding-out='true'],
+  .proj-stage-header,
+  .proj-stage-header[data-sliding-out='true'],
+  .proj-stage-section[data-reordering='true'],
+  .proj-stage-section[data-settling='true'] {
+    transition: opacity var(--motion-reduced-fade) linear;
+  }
+}

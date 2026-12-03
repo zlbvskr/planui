@@ -1,0 +1,172 @@
+import type { CSSProperties } from 'react'
+import type { GoalView } from '../data/goals'
+import { formatMeasureSummary } from '../domain/measures'
+import { DsAnimatedNumber, DsIcon, DsProgress } from '../ds/components'
+import { useSwipeRow } from '../ds/useSwipeRow'
+import { t, useLocale } from '../i18n'
+import { useCurrency } from '../settings/preferences'
+import { buildGoalCardMetaParts, goalPace } from '../time/goals'
+
+function formatGoalValueLabel(view: GoalView): string | null {
+  const measureSummary = formatMeasureSummary(view.detail.measure)
+  if (measureSummary) {
+    return measureSummary
+  }
+  if (view.folder && view.folderTaskStats && view.folderTaskStats.total > 0) {
+    return t('goals.folderTasksProgress', {
+      done: view.folderTaskStats.done,
+      total: view.folderTaskStats.total,
+    })
+  }
+  return null
+}
+
+export function GoalCard({
+  view,
+  sphereColor,
+  today,
+  timeZone,
+  busy,
+  entering,
+  collapseOnComplete,
+  onTap,
+  onSwipeLeft,
+  onSwipeRight,
+}: {
+  view: GoalView
+  sphereColor: string
+  today: string
+  timeZone: string
+  busy: boolean
+  entering?: boolean
+  collapseOnComplete: boolean
+  onTap: () => void
+  onSwipeLeft: () => void
+  onSwipeRight: () => void
+}) {
+  useLocale()
+  useCurrency()
+  const goal = view.goal
+  const isCompleted = Boolean(goal.completedAt)
+  const metaParts = buildGoalCardMetaParts(goal, view.folder?.title ?? null, today, timeZone)
+  const hasMeta = Boolean(metaParts.deadlineText || metaParts.folderText)
+  const valueLabel = formatGoalValueLabel(view)
+  const progress = view.effectiveProgress
+  const barPercent = progress !== null ? Math.round(progress * 100) : null
+  const displayPercent =
+    view.effectiveRawRatio !== null ? Math.round(view.effectiveRawRatio * 100) : barPercent
+  const pace = goalPace(goal, progress, today)
+
+  const swipe = useSwipeRow({
+    allowLeft: !busy,
+    allowRight: !busy,
+    collapseOnLeft: true,
+    collapseOnRight: collapseOnComplete,
+    rightHaptic: isCompleted ? 'tick' : 'success',
+    onSwipeLeft: () => {
+      if (!busy) onSwipeLeft()
+    },
+    onSwipeRight: () => {
+      if (!busy) onSwipeRight()
+    },
+  })
+
+  return (
+    <li
+      className={`goal-card-shell ${isCompleted ? 'goal-card-completed' : ''}`}
+      data-goal-id={goal.id}
+      data-swipe={swipe.swipeState}
+      data-entering={entering ? 'true' : undefined}
+      data-collapsing={swipe.collapsing ? 'true' : undefined}
+    >
+      <div className="ds-row-collapse-inner">
+        <div className="ds-row-actions-bg" aria-hidden="true">
+          <span
+            className="ds-row-action-left"
+            data-threshold={swipe.thresholdSide === 'right' ? 'true' : undefined}
+          >
+            <span className="ds-row-action-icon">
+              <DsIcon name="check" />
+            </span>
+            <span>{isCompleted ? t('common.return') : t('common.complete')}</span>
+          </span>
+          <span
+            className="ds-row-action-right"
+            data-threshold={swipe.thresholdSide === 'left' ? 'true' : undefined}
+          >
+            <span>{t('common.delete')}</span>
+            <span className="ds-row-action-icon">
+              <DsIcon name="trash" />
+            </span>
+          </span>
+        </div>
+
+        <div
+          className="goal-card-surface"
+          data-dragging={swipe.dragging ? 'true' : undefined}
+          data-sliding-out={swipe.slidingOut ? 'true' : undefined}
+          style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
+          {...swipe.surfaceProps}
+        >
+          <button
+            type="button"
+            className="goal-card-hit"
+            onClick={() => {
+              if (swipe.suppressClickRef.current) {
+                swipe.suppressClickRef.current = false
+                return
+              }
+              onTap()
+            }}
+          >
+            <span className="goal-card-title ds-t-card">{goal.title}</span>
+            {hasMeta && (
+              <span className="goal-card-meta ds-t-meta ds-num">
+                {metaParts.deadlineText &&
+                  (metaParts.overdue ? (
+                    <span className="ds-deadline-overdue">{metaParts.deadlineText}</span>
+                  ) : (
+                    metaParts.deadlineText
+                  ))}
+                {metaParts.deadlineText && metaParts.folderText && ' · '}
+                {metaParts.folderText}
+              </span>
+            )}
+
+            {(barPercent !== null || valueLabel !== null) && (
+              <div className="goal-card-progress">
+                {barPercent !== null && (
+                  <DsProgress
+                    value={barPercent}
+                    color={sphereColor}
+                    label={t('format.progressPercent', { percent: displayPercent ?? barPercent })}
+                  />
+                )}
+                {(valueLabel !== null || displayPercent !== null) && (
+                  <div className="goal-card-progress-row ds-t-meta ds-num">
+                    <span className="goal-card-value">{valueLabel ?? ''}</span>
+                    {displayPercent !== null && (
+                      <span className="goal-card-percent">
+                        <DsAnimatedNumber value={`${displayPercent}%`} />
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pace && (
+              <span
+                className="goal-pace-chip ds-t-meta ds-num"
+                data-pace={pace.kind}
+                style={{ '--pace-color': pace.color } as CSSProperties}
+              >
+                {pace.label}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+    </li>
+  )
+}

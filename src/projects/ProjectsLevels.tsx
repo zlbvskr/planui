@@ -1,0 +1,431 @@
+import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
+import type { Dataset, Folder, Project, Stage, Task } from '../domain/types'
+import { DsCard, DsCollapsible, DsEmptyState, DsRow } from '../ds/components'
+import { DsBackRow } from '../ds/DsBackRow'
+import { t, useLocale } from '../i18n'
+import {
+  ProjectHeaderBlock,
+  ProjectSwipeCard,
+  ProjectTaskRows,
+  StageHeaderRow,
+} from './ProjectCards'
+import {
+  buildStageSectionSummary,
+  buildTaskRowMeta,
+  pluralProjects,
+  type ProjectCardSummary,
+} from './projectHelpers'
+
+export type ProjectFilter = 'active' | 'completed' | 'all'
+
+export type ProjectEditorTarget = {
+  item: ProjectItem
+  initialAction: 'edit' | 'delete'
+}
+
+export function ProjectsRootLevel({
+  snapshot,
+  filter,
+  foldersSorted,
+  archivedAllProjects,
+  completedStandaloneTasks,
+  rootProjects,
+  todayIso,
+  newFolderIds,
+  newProjectIds,
+  onNavigate,
+  onOpenEditor,
+  onSwipeDeleteFolder,
+  onSwipeDeleteProject,
+  onRestoreTask,
+  onEditTask,
+  onSwipeDeleteTask,
+  onCreate,
+}: {
+  snapshot: Dataset
+  filter: ProjectFilter
+  foldersSorted: Folder[]
+  archivedAllProjects: Project[]
+  completedStandaloneTasks: Task[]
+  rootProjects: Project[]
+  todayIso: string
+  newFolderIds: ReadonlySet<string>
+  newProjectIds: ReadonlySet<string>
+  onNavigate: (loc: ProjectLocation) => void
+  onOpenEditor: (editor: ProjectEditorTarget) => void
+  onSwipeDeleteFolder: (folder: Folder) => void
+  onSwipeDeleteProject: (project: Project) => void
+  onRestoreTask: (task: Task) => void
+  onEditTask: (task: Task) => void
+  onSwipeDeleteTask: (task: Task) => void
+  onCreate?: () => void
+}) {
+  useLocale()
+  return (
+    <>
+      {filter !== 'completed' && foldersSorted.length > 0 && (
+        <DsCard flush>
+          <ul className="ds-row-list">
+            {foldersSorted.map(folder => {
+              const count = snapshot.projects.filter(
+                p => p.folderId === folder.id && (filter === 'active' ? !p.archivedAt : true),
+              ).length
+              const isEmptyFolder =
+                !snapshot.projects.some(p => p.folderId === folder.id) &&
+                !snapshot.goals.some(g => g.folderId === folder.id)
+              return (
+                <DsRow
+                  key={folder.id}
+                  dotColor={folder.color}
+                  entering={newFolderIds.has(folder.id)}
+                  collapseOnSwipeLeft={isEmptyFolder}
+                  title={folder.title}
+                  meta={pluralProjects(count)}
+                  onTap={() => onNavigate({ kind: 'folders', id: folder.id })}
+                  onLongPress={() =>
+                    onOpenEditor({
+                      item: { kind: 'folders', id: folder.id, title: folder.title },
+                      initialAction: 'edit',
+                    })
+                  }
+                  onSwipeLeft={() => onSwipeDeleteFolder(folder)}
+                />
+              )
+            })}
+          </ul>
+        </DsCard>
+      )}
+
+      {filter === 'completed' ? (
+        <>
+          {archivedAllProjects.length > 0 && (
+            <div className="proj-card-list">
+              {archivedAllProjects.map(project => (
+                <ProjectSwipeCard
+                  key={project.id}
+                  data={snapshot}
+                  project={project}
+                  today={todayIso}
+                  entering={newProjectIds.has(project.id)}
+                  onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
+                  onEdit={() =>
+                    onOpenEditor({
+                      item: { kind: 'projects', id: project.id, title: project.title },
+                      initialAction: 'edit',
+                    })
+                  }
+                  onDelete={() => onSwipeDeleteProject(project)}
+                />
+              ))}
+            </div>
+          )}
+
+          {completedStandaloneTasks.length > 0 && (
+            <DsCard flush>
+              <ul className="ds-row-list">
+                {completedStandaloneTasks.map(task => (
+                  <DsRow
+                    key={task.id}
+                    checkbox
+                    done
+                    title={task.title}
+                    meta={buildTaskRowMeta(task)}
+                    onToggleCheck={() => onRestoreTask(task)}
+                    onTap={() => onEditTask(task)}
+                    onLongPress={() => onEditTask(task)}
+                    onSwipeLeft={() => onSwipeDeleteTask(task)}
+                  />
+                ))}
+              </ul>
+            </DsCard>
+          )}
+
+          {archivedAllProjects.length === 0 && completedStandaloneTasks.length === 0 && (
+            <DsEmptyState icon="projects" message={t('projects.emptyCompleted')} />
+          )}
+        </>
+      ) : (
+        <>
+          {rootProjects.length > 0 && (
+            <div className="proj-card-list">
+              {rootProjects.map(project => (
+                <ProjectSwipeCard
+                  key={project.id}
+                  data={snapshot}
+                  project={project}
+                  today={todayIso}
+                  entering={newProjectIds.has(project.id)}
+                  onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
+                  onEdit={() =>
+                    onOpenEditor({
+                      item: { kind: 'projects', id: project.id, title: project.title },
+                      initialAction: 'edit',
+                    })
+                  }
+                  onDelete={() => onSwipeDeleteProject(project)}
+                />
+              ))}
+            </div>
+          )}
+
+          {foldersSorted.length === 0 && rootProjects.length === 0 && (
+            <DsEmptyState
+              icon="projects"
+              message={t('projects.empty')}
+              actionLabel={t('projects.createAction')}
+              onAction={onCreate}
+            />
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+export function ProjectsFolderLevel({
+  snapshot,
+  activeFolder,
+  folderProjects,
+  filter,
+  todayIso,
+  hasHeaderBack,
+  newProjectIds,
+  onBack,
+  onNavigate,
+  onOpenEditor,
+  onSwipeDeleteProject,
+  onCreate,
+}: {
+  snapshot: Dataset
+  activeFolder: Folder
+  folderProjects: Project[]
+  filter: ProjectFilter
+  todayIso: string
+  hasHeaderBack: boolean
+  newProjectIds: ReadonlySet<string>
+  onBack: () => void
+  onNavigate: (loc: ProjectLocation) => void
+  onOpenEditor: (editor: ProjectEditorTarget) => void
+  onSwipeDeleteProject: (project: Project) => void
+  onCreate?: () => void
+}) {
+  useLocale()
+  return (
+    <>
+      {!hasHeaderBack && (
+        <DsBackRow
+          label={activeFolder.title}
+          onBack={onBack}
+          onLongPress={() =>
+            onOpenEditor({
+              item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
+              initialAction: 'edit',
+            })
+          }
+        />
+      )}
+
+      {folderProjects.length > 0 ? (
+        <div className="proj-card-list">
+          {folderProjects.map(project => (
+            <ProjectSwipeCard
+              key={project.id}
+              data={snapshot}
+              project={project}
+              today={todayIso}
+              entering={newProjectIds.has(project.id)}
+              onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
+              onEdit={() =>
+                onOpenEditor({
+                  item: { kind: 'projects', id: project.id, title: project.title },
+                  initialAction: 'edit',
+                })
+              }
+              onDelete={() => onSwipeDeleteProject(project)}
+            />
+          ))}
+        </div>
+      ) : (
+        <DsEmptyState
+          icon="projects"
+          message={filter === 'completed' ? t('projects.emptyCompleted') : t('projects.empty')}
+          actionLabel={filter === 'completed' ? undefined : t('projects.createAction')}
+          onAction={filter === 'completed' ? undefined : onCreate}
+        />
+      )}
+    </>
+  )
+}
+
+export function ProjectsProjectLevel({
+  snapshot,
+  activeProject,
+  activeProjectFolder,
+  activeProjectColor,
+  activeProjectSummary,
+  projectDirectTasks,
+  projectStages,
+  orderedProjectStages,
+  filter,
+  hasHeaderBack,
+  newTaskIds,
+  stageOpenOverrides,
+  stageDrag,
+  registerStageEl,
+  onBack,
+  onOpenEditor,
+  onToggleTaskCheck,
+  onEditTask,
+  onDeleteTask,
+  onToggleTaskReady,
+  onToggleStage,
+  onStartStageReorder,
+  onMoveStageReorder,
+  onEndStageReorder,
+  onCancelStageReorder,
+  onSwipeDeleteStage,
+  onCreate,
+}: {
+  snapshot: Dataset
+  activeProject: Project
+  activeProjectFolder: Folder | null
+  activeProjectColor: string
+  activeProjectSummary: ProjectCardSummary
+  projectDirectTasks: Task[]
+  projectStages: Stage[]
+  orderedProjectStages: Stage[]
+  filter: ProjectFilter
+  hasHeaderBack: boolean
+  newTaskIds: ReadonlySet<string>
+  stageOpenOverrides: Record<string, boolean>
+  stageDrag: { stageId: string; offsetY: number; settling: boolean } | null
+  registerStageEl: (id: string, el: HTMLElement | null) => void
+  onBack: () => void
+  onOpenEditor: (editor: ProjectEditorTarget) => void
+  onToggleTaskCheck: (task: Task) => void
+  onEditTask: (task: Task) => void
+  onDeleteTask: (task: Task) => void
+  onToggleTaskReady: (task: Task) => void
+  onToggleStage: (stageId: string, defaultOpen: boolean) => void
+  onStartStageReorder: (stageId: string, stageTitle: string, pointerId: number, clientY: number) => void
+  onMoveStageReorder: (pointerId: number, clientY: number) => void
+  onEndStageReorder: (pointerId: number) => void
+  onCancelStageReorder: (pointerId: number) => void
+  onSwipeDeleteStage: (stage: Stage) => void
+  onCreate?: () => void
+}) {
+  useLocale()
+  return (
+    <>
+      {!hasHeaderBack && (
+        <DsBackRow
+          label={activeProjectFolder ? activeProjectFolder.title : t('nav.projects')}
+          onBack={onBack}
+        />
+      )}
+
+      <ProjectHeaderBlock
+        title={activeProject.title}
+        metaPrefix={activeProjectSummary.metaPrefix}
+        deadlineText={activeProjectSummary.deadlineText}
+        deadlineOverdue={activeProjectSummary.deadlineOverdue}
+        progress={activeProjectSummary.progress}
+        color={activeProjectColor}
+        archived={Boolean(activeProject.archivedAt)}
+        onLongPress={() =>
+          onOpenEditor({
+            item: { kind: 'projects', id: activeProject.id, title: activeProject.title },
+            initialAction: 'edit',
+          })
+        }
+      />
+
+      {/* Direct tasks without stage FIRST */}
+      {projectDirectTasks.length > 0 && (
+        <ProjectTaskRows
+          tasks={projectDirectTasks}
+          newTaskIds={newTaskIds}
+          onToggleCheck={onToggleTaskCheck}
+          onEdit={onEditTask}
+          onDelete={onDeleteTask}
+          onToggleReady={onToggleTaskReady}
+        />
+      )}
+
+      {/* Stage sections below direct tasks */}
+      {orderedProjectStages.map(stage => {
+        const summary = buildStageSectionSummary(snapshot, stage)
+        if (filter === 'completed' && !summary.completed) return null
+        const stageTasks = snapshot.tasks
+          .filter(t => t.stageId === stage.id)
+          .filter(t => (filter === 'completed' ? Boolean(t.completedAt) : true))
+          .sort((a, b) => {
+            const doneDiff = Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt))
+            return doneDiff !== 0 ? doneDiff : a.order - b.order
+          })
+        const defaultOpen = !summary.completed
+        const isOpen = stageOpenOverrides[stage.id] ?? defaultOpen
+        const isReordering = stageDrag?.stageId === stage.id
+        const isSettling = isReordering && Boolean(stageDrag?.settling)
+
+        return (
+          <section
+            key={stage.id}
+            ref={el => registerStageEl(stage.id, el)}
+            className="proj-stage-section"
+            aria-label={stage.title}
+            data-stage-id={stage.id}
+            data-reordering={isReordering ? 'true' : undefined}
+            data-settling={isSettling ? 'true' : undefined}
+            style={
+              isReordering
+                ? {
+                    transform: `translate3d(0, ${stageDrag.offsetY}px, 0) scale(${isSettling ? 1 : 1.03})`,
+                  }
+                : undefined
+            }
+          >
+            <StageHeaderRow
+              headerText={summary.headerText}
+              progress={summary.progress}
+              color={activeProjectColor}
+              completed={summary.completed}
+              expanded={isOpen}
+              canReorder={projectStages.length >= 2}
+              onToggle={() => onToggleStage(stage.id, defaultOpen)}
+              onStartReorder={(pointerId, clientY) =>
+                onStartStageReorder(stage.id, stage.title, pointerId, clientY)
+              }
+              onMoveReorder={onMoveStageReorder}
+              onEndReorder={onEndStageReorder}
+              onCancelReorder={onCancelStageReorder}
+              onSwipeLeft={() => onSwipeDeleteStage(stage)}
+            />
+
+            {stageTasks.length > 0 && (
+              <DsCollapsible open={isOpen}>
+                <ProjectTaskRows
+                  tasks={stageTasks}
+                  newTaskIds={newTaskIds}
+                  onToggleCheck={onToggleTaskCheck}
+                  onEdit={onEditTask}
+                  onDelete={onDeleteTask}
+                  onToggleReady={onToggleTaskReady}
+                />
+              </DsCollapsible>
+            )}
+          </section>
+        )
+      })}
+
+      {projectDirectTasks.length === 0 && projectStages.length === 0 && (
+        <DsEmptyState
+          icon="projects"
+          message={t('projects.emptyTasks')}
+          actionLabel={filter === 'completed' ? undefined : t('projects.addTaskAction')}
+          onAction={filter === 'completed' ? undefined : onCreate}
+        />
+      )}
+    </>
+  )
+}

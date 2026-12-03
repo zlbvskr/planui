@@ -1,0 +1,140 @@
+/* Minimal affordance-only SVG icons */
+const DS_ICON_PATHS = {
+  gear: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.5 1Z" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  check: <path d="m5 12 5 5L19 7" />,
+  trash: (
+    <>
+      <path d="M4 7h16" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+      <path d="M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" />
+    </>
+  ),
+  day: (
+    <>
+      <rect x="4" y="5" width="16" height="16" rx="3" />
+      <path d="M8 3v4M16 3v4M4 11h16" />
+    </>
+  ),
+  projects: <path d="M3 8V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8Z" />,
+  goals: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3.5" />
+    </>
+  ),
+  balance: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 3v18M3 12h18" />
+    </>
+  ),
+  wishes: <path d="M20 5c-3-3-6-1-8 1C10 4 7 2 4 5c-4 4 1 9 8 15 7-6 12-11 8-15Z" />,
+  arrowUp: (
+    <>
+      <path d="M12 19V5" />
+      <path d="m6 11 6-6 6 6" />
+    </>
+  ),
+  arrowLeft: (
+    <>
+      <path d="M19 12H5" />
+      <path d="m11 6-6 6 6 6" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="4" y="5" width="16" height="15" rx="2.5" />
+      <path d="M8 3v4M16 3v4M4 10h16" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  chevronLeft: <path d="m15 6-6 6 6 6" />,
+  chevronRight: <path d="m9 6 6 6-6 6" />,
+  shifts: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M3 10h18M9 10v10M15 10v10" />
+    </>
+  ),
+  eraser: (
+    <>
+      <path d="m7 21 10-10a2.1 2.1 0 0 0 0-3l-3-3a2.1 2.1 0 0 0-3 0L3 13a2.1 2.1 0 0 0 0 3l4 5Z" />
+      <path d="M11 21h10" />
+    </>
+  ),
+  palette: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="9.5" cy="9.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="9.5" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="14" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="14.5" r="1.25" fill="currentColor" stroke="none" />
+    </>
+  ),
+  wallet: (
+    <>
+      <rect x="3" y="6" width="18" height="13" rx="2.5" />
+      <path d="M16 12.5h5M3 10h18" />
+    </>
+  ),
+} as const
+
+export type DsIconName = keyof typeof DS_ICON_PATHS
+
+export function DsIcon({ name, size = 24 }: { name: DsIconName; size?: number }) {
+  return (
+    <svg
+      className="ds-icon"
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {DS_ICON_PATHS[name]}
+    </svg>
+  )
+}
+
+export function DsCheckCircle({ checked }: { checked: boolean }) {
+  return (
+    <span className="ds-check-circle" data-checked={checked ? 'true' : undefined} aria-hidden="true">
+      <svg
+        className="ds-icon"
+        width="16"
+        height="16"
+        style={{ width: 16, height: 16 }}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path className="ds-check-path" pathLength={1} d="m5 12 5 5L19 7" />
+      </svg>
+    </span>
+  )
+}

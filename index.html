@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, shrink-to-fit=no, viewport-fit=cover">
+    <meta name="description" content="PlanUI — особистий offline-first PWA-планувальник" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PlanUI" />
+    <meta property="og:title" content="PlanUI" />
+    <meta property="og:description" content="Особистий offline-first PWA-планувальник: день, проєкти, цілі, баланс життя та бажання." />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PlanUI" />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="%BASE_URL%icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
+    <title>PlanUI</title>
+    <script>
+      (function () {
+        try {
+          var themeKey = 'planui:ui.theme.v1';
+          var stored = localStorage.getItem(themeKey);
+          if (!stored) {
+            var legacy = localStorage.getItem('planner.ui.theme.v1');
+            if (legacy === 'light' || legacy === 'dark' || legacy === 'system') {
+              stored = legacy;
+              localStorage.setItem(themeKey, legacy);
+              localStorage.removeItem('planner.ui.theme.v1');
+            }
+          }
+          var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+          var resolved = stored === 'light' || stored === 'dark' ? stored : (sysLight ? 'light' : 'dark');
+          var root = document.documentElement;
+          root.dataset.theme = resolved;
+          root.style.colorScheme = resolved;
+          var bg = resolved === 'light' ? '#FAF9F6' : '#000000';
+          var tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.setAttribute('content', bg);
+          var cs = document.querySelector('meta[name="color-scheme"]');
+          if (cs) cs.setAttribute('content', resolved);
+          var sb = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+          if (sb) sb.setAttribute('content', resolved === 'light' ? 'default' : 'black-translucent');
+        } catch (e) {}
+      })();
+      (function () {
+        var t;
+        function isStandalone() {
+          return Boolean(
+            navigator.standalone ||
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches && /iPhone|iPod/i.test(navigator.userAgent))
+          );
+        }
+        function resetScroll() {
+          if (!isStandalone()) return;
+          var a = document.activeElement;
+          if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+          if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+        }
+        function fit() {
+          var r = document.documentElement;
+          if (!isStandalone()) {
+            r.style.removeProperty('--app-h');
+            return;
+          }
+          var a = document.activeElement;
+          if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+          resetScroll();
+          if (innerHeight < innerWidth) {
+            r.style.removeProperty('--app-h');
+            return;
+          }
+          var layoutWidth = r.clientWidth || innerWidth;
+          var targetH =
+            screen.width > 0 && layoutWidth > screen.width + 2
+              ? Math.round(screen.height * (layoutWidth / screen.width))
+              : screen.height;
+          if (targetH > innerHeight) {
+            var next = targetH + 'px';
+            if (r.style.getPropertyValue('--app-h') !== next) {
+              r.style.setProperty('--app-h', next);
+            }
+          } else {
+            r.style.removeProperty('--app-h');
+          }
+        }
+        function run() {
+          fit();
+          clearTimeout(t);
+          t = setTimeout(fit, 300);
+        }
+        run();
+        document.addEventListener('DOMContentLoaded', run);
+        addEventListener('load', run);
+        addEventListener('resize', run);
+        addEventListener('orientationchange', run);
+        addEventListener('pageshow', run);
+        addEventListener('scroll', resetScroll, { passive: true });
+        document.addEventListener('focusout', run);
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') run();
+        });
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', run);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Для роботи PlanUI потрібен JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

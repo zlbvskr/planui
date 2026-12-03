@@ -1,0 +1,32 @@
+# Dependencies & build
+node_modules/
+dist/
+*.tsbuildinfo
+*.log
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# OS junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDE / editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Screenshots, recordings & local caches
+screenshots/
+.playwright-cli/
+test-results/
+playwright-report/
+.agents/
+.codex/
+.impeccable/config.local.json
+.impeccable/hook.cache.json

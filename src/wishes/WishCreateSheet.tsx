@@ -3,7 +3,7 @@ import type { PlannerDatabase } from '../data/database'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
 import type { Project, WishFolder } from '../domain/types'
-import { DsBottomSheet, DsButton, DsField, DsTextTabs } from '../ds/components'
+import { DsBottomSheet, DsPrimaryButton, DsSegmented } from '../ds/components'
 import { t, useLocale } from '../i18n'
 import { useCurrency } from '../settings/preferences'
 import { wishDraft, WishFields, wishInput } from './WishFields'
@@ -17,7 +17,7 @@ export function WishCreateSheet({ db, folders, projects, initialFolderId, nextWi
   nextFolderOrder: number
   onClose: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
   const currency = useCurrency()
   const commands = usePlannerCommands(db)
   const formId = useId()
@@ -41,20 +41,49 @@ export function WishCreateSheet({ db, folders, projects, initialFolderId, nextWi
   }
 
   return (
-    <DsBottomSheet open title={t(kind === 'wish' ? 'wishes.newWish' : 'wishes.newFolder')}
+    <DsBottomSheet
+      open
+      title={t(kind === 'wish' ? 'wishes.newWish' : 'wishes.newFolder', undefined, locale)}
       dirty={Boolean(title.trim()) || JSON.stringify(draft) !== JSON.stringify(wishDraft(currency, initialFolderId))}
       onClose={() => { if (!busy) onClose() }}
-      footer={<DsButton type="submit" form={formId} variant="primary" disabled={busy || !title.trim()}>
-        {t(busy ? 'common.saving' : 'common.create')}
-      </DsButton>}>
-      <form id={formId} className="ds-stack-2" onSubmit={event => { event.preventDefault(); void save() }}>
-        <DsTextTabs ariaLabel={t('common.type')} options={[
-          { value: 'wish', label: t('wishes.wish') },
-          { value: 'folder', label: t('common.folder') },
-        ]} value={kind} onChange={next => { setKind(next); setError('') }} />
-        <DsField label={t('common.name')} placeholder={t(kind === 'wish' ? 'wishes.wishPlaceholder' : 'wishes.folderPlaceholder')}
-          required maxLength={1000} disabled={busy} value={title} onChange={event => setTitle(event.target.value)} />
-        {kind === 'wish' && <WishFields draft={draft} onChange={setDraft} projects={projects} folders={folders} busy={busy} />}
+      footer={
+        <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
+          {t(busy ? 'common.saving' : 'common.create', undefined, locale)}
+        </DsPrimaryButton>
+      }
+    >
+      <form id={formId} className="ds-stack-3" onSubmit={event => { event.preventDefault(); void save() }}>
+        <DsSegmented
+          ariaLabel={t('common.type', undefined, locale)}
+          options={[
+            { value: 'wish', label: t('wishes.wish', undefined, locale) },
+            { value: 'folder', label: t('common.folder', undefined, locale) },
+          ]}
+          value={kind}
+          disabled={busy}
+          onChange={next => { setKind(next); setError('') }}
+        />
+
+        <input
+          type="text"
+          className="ds-quick-input"
+          aria-label={t('common.name', undefined, locale)}
+          placeholder={t(kind === 'wish' ? 'wishes.wishPlaceholder' : 'wishes.folderPlaceholder', undefined, locale)}
+          required
+          autoFocus
+          maxLength={1000}
+          disabled={busy}
+          value={title}
+          onChange={event => {
+            setTitle(event.target.value)
+            setError('')
+          }}
+        />
+
+        {kind === 'wish' && (
+          <WishFields draft={draft} onChange={setDraft} projects={projects} folders={folders} busy={busy} />
+        )}
+
         {error && <p className="ds-field-error" role="alert">{error}</p>}
       </form>
     </DsBottomSheet>

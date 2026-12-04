@@ -36,7 +36,7 @@
           var root = document.documentElement;
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
-          var bg = resolved === 'light' ? '#FAF9F6' : '#000000';
+          var bg = resolved === 'light' ? '#F5F5F7' : '#000000';
           var tc = document.querySelector('meta[name="theme-color"]');
           if (tc) tc.setAttribute('content', bg);
           var cs = document.querySelector('meta[name="color-scheme"]');

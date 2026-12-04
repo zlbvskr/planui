@@ -30,7 +30,7 @@ export const CURRENCY_CACHE_KEY = 'planui:ui.currency.v1'
 
 export const THEME_BG_COLOR: Record<ResolvedTheme, string> = {
   dark: '#000000',
-  light: '#FAF9F6',
+  light: '#F5F5F7',
 }
 
 export const CURRENCY_META: Record<CurrencyCode, { code: CurrencyCode; symbol: string; label: string }> = {
@@ -108,7 +108,12 @@ export function syncDocumentTheme(resolved: ResolvedTheme = getResolvedTheme()):
   root.style.colorScheme = resolved
 
   const themeColor = THEME_BG_COLOR[resolved]
-  const themeMeta = document.querySelector('meta[name="theme-color"]')
+  let themeMeta = document.querySelector('meta[name="theme-color"]')
+  if (!themeMeta && document.head) {
+    themeMeta = document.createElement('meta')
+    themeMeta.setAttribute('name', 'theme-color')
+    document.head.appendChild(themeMeta)
+  }
   if (themeMeta) {
     themeMeta.setAttribute('content', themeColor)
   }

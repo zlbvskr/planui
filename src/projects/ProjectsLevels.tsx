@@ -1,7 +1,7 @@
 import { PROJECT_STATUSES } from '../domain/schemas'
 import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
 import type { Dataset, Folder, Project, Stage, Task } from '../domain/types'
-import { DsButton, DsCard, DsCollapsible, DsEmptyState, DsIcon, DsRow } from '../ds/components'
+import { DsButton, DsCard, DsCollapsible, DsEmptyState, DsIcon, DsIconButton, DsRow } from '../ds/components'
 import { DsBackRow } from '../ds/DsBackRow'
 import { t, useLocale } from '../i18n'
 import {
@@ -61,12 +61,12 @@ export function ProjectsRootLevel({
   onSwipeDeleteTask: (task: Task) => void
   onCreate?: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
   return (
     <>
       {filter !== 'completed' && foldersSorted.length > 0 && (
         <DsCard flush>
-          <ul className="ds-row-list">
+          <ul className="ds-row-list proj-folder-list">
             {foldersSorted.map(folder => {
               const count = snapshot.projects.filter(
                 p => p.folderId === folder.id && (filter === 'active' ? p.status === 'active' : true),
@@ -74,6 +74,11 @@ export function ProjectsRootLevel({
               const isEmptyFolder =
                 !snapshot.projects.some(p => p.folderId === folder.id) &&
                 !snapshot.goals.some(g => g.folderId === folder.id)
+              const editFolder = () =>
+                onOpenEditor({
+                  item: { kind: 'folders', id: folder.id, title: folder.title },
+                  initialAction: 'edit',
+                })
               return (
                 <DsRow
                   key={folder.id}
@@ -82,13 +87,18 @@ export function ProjectsRootLevel({
                   collapseOnSwipeLeft={isEmptyFolder}
                   title={folder.title}
                   meta={pluralProjects(count)}
-                  onTap={() => onNavigate({ kind: 'folders', id: folder.id })}
-                  onLongPress={() =>
-                    onOpenEditor({
-                      item: { kind: 'folders', id: folder.id, title: folder.title },
-                      initialAction: 'edit',
-                    })
+                  trailingAction={
+                    <DsIconButton
+                      variant="ghost"
+                      className="proj-more-btn"
+                      aria-label={t('common.moreActions', { title: folder.title }, locale)}
+                      onClick={editFolder}
+                    >
+                      <DsIcon name="more" size={20} />
+                    </DsIconButton>
                   }
+                  onTap={() => onNavigate({ kind: 'folders', id: folder.id })}
+                  onLongPress={editFolder}
                   onSwipeLeft={() => onSwipeDeleteFolder(folder)}
                 />
               )
@@ -190,21 +200,41 @@ export function ProjectsFolderLevel({
   onSwipeDeleteProject: (project: Project) => void
   onCreate?: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
+  const editActiveFolder = () =>
+    onOpenEditor({
+      item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
+      initialAction: 'edit',
+    })
   return (
     <>
       {!hasHeaderBack && (
         <DsBackRow
-          label={activeFolder.title}
+          label={t('nav.projects', undefined, locale)}
           onBack={onBack}
-          onLongPress={() =>
-            onOpenEditor({
-              item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
-              initialAction: 'edit',
-            })
-          }
+          onLongPress={editActiveFolder}
         />
       )}
+
+      <div className="proj-folder-header">
+        <span
+          className="proj-folder-dot"
+          style={{ background: activeFolder.color }}
+          aria-hidden="true"
+        />
+        <div className="proj-folder-heading">
+          <h2 className="ds-t-card">{activeFolder.title}</h2>
+          <p className="ds-t-meta ds-num">{pluralProjects(folderProjects.length)}</p>
+        </div>
+        <DsIconButton
+          variant="ghost"
+          className="proj-more-btn"
+          aria-label={t('common.moreActions', { title: activeFolder.title }, locale)}
+          onClick={editActiveFolder}
+        >
+          <DsIcon name="more" size={20} />
+        </DsIconButton>
+      </div>
 
       {folderProjects.length > 0 ? (
         <ProjectStatusSections projects={folderProjects} filter={filter} {...{ snapshot, todayIso, newProjectIds, onNavigate, onOpenEditor, onSwipeDeleteProject }} />

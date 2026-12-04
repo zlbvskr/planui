@@ -3,7 +3,7 @@ import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
 import type { Project, Wish, WishFolder } from '../domain/types'
-import { DsBottomSheet, DsButton, DsField } from '../ds/components'
+import { DsBottomSheet, DsButton, DsPrimaryButton } from '../ds/components'
 import { t, useLocale } from '../i18n'
 import { wishDraft, WishFields, wishInput } from './WishFields'
 
@@ -14,7 +14,7 @@ export function WishEditorOverlay({ db, wish, folders, projects, close }: {
   projects: readonly Project[]
   close: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
   const commands = usePlannerCommands(db)
   const formId = useId()
   const allowUnpricedPurchase = wish.kind === 'purchase' && !wish.price
@@ -36,29 +36,55 @@ export function WishEditorOverlay({ db, wish, folders, projects, close }: {
   }
 
   return (
-    <DsBottomSheet open title={t(confirmDelete ? 'common.deleting' : 'common.edit')}
+    <DsBottomSheet
+      open
+      title={t(confirmDelete ? 'common.deleting' : 'common.edit', undefined, locale)}
       dirty={!confirmDelete && (title !== wish.title || JSON.stringify(draft) !== JSON.stringify(initial))}
       onClose={() => { if (!busy) close() }}
-      footer={!confirmDelete && <DsButton type="submit" form={formId} variant="primary" disabled={busy || !title.trim()}>
-        {t(busy ? 'common.saving' : 'common.save')}
-      </DsButton>}>
+      footer={
+        !confirmDelete ? (
+          <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
+            {t(busy ? 'common.saving' : 'common.save', undefined, locale)}
+          </DsPrimaryButton>
+        ) : undefined
+      }
+    >
       {confirmDelete ? (
-        <div className="ds-stack-2">
-          <p className="ds-t-body">{t('wishes.deleteConfirm', { title: wish.title })}</p>
-          <DsButton variant="danger" disabled={busy} onClick={() => void run(() => commands.deleteWish(wish.id, 'delete-wish'))}>
-            {t('common.confirmDelete')}
-          </DsButton>
-          <DsButton disabled={busy} onClick={() => setConfirmDelete(false)}>{t('common.cancel')}</DsButton>
+        <div className="ds-stack-3">
+          <p className="ds-t-body">{t('wishes.deleteConfirm', { title: wish.title }, locale)}</p>
+          <div className="ds-stack-1">
+            <DsButton variant="danger" disabled={busy} onClick={() => void run(() => commands.deleteWish(wish.id, 'delete-wish'))}>
+              {t('common.confirmDelete', undefined, locale)}
+            </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
+              {t('common.cancel', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       ) : (
-        <form id={formId} className="ds-stack-2" onSubmit={event => {
-          event.preventDefault()
-          void run(async () => commands.edit('wishes', wish.id, wishInput(title, draft, allowUnpricedPurchase)))
-        }}>
-          <DsField label={t('common.name')} value={title} maxLength={1000} required disabled={busy}
-            onChange={event => setTitle(event.target.value)} />
+        <form
+          id={formId}
+          className="ds-stack-3"
+          onSubmit={event => {
+            event.preventDefault()
+            void run(async () => commands.edit('wishes', wish.id, wishInput(title, draft, allowUnpricedPurchase)))
+          }}
+        >
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('common.name', undefined, locale)}
+            value={title}
+            maxLength={1000}
+            required
+            disabled={busy}
+            onChange={event => setTitle(event.target.value)}
+          />
           <WishFields draft={draft} onChange={setDraft} projects={projects} folders={folders} busy={busy} allowUnpricedPurchase={allowUnpricedPurchase} />
-          <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>{t('common.delete')}</DsButton>
+          <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+            {t('common.delete', undefined, locale)}
+          </DsButton>
         </form>
       )}
       {error && <p className="ds-field-error" role="alert">{error}</p>}

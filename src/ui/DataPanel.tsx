@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
-import { DsButton, DsCard, DsChip, DsSegmented } from '../ds/components'
+import { DsButton, DsCard, DsChip, DsIcon, DsSegmented } from '../ds/components'
 import { useAppSettings, useDatabase } from '../data/queries'
 import { attempt } from '../data/errors'
 import { canShareBackupFile, downloadBackup, shareBackup } from '../data/download'
@@ -349,15 +349,18 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
         <div className="ds-stack-2">
           {!staged && (
             <>
-              <div className="ds-stack-1">
+              <div className="ds-data-actions-grid">
                 <DsButton
                   variant="secondary"
                   disabled={!status?.ok || busy}
                   onClick={() => { void handleExport(false) }}
                 >
-                  {busyAction === 'export'
-                    ? t('common.preparingFile', undefined, locale)
-                    : t('data.export', undefined, locale)}
+                  <DsIcon name="download" size={20} />
+                  <span>
+                    {busyAction === 'export'
+                      ? t('common.preparingFile', undefined, locale)
+                      : t('data.export', undefined, locale)}
+                  </span>
                 </DsButton>
                 <input
                   ref={fileInputRef}
@@ -373,9 +376,12 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
                   disabled={!status?.ok || busy}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {busyAction === 'inspect'
-                    ? t('common.checking', undefined, locale)
-                    : t('data.import', undefined, locale)}
+                  <DsIcon name="upload" size={20} />
+                  <span>
+                    {busyAction === 'inspect'
+                      ? t('common.checking', undefined, locale)
+                      : t('data.import', undefined, locale)}
+                  </span>
                 </DsButton>
               </div>
 
@@ -391,7 +397,7 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
                 </DsButton>
               )}
               <div className="ds-stack-1">
-                <p className="ds-t-meta ds-num">
+                <p className="ds-t-tertiary ds-num">
                   {backupStatus.daysSinceLastBackup === null
                     ? t('data.lastBackupNever', undefined, locale)
                     : t('data.lastBackupAgo', {
@@ -400,11 +406,11 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
                 </p>
                 {healthText && (
                   <>
-                    <p className="ds-t-meta">
+                    <p className="ds-t-tertiary">
                       {healthText.summary}
                       {formattedBytes ? ` · ${formattedBytes}` : ''}
                     </p>
-                    <p className="ds-t-meta">{healthText.backupNote}</p>
+                    <p className="ds-t-tertiary">{healthText.backupNote}</p>
                   </>
                 )}
               </div>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
@@ -19,6 +19,7 @@ import {
   DsChip,
   DsColorDots,
   DsField,
+  DsPrimaryButton,
   DsScoreSlider,
   DsTextArea,
 } from '../ds/components'
@@ -51,6 +52,7 @@ export function SphereSheet({
   close: () => void
 }) {
   useLocale()
+  const formId = useId()
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
   const [scoreDraft, setScoreDraft] = useState<number>(latest?.score ?? 5)
@@ -134,10 +136,27 @@ export function SphereSheet({
       onClose={() => {
         if (!busy) close()
       }}
+      footer={
+        !sphere.archivedAt ? (
+          <DsPrimaryButton type="submit" form={formId} disabled={busy}>
+            {busy ? t('common.saving') : t('common.save')}
+          </DsPrimaryButton>
+        ) : (
+          <DsPrimaryButton
+            disabled={busy}
+            onClick={() => {
+              void restoreFromArchive()
+            }}
+          >
+            {busy ? t('common.restoring') : t('common.restore')}
+          </DsPrimaryButton>
+        )
+      }
     >
       {!sphere.archivedAt ? (
         <form
-          className="balance-sheet-form"
+          id={formId}
+          className="ds-stack-3"
           onSubmit={e => {
             e.preventDefault()
             void saveAssessment()
@@ -173,13 +192,9 @@ export function SphereSheet({
               {error}
             </p>
           )}
-
-          <DsButton type="submit" variant="primary" disabled={busy}>
-            {busy ? t('common.saving') : t('common.save')}
-          </DsButton>
         </form>
       ) : (
-        <div className="balance-sheet-form">
+        <div className="ds-stack-3">
           <div className="balance-archived-head">
             <p className="ds-t-meta">{t('balance.archivedSphere')}</p>
           </div>
@@ -188,15 +203,6 @@ export function SphereSheet({
               {error}
             </p>
           )}
-          <DsButton
-            variant="primary"
-            disabled={busy}
-            onClick={() => {
-              void restoreFromArchive()
-            }}
-          >
-            {busy ? t('common.restoring') : t('common.restore')}
-          </DsButton>
         </div>
       )}
 

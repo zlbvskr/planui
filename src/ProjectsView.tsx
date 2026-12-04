@@ -171,7 +171,7 @@ export function ProjectsView({
     if (!onHeaderBackChange) return
     if (headerFolder) {
       onHeaderBackChange({
-        label: headerFolder.title,
+        label: t('nav.projects', undefined, locale),
         onBack: () => navigateTo({ kind: 'root' }),
         onLongPress: () =>
           setEditor({
@@ -592,11 +592,11 @@ export function ProjectsView({
             </div>
 
             <DsButton
-              variant="circle-primary"
+              variant="fab"
               aria-label={t('common.add')}
               onClick={() => setCreateOpen(true)}
             >
-              <DsIcon name="plus" />
+              <DsIcon name="plus" size={22} />
             </DsButton>
           </div>
         </div>

@@ -13,6 +13,7 @@ import {
   DsChip,
   DsEmptyState,
   DsIcon,
+  DsIconButton,
   DsRow,
   DsStackTransition,
 } from '../ds/components'
@@ -20,11 +21,10 @@ import { useDismissMenu } from '../ds/useDismissMenu'
 import { useEdgeSwipeBack } from '../ds/useEdgeSwipeBack'
 import { useNewItemIds } from '../ds/useNewItemIds'
 import {
-  formatWishMeta,
   pluralWishes,
   wishFolderDotColor,
-  wishProgressPercent,
 } from './wishHelpers'
+import { WishRow } from './WishRow'
 import { WishCreateSheet } from './WishCreateSheet'
 import { WishEditorOverlay } from './WishEditorOverlay'
 import { WishFolderOverlay } from './WishFolderOverlay'
@@ -57,7 +57,7 @@ export function WishesView({
   isActive?: boolean
   resetRequest?: number
 }) {
-  useLocale()
+  const locale = useLocale()
   useCurrency()
   const commands = usePlannerCommands(db)
   const result = useLiveQuery(() => attempt(() => readWishesSnapshot(db)), [db])
@@ -104,18 +104,20 @@ export function WishesView({
   }, [])
   const goBack = useCallback(() => navigate(headerFolder?.parentFolderId ?? null), [navigate, headerFolder?.parentFolderId])
 
+  const parentFolder = path.length >= 2 ? path[path.length - 2] : null
+
   useEffect(() => {
     if (!onHeaderBackChange) return
     if (headerFolder) {
       onHeaderBackChange({
-        label: headerFolder.title,
+        label: parentFolder ? parentFolder.title : t('nav.wishes', undefined, locale),
         onBack: goBack,
         onLongPress: () => setEditFolder({ folder: headerFolder, initialDelete: false }),
       })
     } else {
       onHeaderBackChange(null)
     }
-  }, [onHeaderBackChange, headerFolder, goBack])
+  }, [onHeaderBackChange, headerFolder, parentFolder, goBack, locale])
 
   useEffect(() => () => onHeaderBackChange?.(null), [onHeaderBackChange])
 
@@ -270,8 +272,16 @@ export function WishesView({
   const filterOption = WISH_FILTER_OPTIONS.find(o => o.value === filter)
   const filterLabel = t(filterOption?.labelKey ?? 'filter.active')
 
-  const settingsButton = (title: string, onClick: () => void) => <DsButton variant="circle" className="wish-settings"
-    aria-label={t('wishes.itemSettings', { title })} onClick={onClick}><DsIcon name="gear" size={18} /></DsButton>
+  const settingsButton = (title: string, onClick: () => void) => (
+    <DsIconButton
+      variant="ghost"
+      className="wish-settings"
+      aria-label={t('wishes.itemSettings', { title })}
+      onClick={onClick}
+    >
+      <DsIcon name="more" size={20} />
+    </DsIconButton>
+  )
 
   const folderTotal = (id: string) => [...(totals.get(id) ?? [])]
     .map(([currency, amount]) => formatWishPrice({ currency, amount: fromMinorUnits(amount) })).join(' · ')
@@ -282,7 +292,6 @@ export function WishesView({
         {wishes.map(wish => {
           const isBusy = busyId === wish.id
           const blocker = data.projects.find(project => project.id === wish.blockedByProjectId && project.status !== 'completed')
-          const progress = wishProgressPercent(wish)
           const rowAccent =
             accentColor ??
             (wish.wishFolderId !== null
@@ -290,32 +299,21 @@ export function WishesView({
               : STANDALONE_WISH_ACCENT)
 
           return (
-            <DsRow
+            <WishRow
               key={wish.id}
-              checkbox
-              done={Boolean(wish.purchasedAt)}
+              wish={wish}
+              accentColor={rowAccent}
+              blockerTitle={blocker?.title}
+              busy={isBusy}
               entering={newWishIds.has(wish.id)}
               collapseOnComplete={filter === 'active'}
-              collapseOnSwipeLeft
-              title={wish.title}
-              meta={formatWishMeta(wish, blocker?.title)}
-              checkDisabled={isBusy || Boolean(blocker && !wish.purchasedAt)}
-              checkLabel={!wish.purchasedAt ? t(`wishes.done.${wish.kind}`) + ' · ' + wish.title : undefined}
-              bottomProgress={
-                progress !== null
-                  ? { value: progress, color: rowAccent, label: t('wishes.savedPercent', { percent: progress }) }
-                  : undefined
-              }
               onToggleCheck={() => {
                 if (!isBusy) void togglePurchased(wish)
               }}
-              trailingAction={settingsButton(wish.title, () => setEditWish(wish))}
-              onTap={() => setEditWish(wish)}
-              onLongPress={() => setEditWish(wish)}
-              onSwipeLeft={() => {
+              onEdit={() => setEditWish(wish)}
+              onDelete={() => {
                 if (!isBusy) void deleteWishQuick(wish)
               }}
-              /* Swipe right intentionally disabled in Wishes */
             />
           )
         })}
@@ -325,13 +323,13 @@ export function WishesView({
 
   const renderFolderRows = () => childFolders.length > 0 && filter !== 'received' && (
     <DsCard flush>
-      <ul className="ds-row-list">
+      <ul className="ds-row-list wish-folder-list">
         {childFolders.map(folder => {
           const count = data.wishes.filter(wish => wish.wishFolderId === folder.id && filterMatches(wish)).length
           const edit = () => setEditFolder({ folder, initialDelete: false })
           return <DsRow key={folder.id} dotColor={wishFolderDotColor(folderIndexById.get(folder.id) ?? 0)}
             entering={newFolderIds.has(folder.id)} title={folder.title}
-            meta={[pluralWishes(count), folderTotal(folder.id)].filter(Boolean).join(' · ')}
+            meta={[pluralWishes(count, locale), folderTotal(folder.id)].filter(Boolean).join(' · ')}
             onTap={() => navigate(folder.id)} onLongPress={edit} trailingAction={settingsButton(folder.title, edit)}
             onSwipeLeft={() => { if (busyId !== folder.id) void handleSwipeDeleteFolder(folder) }} />
         })}
@@ -370,10 +368,18 @@ export function WishesView({
             {currentFolder && (
               <>
                 <div className="wish-folder-header">
-                  <DsButton onClick={goBack}><DsIcon name="chevronLeft" size={16} />{t('common.back')}</DsButton>
+                  <span
+                    className="wish-folder-dot"
+                    style={{ background: currentFolderColor }}
+                    aria-hidden="true"
+                  />
                   <div className="wish-folder-heading">
                     <h2 className="ds-t-card">{currentFolder.title}</h2>
-                    {folderTotal(currentFolder.id) && <p className="ds-t-meta">{folderTotal(currentFolder.id)}</p>}
+                    {([pluralWishes(folderWishes.length, locale), folderTotal(currentFolder.id)].filter(Boolean).join(' · ')) && (
+                      <p className="ds-t-meta ds-num">
+                        {[pluralWishes(folderWishes.length, locale), folderTotal(currentFolder.id)].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
                   </div>
                   {settingsButton(currentFolder.title, () => setEditFolder({ folder: currentFolder, initialDelete: false }))}
                 </div>
@@ -458,11 +464,11 @@ export function WishesView({
             </div>
 
             <DsButton
-              variant="circle-primary"
+              variant="fab"
               aria-label={t('common.add')}
               onClick={() => setCreateOpen(true)}
             >
-              <DsIcon name="plus" />
+              <DsIcon name="plus" size={22} />
             </DsButton>
           </div>
         </div>

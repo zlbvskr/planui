@@ -7,16 +7,35 @@ export {
   DsProgress,
   DsCollapsible,
   DsButton,
+  DsPrimaryButton,
+  DsPrimaryButton as PrimaryButton,
+  DsIconButton,
+  DsIconButton as IconButton,
   DsChip,
+  DsChip as Chip,
+  DsChipScroll,
   DsSegmented,
+  DsSegmented as Segmented,
   DsTextTabs,
   DsSwitch,
+  DsSwitch as Switch,
   DsFormGroup,
   DsFormRow,
   DsEmptyState,
+  DsEmptyState as EmptyState,
 } from './DsPrimitives'
 export type { DsButtonVariant, DsSegmentOption } from './DsPrimitives'
-export { DsField, DsTextArea, DsFieldPair, DsColorDots, DsScoreSlider } from './DsFields'
+export {
+  DsField,
+  DsField as Field,
+  DsTextArea,
+  DsSelect,
+  DsSelect as Select,
+  DsFieldPair,
+  DsColorDots,
+  DsScoreSlider,
+} from './DsFields'
+export type { DsSelectOption } from './DsFields'
 export { DsDatePicker, DsDateField, DsTimePicker, DsTimeField } from './DsPickers'
 export { DsRow } from './DsRow'
 export { DsBottomSheet } from './DsBottomSheet'

@@ -49,3 +49,31 @@ export function interpolateHexColor(fromHex: string, toHex: string, t: number): 
   if (clamped >= 1) return toHex
   return lerpRgbToHex(parseHexRgb(fromHex), parseHexRgb(toHex), clamped)
 }
+
+function srgbToLinear(channel: number): number {
+  const s = channel / 255
+  return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+}
+
+function relativeLuminance([r, g, b]: RgbTuple): number {
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
+}
+
+function contrastRatio(l1: number, l2: number): number {
+  const hi = Math.max(l1, l2)
+  const lo = Math.min(l1, l2)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const DARK_INK_HEX = '#0A0A0C'
+const LIGHT_INK_HEX = '#FFFFFF'
+const DARK_INK_LUM = relativeLuminance(parseHexRgb(DARK_INK_HEX))
+const LIGHT_INK_LUM = relativeLuminance(parseHexRgb(LIGHT_INK_HEX))
+
+/** Returns high-contrast dark or light ink for a given hex background color (maximizing WCAG ratio). */
+export function contrastInkColor(bgHex: string): string {
+  const lum = relativeLuminance(parseHexRgb(bgHex))
+  return contrastRatio(lum, DARK_INK_LUM) >= contrastRatio(lum, LIGHT_INK_LUM)
+    ? DARK_INK_HEX
+    : LIGHT_INK_HEX
+}

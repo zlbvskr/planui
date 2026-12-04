@@ -13,7 +13,8 @@ import {
   DsDateField,
   DsFormGroup,
   DsFormRow,
-  DsIcon,
+  DsPrimaryButton,
+  DsSelect,
   DsSwitch,
 } from '../ds/components'
 import { DS_ACCENTS } from '../ds/tokens'
@@ -177,6 +178,11 @@ export function ProjectEditSheet({
     })
   }
 
+  const budgetOptions = [
+    { value: '', label: t('projects.noBudget', undefined, locale) },
+    ...data.goals.filter(goal => goal.finance).map(goal => ({ value: goal.id, label: goal.title })),
+  ]
+
   const destinations: readonly { value: string; title: string }[] =
     item.kind === 'projects'
       ? [{ value: '', title: t('common.noFolder', undefined, locale) }, ...data.folders.map(f => ({ value: f.id, title: f.title }))]
@@ -230,39 +236,37 @@ export function ProjectEditSheet({
       }}
       footer={
         action === 'edit' ? (
-          <DsButton type="submit" form={formId} variant="primary" disabled={busy || !title.trim()}>
+          <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
             {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
-          </DsButton>
+          </DsPrimaryButton>
         ) : undefined
       }
     >
       {action === 'edit' && (
         <form
           id={formId}
-          className="ds-stack-2"
+          className="ds-stack-3"
           onSubmit={e => {
             e.preventDefault()
             handleSave()
           }}
         >
-          <DsFormGroup>
-            <div className="ds-form-row-input-wrap">
-              <input
-                type="text"
-                className="ds-form-row-input"
-                aria-label={t('common.name', undefined, locale)}
-                placeholder={t('common.name', undefined, locale)}
-                required
-                maxLength={1000}
-                disabled={busy}
-                value={title}
-                onChange={e => {
-                  setTitle(e.target.value)
-                  setError('')
-                }}
-              />
-            </div>
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('common.name', undefined, locale)}
+            required
+            maxLength={1000}
+            disabled={busy}
+            value={title}
+            onChange={e => {
+              setTitle(e.target.value)
+              setError('')
+            }}
+          />
 
+          <DsFormGroup>
             {item.kind === 'stages' && (
               <DsFormRow label={t('common.number', undefined, locale)}>
                 <input
@@ -286,16 +290,34 @@ export function ProjectEditSheet({
               value={deadline}
               onChange={setDeadline}
             />
+
+            {projectRow && (
+              <DsDateField
+                label={t('projects.startDate', undefined, locale)}
+                value={statusFields.startDate ?? ''}
+                allowClear
+                onChange={startDate => setStatusFields(prev => ({ ...prev, startDate: startDate || null }))}
+              />
+            )}
           </DsFormGroup>
 
-          {projectRow && <ProjectStatusFields value={statusFields} onChange={setStatusFields} />}
-          {projectRow && <label className="ds-field">
-            <span>{t('projects.budget')}</span>
-            <select className="ds-input" aria-label={t('projects.budget')} value={budgetGoalId} onChange={event => setBudgetGoalId(event.target.value)}>
-              <option value="">{t('projects.noBudget')}</option>
-              {data.goals.filter(goal => goal.finance).map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
-            </select>
-          </label>}
+          {projectRow && (
+            <>
+              <ProjectStatusFields
+                value={statusFields}
+                onChange={setStatusFields}
+                includeStartDate={false}
+                disabled={busy}
+              />
+              <DsSelect
+                label={t('projects.budget', undefined, locale)}
+                value={budgetGoalId}
+                options={budgetOptions}
+                disabled={busy}
+                onChange={setBudgetGoalId}
+              />
+            </>
+          )}
 
           <div className="ds-field">
             <span className="ds-field-label">{t('common.measure', undefined, locale)}</span>
@@ -364,13 +386,27 @@ export function ProjectEditSheet({
           )}
 
           {item.kind === 'folders' && (
-            <DsFormGroup title={t('common.color', undefined, locale)}>
-              <div className="ds-form-row">
-                <DsIcon name="palette" size={18} />
-                <div style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
-                  <DsColorDots value={color} onChange={setColor} ariaLabel={t('projects.folderColorAria', undefined, locale)} />
-                </div>
-              </div>
+            <div className="ds-field">
+              <span className="ds-field-label">{t('common.color', undefined, locale)}</span>
+              <DsColorDots
+                value={color}
+                onChange={setColor}
+                ariaLabel={t('projects.folderColorAria', undefined, locale)}
+              />
+            </div>
+          )}
+
+          {task && <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />}
+          {task && !task.completedAt && (
+            <DsFormGroup>
+              <DsFormRow label={t('ready.inReady', undefined, locale)}>
+                <DsSwitch
+                  checked={isReady}
+                  disabled={busy}
+                  ariaLabel={t('ready.inReady', undefined, locale)}
+                  onChange={setReady}
+                />
+              </DsFormRow>
             </DsFormGroup>
           )}
 
@@ -380,45 +416,39 @@ export function ProjectEditSheet({
             </p>
           )}
 
-          {task && <TaskEnergyField value={energy} onChange={setEnergy} />}
-          {task && !task.completedAt && (
-            <label className="proj-check-option">
-              <input type="checkbox" checked={isReady} onChange={event => setReady(event.target.checked)} />
-              {t('ready.inReady')}
-            </label>
-          )}
+          <div className="ds-stack-1">
+            {item.kind !== 'folders' && (
+              <DsButton
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setDestination(
+                    item.kind === 'projects'
+                      ? 'folderId' in row
+                        ? row.folderId ?? ''
+                        : ''
+                      : task
+                        ? task.stageId ?? task.projectId ?? ''
+                        : 'projectId' in row
+                          ? row.projectId ?? ''
+                          : '',
+                  )
+                  setAction('move')
+                }}
+              >
+                {t('common.move', undefined, locale)}
+              </DsButton>
+            )}
 
-          {item.kind !== 'folders' && (
-            <DsButton
-              variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                setDestination(
-                  item.kind === 'projects'
-                    ? 'folderId' in row
-                      ? row.folderId ?? ''
-                      : ''
-                    : task
-                      ? task.stageId ?? task.projectId ?? ''
-                      : 'projectId' in row
-                        ? row.projectId ?? ''
-                        : '',
-                )
-                setAction('move')
-              }}
-            >
-              {t('common.move', undefined, locale)}
+            <DsButton variant="danger" disabled={busy} onClick={() => setAction('delete')}>
+              {t('common.delete', undefined, locale)}
             </DsButton>
-          )}
-
-          <DsButton variant="danger" disabled={busy} onClick={() => setAction('delete')}>
-            {t('common.delete', undefined, locale)}
-          </DsButton>
+          </div>
         </form>
       )}
 
       {action === 'move' && (
-        <div className="ds-stack-2">
+        <div className="ds-stack-3">
           <div className="ds-chip-row" role="group" aria-label={t('projects.moveTargetAria', undefined, locale)}>
             {destinations.map(dest => (
               <DsChip
@@ -437,33 +467,34 @@ export function ProjectEditSheet({
             </p>
           )}
 
-          <DsButton
-            variant="primary"
-            disabled={busy || (item.kind === 'stages' && !destination)}
-            onClick={() => {
-              void run(async () => {
-                if (item.kind === 'projects') {
-                  return commands.edit('projects', item.id, { folderId: destination || null })
-                }
-                if (item.kind === 'stages') {
-                  return commands.moveStage(item.id, destination)
-                }
-                const stage = data.stages.find(s => s.id === destination)
-                return commands.moveTask(item.id, stage?.projectId ?? (destination || null), stage?.id ?? null)
-              })
-            }}
-          >
-            {t('common.move', undefined, locale)}
-          </DsButton>
+          <div className="ds-stack-1">
+            <DsPrimaryButton
+              disabled={busy || (item.kind === 'stages' && !destination)}
+              onClick={() => {
+                void run(async () => {
+                  if (item.kind === 'projects') {
+                    return commands.edit('projects', item.id, { folderId: destination || null })
+                  }
+                  if (item.kind === 'stages') {
+                    return commands.moveStage(item.id, destination)
+                  }
+                  const stage = data.stages.find(s => s.id === destination)
+                  return commands.moveTask(item.id, stage?.projectId ?? (destination || null), stage?.id ?? null)
+                })
+              }}
+            >
+              {t('common.move', undefined, locale)}
+            </DsPrimaryButton>
 
-          <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
-            {t('common.back', undefined, locale)}
-          </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
+              {t('common.back', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       )}
 
       {action === 'delete' && (
-        <div className="ds-stack-2">
+        <div className="ds-stack-3">
           <p className="ds-t-body">
             {item.kind === 'projects'
               ? t('projects.deleteProjectConfirm', undefined, locale)
@@ -480,40 +511,44 @@ export function ProjectEditSheet({
             </p>
           )}
 
-          {item.kind === 'projects' && (
-            <label className="proj-check-option">
-              <input
-                type="checkbox"
-                checked={dissolve}
-                onChange={e => {
-                  setDissolve(e.target.checked)
-                  setWithContent(false)
-                }}
-              />
-              <span className="ds-t-meta">{t('projects.dissolveProjectOption', undefined, locale)}</span>
-            </label>
-          )}
+          {(item.kind === 'projects' || (item.kind !== 'tasks' && !dissolve) || withContent || taskHasHistory) && (
+            <DsFormGroup>
+              {item.kind === 'projects' && (
+                <DsFormRow label={t('projects.dissolveProjectOption', undefined, locale)}>
+                  <DsSwitch
+                    checked={dissolve}
+                    disabled={busy}
+                    ariaLabel={t('projects.dissolveProjectOption', undefined, locale)}
+                    onChange={checked => {
+                      setDissolve(checked)
+                      setWithContent(false)
+                    }}
+                  />
+                </DsFormRow>
+              )}
 
-          {item.kind !== 'tasks' && !dissolve && (
-            <label className="proj-check-option">
-              <input
-                type="checkbox"
-                checked={withContent}
-                onChange={e => setWithContent(e.target.checked)}
-              />
-              <span className="ds-t-meta">{t('projects.deleteWithContentOption', undefined, locale)}</span>
-            </label>
-          )}
+              {item.kind !== 'tasks' && !dissolve && (
+                <DsFormRow label={t('projects.deleteWithContentOption', undefined, locale)}>
+                  <DsSwitch
+                    checked={withContent}
+                    disabled={busy}
+                    ariaLabel={t('projects.deleteWithContentOption', undefined, locale)}
+                    onChange={setWithContent}
+                  />
+                </DsFormRow>
+              )}
 
-          {(withContent || taskHasHistory) && (
-            <label className="proj-check-option">
-              <input
-                type="checkbox"
-                checked={eraseHistory}
-                onChange={e => setEraseHistory(e.target.checked)}
-              />
-              <span className="ds-t-meta">{t('projects.eraseHistoryOption', undefined, locale)}</span>
-            </label>
+              {(withContent || taskHasHistory) && (
+                <DsFormRow label={t('projects.eraseHistoryOption', undefined, locale)}>
+                  <DsSwitch
+                    checked={eraseHistory}
+                    disabled={busy}
+                    ariaLabel={t('projects.eraseHistoryOption', undefined, locale)}
+                    onChange={setEraseHistory}
+                  />
+                </DsFormRow>
+              )}
+            </DsFormGroup>
           )}
 
           {error && (
@@ -522,24 +557,26 @@ export function ProjectEditSheet({
             </p>
           )}
 
-          <DsButton
-            variant="danger"
-            disabled={busy || (taskHasHistory && !eraseHistory) || (item.kind === 'projects' && !withContent && !dissolve)}
-            onClick={() => {
-              void run(async () => {
-                if (item.kind === 'tasks') return commands.deleteTask(item.id, 'delete-task', eraseHistory)
-                if (item.kind === 'projects' && dissolve) return commands.dissolveProject(item.id, 'dissolve-project')
-                if (withContent) return commands.deleteProjectContent(item.kind, item.id, 'delete-content', eraseHistory)
-                return commands.removeContainer(item.kind, item.id)
-              }, true)
-            }}
-          >
-            {t('common.confirmDelete', undefined, locale)}
-          </DsButton>
+          <div className="ds-stack-1">
+            <DsButton
+              variant="danger"
+              disabled={busy || (taskHasHistory && !eraseHistory) || (item.kind === 'projects' && !withContent && !dissolve)}
+              onClick={() => {
+                void run(async () => {
+                  if (item.kind === 'tasks') return commands.deleteTask(item.id, 'delete-task', eraseHistory)
+                  if (item.kind === 'projects' && dissolve) return commands.dissolveProject(item.id, 'dissolve-project')
+                  if (withContent) return commands.deleteProjectContent(item.kind, item.id, 'delete-content', eraseHistory)
+                  return commands.removeContainer(item.kind, item.id)
+                }, true)
+              }}
+            >
+              {t('common.confirmDelete', undefined, locale)}
+            </DsButton>
 
-          <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
-            {t('common.cancel', undefined, locale)}
-          </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>
+              {t('common.cancel', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       )}
     </DsBottomSheet>

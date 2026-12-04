@@ -5,8 +5,18 @@ import { attempt } from '../data/errors'
 import { usePlannerCommands } from '../data/queries'
 import { readRoutines } from '../data/routines'
 import type { Routine } from '../domain/types'
-import { DsBottomSheet, DsButton, DsField, DsIcon } from '../ds/components'
-import { t, useLocale } from '../i18n'
+import {
+  DsBottomSheet,
+  DsButton,
+  DsCheckCircle,
+  DsCollapsible,
+  DsEmptyState,
+  DsField,
+  DsIcon,
+  DsPrimaryButton,
+  DsSegmented,
+} from '../ds/components'
+import { formatNumber, t, useLocale } from '../i18n'
 import type { WeekStartPreference } from '../settings/preferences'
 import { showUndoToast } from '../ui/undo-toast'
 
@@ -15,57 +25,147 @@ export function RoutinesPanel({ db, date, weekStart }: {
   date: string
   weekStart: WeekStartPreference
 }) {
-  useLocale()
+  const locale = useLocale()
   const commands = usePlannerCommands(db)
   const result = useLiveQuery(() => attempt(() => readRoutines(db, date, weekStart)), [db, date, weekStart])
+  const [open, setOpen] = useState(false)
   const [editor, setEditor] = useState<{ routine?: Routine } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const contentId = useId()
 
   async function mark(id: string, markId?: string) {
     if (busy) return
     setBusy(true)
     setError('')
-    const result = await attempt(async () => markId ? commands.undoRoutineMark(markId) : commands.recordRoutine(id, date))
+    const res = await attempt(async () => markId ? commands.undoRoutineMark(markId) : commands.recordRoutine(id, date))
     setBusy(false)
-    if (!result.ok) setError(result.error.message)
+    if (!res.ok) setError(res.error.message)
   }
 
+  const items = result?.ok ? result.value : []
+  const totalCount = items.length
+  const doneCount = items.reduce((acc, { routine, todayMarks, weekCount }) => {
+    if (routine.kind === 'daily') return acc + (todayMarks.length > 0 ? 1 : 0)
+    return acc + (weekCount >= (routine.weeklyTarget ?? 1) ? 1 : 0)
+  }, 0)
+
   return (
-    <section className="day-routines" aria-label={t('routines.title')}>
-      <details>
-        <summary>{t('routines.title')}</summary>
-        <div className="ds-stack-1 day-routines-list">
-          {result?.ok && result.value.map(({ routine, todayMarks, weekCount }) => {
-            const latest = todayMarks.at(-1)
-            return <div className="day-routine-row" key={routine.id}>
-              <button type="button" className="day-routine-title" onClick={() => setEditor({ routine })}>
-                {routine.title}
-                {routine.kind === 'weekly' && <span className="ds-t-meta ds-num">
-                  {t('routines.weekProgress', { count: weekCount, target: routine.weeklyTarget! })}
-                </span>}
-              </button>
-              {routine.kind === 'daily' ? (
-                <label className="day-routine-check">
-                  <input type="checkbox" checked={Boolean(latest)} disabled={busy}
-                    aria-label={t('routines.markTitle', { title: routine.title })} onChange={() => void mark(routine.id, latest?.id)} />
-                </label>
-              ) : (
-                <div className="day-routine-actions">
-                  <button type="button" className="ds-btn" aria-label={t('routines.undoTitle', { title: routine.title })}
-                    disabled={busy || !latest} onClick={() => void mark(routine.id, latest?.id)}>−</button>
-                  <output aria-label={t('routines.dayCount')}>{todayMarks.length}</output>
-                  <button type="button" className="ds-btn" aria-label={t('routines.markTitle', { title: routine.title })}
-                    disabled={busy} onClick={() => void mark(routine.id)}>+</button>
-                </div>
-              )}
-            </div>
-          })}
-          <DsButton onClick={() => setEditor({})}><DsIcon name="plus" size={16} />{t('routines.add')}</DsButton>
-          {error && <p className="ds-field-error" role="alert">{error}</p>}
-          {result && !result.ok && <p className="ds-field-error" role="alert">{result.error.message}</p>}
-        </div>
-      </details>
+    <section className="day-routines" aria-label={t('routines.title', undefined, locale)}>
+      <div className="day-routines-card" data-open={open ? 'true' : undefined}>
+        <button
+          type="button"
+          className="day-routines-toggle"
+          aria-expanded={open}
+          aria-controls={contentId}
+          onClick={() => setOpen(v => !v)}
+        >
+          <span className="day-routines-toggle-left">
+            <DsIcon name="repeat" size={18} />
+            <span className="day-routines-toggle-title">{t('routines.title', undefined, locale)}</span>
+          </span>
+          <span className="day-routines-toggle-right">
+            {totalCount > 0 && (
+              <span className="day-routines-progress ds-num">
+                {formatNumber(doneCount, undefined, locale)}/{formatNumber(totalCount, undefined, locale)}
+              </span>
+            )}
+            <span className="day-routines-chevron" aria-hidden="true">
+              <DsIcon name="chevronDown" size={18} />
+            </span>
+          </span>
+        </button>
+
+        <DsCollapsible open={open}>
+          <div id={contentId} className="day-routines-body">
+            {result?.ok && totalCount === 0 ? (
+              <DsEmptyState
+                compact
+                icon="repeat"
+                message={t('routines.empty', undefined, locale)}
+                actionLabel={t('routines.add', undefined, locale)}
+                actionVariant="text"
+                actionIcon="plus"
+                onAction={() => setEditor({})}
+              />
+            ) : (
+              <div className="day-routines-list">
+                {items.map(({ routine, todayMarks, weekCount }) => {
+                  const latest = todayMarks.at(-1)
+                  const isDone = routine.kind === 'daily' ? Boolean(latest) : weekCount >= (routine.weeklyTarget ?? 1)
+                  return (
+                    <div className="day-routine-row" key={routine.id} data-done={isDone ? 'true' : undefined}>
+                      {routine.kind === 'daily' && (
+                        <button
+                          type="button"
+                          className="day-routine-check-btn"
+                          role="checkbox"
+                          aria-checked={Boolean(latest)}
+                          aria-label={t('routines.markTitle', { title: routine.title }, locale)}
+                          disabled={busy}
+                          onClick={() => void mark(routine.id, latest?.id)}
+                        >
+                          <DsCheckCircle checked={Boolean(latest)} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`day-routine-title ${isDone ? 'is-done' : ''}`}
+                        onClick={() => setEditor({ routine })}
+                      >
+                        <span className="day-routine-name">{routine.title}</span>
+                        {routine.kind === 'weekly' && (
+                          <span className="ds-t-meta ds-num">
+                            {t(
+                              'routines.weekProgress',
+                              {
+                                count: formatNumber(weekCount, undefined, locale),
+                                target: formatNumber(routine.weeklyTarget!, undefined, locale),
+                              },
+                              locale,
+                            )}
+                          </span>
+                        )}
+                      </button>
+                      {routine.kind === 'weekly' && (
+                        <div className="day-routine-actions">
+                          <button
+                            type="button"
+                            className="day-routine-step-btn"
+                            aria-label={t('routines.undoTitle', { title: routine.title }, locale)}
+                            disabled={busy || !latest}
+                            onClick={() => void mark(routine.id, latest?.id)}
+                          >
+                            −
+                          </button>
+                          <output className="day-routine-count ds-num" aria-label={t('routines.dayCount', undefined, locale)}>
+                            {formatNumber(todayMarks.length, undefined, locale)}
+                          </output>
+                          <button
+                            type="button"
+                            className="day-routine-step-btn"
+                            aria-label={t('routines.markTitle', { title: routine.title }, locale)}
+                            disabled={busy}
+                            onClick={() => void mark(routine.id)}
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+                <button type="button" className="day-routines-add" onClick={() => setEditor({})}>
+                  <DsIcon name="plus" size={16} />
+                  <span>{t('routines.add', undefined, locale)}</span>
+                </button>
+              </div>
+            )}
+            {error && <p className="ds-field-error" role="alert">{error}</p>}
+            {result && !result.ok && <p className="ds-field-error" role="alert">{result.error.message}</p>}
+          </div>
+        </DsCollapsible>
+      </div>
       {editor && <RoutineEditor db={db} routine={editor.routine} close={() => setEditor(null)} onError={setError} />}
     </section>
   )
@@ -77,6 +177,7 @@ function RoutineEditor({ db, routine, close, onError }: {
   close: () => void
   onError: (message: string) => void
 }) {
+  const locale = useLocale()
   const commands = usePlannerCommands(db)
   const formId = useId()
   const [title, setTitle] = useState(routine?.title ?? '')
@@ -86,6 +187,11 @@ function RoutineEditor({ db, routine, close, onError }: {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
   const weeklyTarget = kind === 'weekly' ? Number(target) : null
+
+  const kindOptions: readonly { value: Routine['kind']; label: string }[] = [
+    { value: 'daily', label: t('routines.daily', undefined, locale) },
+    { value: 'weekly', label: t('routines.weekly', undefined, locale) },
+  ]
 
   async function save() {
     if (busy || !title.trim()) return
@@ -109,7 +215,7 @@ function RoutineEditor({ db, routine, close, onError }: {
     }
     close()
     showUndoToast({
-      message: t('common.deletedToast', { title: routine.title }),
+      message: t('common.deletedToast', { title: routine.title }, locale),
       onUndo: async () => {
         const restored = await attempt(() => commands.restoreRecords(result.value))
         if (!restored.ok) onError(restored.error.message)
@@ -118,32 +224,72 @@ function RoutineEditor({ db, routine, close, onError }: {
   }
 
   return (
-    <DsBottomSheet open title={t(confirmDelete ? 'common.deleting' : routine ? 'common.edit' : 'routines.add')}
+    <DsBottomSheet
+      open
+      title={t(confirmDelete ? 'common.deleting' : routine ? 'common.edit' : 'routines.add', undefined, locale)}
       onClose={() => { if (!busy) close() }}
       dirty={!confirmDelete && (title !== (routine?.title ?? '') || kind !== (routine?.kind ?? 'daily') || weeklyTarget !== (routine?.weeklyTarget ?? null))}
-      footer={!confirmDelete && <DsButton variant="primary" type="submit" form={formId} disabled={busy || !title.trim()}>
-        {t(routine ? 'common.save' : 'common.create')}
-      </DsButton>}>
+      footer={
+        !confirmDelete ? (
+          <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
+            {t(routine ? 'common.save' : 'common.create', undefined, locale)}
+          </DsPrimaryButton>
+        ) : undefined
+      }
+    >
       {confirmDelete ? (
-        <div className="ds-stack-2">
-          <p className="ds-t-body">{t('routines.confirmDelete', { title })}</p>
-          <DsButton variant="danger" disabled={busy} onClick={() => void remove()}>{t('common.confirmDelete')}</DsButton>
-          <DsButton disabled={busy} onClick={() => setConfirmDelete(false)}>{t('common.cancel')}</DsButton>
+        <div className="ds-stack-3">
+          <p className="ds-t-body">{t('routines.confirmDelete', { title }, locale)}</p>
+          <div className="ds-stack-1">
+            <DsButton variant="danger" disabled={busy} onClick={() => void remove()}>
+              {t('common.confirmDelete', undefined, locale)}
+            </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
+              {t('common.cancel', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       ) : (
-        <form id={formId} className="ds-stack-2" onSubmit={event => { event.preventDefault(); void save() }}>
-          <DsField label={t('common.name')} value={title} onChange={event => setTitle(event.target.value)} required maxLength={1000} />
-          <label className="ds-field">
-            <span className="ds-field-label">{t('common.type')}</span>
-            <select className="ds-input" aria-label={t('common.type')} value={kind} disabled={Boolean(routine) || busy}
-              onChange={event => setKind(event.target.value as Routine['kind'])}>
-              <option value="daily">{t('routines.daily')}</option>
-              <option value="weekly">{t('routines.weekly')}</option>
-            </select>
-          </label>
-          {kind === 'weekly' && <DsField label={t('routines.weeklyTarget')} type="number" min={1} step={1}
-            value={target} required onChange={event => setTarget(event.target.value)} />}
-          {routine && <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>{t('common.delete')}</DsButton>}
+        <form id={formId} className="ds-stack-3" onSubmit={event => { event.preventDefault(); void save() }}>
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('common.name', undefined, locale)}
+            value={title}
+            autoFocus={!routine}
+            disabled={busy}
+            onChange={event => setTitle(event.target.value)}
+            required
+            maxLength={1000}
+          />
+          <div className="ds-field">
+            <span className="ds-field-label">{t('common.type', undefined, locale)}</span>
+            <DsSegmented<Routine['kind']>
+              ariaLabel={t('common.type', undefined, locale)}
+              options={kindOptions}
+              value={kind}
+              disabled={Boolean(routine) || busy}
+              onChange={setKind}
+            />
+          </div>
+          {kind === 'weekly' && (
+            <DsField
+              label={t('routines.weeklyTarget', undefined, locale)}
+              type="number"
+              min={1}
+              step={1}
+              disabled={busy}
+              value={target}
+              required
+              onChange={event => setTarget(event.target.value)}
+            />
+          )}
+          {routine && (
+            <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              {t('common.delete', undefined, locale)}
+            </DsButton>
+          )}
         </form>
       )}
       {error && <p className="ds-field-error" role="alert">{error}</p>}

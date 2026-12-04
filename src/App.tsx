@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DayView } from './DayView'
 import { headerDateLabel, Temporal } from './calendar'
 import { fullMonthName } from './month/monthScroll'
-import { DsBottomSheet, DsButton, DsIcon } from './ds/components'
+import { DsBottomSheet, DsButton, DsIcon, DsIconButton } from './ds/components'
 import type { DsIconName } from './ds/components'
 import { useLongPressAction } from './ds/useLongPressAction'
 import { DataPanel } from './ui/DataPanel'
@@ -86,12 +86,33 @@ export function App() {
   const [dbLifecycle, setDbLifecycle] = useState<DbLifecycleState>(() => ({ versionChange: null, blocked: false }))
   const [incompatibleError, setIncompatibleError] = useState<string | null>(null)
   const [bottomDockEl, setBottomDockEl] = useState<HTMLDivElement | null>(null)
+  const appShellRef = useRef<HTMLDivElement>(null)
+  const bottomZoneRef = useRef<HTMLDivElement>(null)
   const [diagEnabled, setDiagEnabled] = useState<boolean>(() => readDiagEnabled())
   const [backupReminderTick, setBackupReminderTick] = useState(0)
   const [backupBannerDismissed, setBackupBannerDismissed] = useState(false)
   const [backupBannerExporting, setBackupBannerExporting] = useState(false)
   const diagTapCountRef = useState(() => ({ count: 0, lastAt: 0 }))[0]
   const lastSyncedLangRef = useRef<Locale | undefined>(undefined)
+
+  useEffect(() => {
+    const zone = bottomZoneRef.current
+    const shell = appShellRef.current
+    if (!zone || !shell || typeof ResizeObserver === 'undefined') return
+    const syncHeight = (height: number) => {
+      if (height > 0) {
+        shell.style.setProperty('--bottom-panel-h', `${Math.round(height)}px`)
+      }
+    }
+    syncHeight(zone.clientHeight)
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        syncHeight(entry.contentRect.height)
+      }
+    })
+    observer.observe(zone)
+    return () => observer.disconnect()
+  }, [])
 
   const handleHeaderTitleTap = useCallback(() => {
     const now = Date.now()
@@ -225,7 +246,7 @@ export function App() {
   )
 
   return (
-    <div className="app-shell">
+    <div ref={appShellRef} className="app-shell">
       <header className="app-header">
         <div className="app-header-title">
           {isMonthScreen ? (
@@ -256,14 +277,14 @@ export function App() {
             </>
           )}
         </div>
-        <DsButton
-          variant="circle"
+        <DsIconButton
+          variant="ghost"
           aria-label={t('header.settingsAndData', undefined, locale)}
           aria-haspopup="dialog"
           onClick={() => setDataOpen(true)}
         >
-          <DsIcon name="gear" />
-        </DsButton>
+          <DsIcon name="gear" size={20} />
+        </DsIconButton>
       </header>
       {showBackupBanner && (
         <aside className="backup-reminder-banner" aria-live="polite">
@@ -392,7 +413,7 @@ export function App() {
           )}
         </main>
       </BottomDockContext.Provider>
-      <div className="app-bottom-zone">
+      <div ref={bottomZoneRef} className="app-bottom-zone">
         <UndoToast />
         <div ref={setBottomDockEl} className="app-bottom-dock-slot" />
         <nav className="ds-nav-bar app-bottom-nav" aria-label={t('nav.sectionsAria', undefined, locale)}>

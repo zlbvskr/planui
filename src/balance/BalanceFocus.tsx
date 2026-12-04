@@ -1,33 +1,28 @@
-import { scoreColor } from '../domain/balance'
 import type { LifeArea } from '../domain/types'
-import { DsAnimatedNumber } from '../ds/components'
+import { DsAnimatedNumber, DsChip, DsChipScroll } from '../ds/components'
 import { t, useLocale } from '../i18n'
 
 function FocusChip({
-  name,
+  sphere,
   score,
   onClick,
 }: {
-  name: string
+  sphere: LifeArea
   score: number
   onClick: () => void
 }) {
   return (
-    <button
-      type="button"
-      className="balance-focus-chip"
-      onClick={onClick}
-    >
+    <DsChip className="balance-focus-chip" onClick={onClick}>
       <span
         className="balance-focus-dot"
-        style={{ background: scoreColor(score) }}
+        style={{ background: sphere.color }}
         aria-hidden="true"
       />
-      <span className="balance-focus-name">{name}</span>
-      <span className="balance-focus-score">
+      <span className="balance-focus-name">{sphere.name}</span>
+      <span className="balance-focus-score ds-num">
         <DsAnimatedNumber value={score} />
       </span>
-    </button>
+    </DsChip>
   )
 }
 
@@ -40,40 +35,40 @@ export function BalanceFocus({
   keep: Array<{ sphere: LifeArea; score: number }>
   onSelect: (sphereId: string) => void
 }) {
-  useLocale()
+  const locale = useLocale()
   if (boost.length === 0 && keep.length === 0) return null
 
   return (
-    <div className="balance-focus" aria-label={t('balance.focusAria')}>
+    <div className="balance-focus" aria-label={t('balance.focusAria', undefined, locale)}>
       {boost.length > 0 && (
         <div className="balance-focus-group">
-          <span className="ds-t-meta">{t('balance.improve')}</span>
-          <div className="balance-focus-chips">
+          <span className="ds-t-meta">{t('balance.improve', undefined, locale)}</span>
+          <DsChipScroll>
             {boost.map(item => (
               <FocusChip
                 key={item.sphere.id}
-                name={item.sphere.name}
+                sphere={item.sphere}
                 score={item.score}
                 onClick={() => onSelect(item.sphere.id)}
               />
             ))}
-          </div>
+          </DsChipScroll>
         </div>
       )}
 
       {keep.length > 0 && (
         <div className="balance-focus-group">
-          <span className="ds-t-meta">{t('balance.maintain')}</span>
-          <div className="balance-focus-chips">
+          <span className="ds-t-meta">{t('balance.maintain', undefined, locale)}</span>
+          <DsChipScroll>
             {keep.map(item => (
               <FocusChip
                 key={item.sphere.id}
-                name={item.sphere.name}
+                sphere={item.sphere}
                 score={item.score}
                 onClick={() => onSelect(item.sphere.id)}
               />
             ))}
-          </div>
+          </DsChipScroll>
         </div>
       )}
     </div>

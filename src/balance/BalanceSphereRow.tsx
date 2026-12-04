@@ -1,6 +1,6 @@
 import { useRef } from 'react'
-import { scoreColor, scoreInkColor } from '../domain/balance'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
+import { contrastInkColor } from '../ds/color'
 import { DsAnimatedNumber, DsIcon } from '../ds/components'
 import { DRAG_LONG_PRESS_MS, trySetPointerCapture } from '../ds/gestures'
 import { useSwipeRow } from '../ds/useSwipeRow'
@@ -157,6 +157,11 @@ export function BalanceSphereRow({
           >
             <span className="balance-sphere-main">
               <span className="balance-sphere-index">{index}</span>
+              <span
+                className="balance-sphere-dot"
+                style={{ background: sphere.color }}
+                aria-hidden="true"
+              />
               <span className="balance-sphere-name">{sphere.name}</span>
             </span>
 
@@ -164,8 +169,8 @@ export function BalanceSphereRow({
               <span
                 className="balance-score-pill"
                 style={{
-                  background: scoreColor(latest.score),
-                  color: scoreInkColor(latest.score),
+                  background: sphere.color,
+                  color: contrastInkColor(sphere.color),
                 }}
               >
                 <DsAnimatedNumber value={latest.score} />

@@ -5,10 +5,10 @@ import { attempt } from '../data/errors'
 import { DS_ACCENT_HEXES } from '../ds/tokens'
 import {
   DsBottomSheet,
-  DsButton,
   DsColorDots,
-  DsFormGroup,
-  DsIcon,
+  DsField,
+  DsPrimaryButton,
+  DsTextArea,
 } from '../ds/components'
 import { t, useLocale } from '../i18n'
 
@@ -60,59 +60,47 @@ export function SphereCreateOverlay({
         if (!busy) close()
       }}
       footer={
-        <DsButton type="submit" form={formId} variant="primary" disabled={busy || !name.trim()}>
+        <DsPrimaryButton type="submit" form={formId} disabled={busy || !name.trim()}>
           {busy ? t('common.adding', undefined, locale) : t('common.add', undefined, locale)}
-        </DsButton>
+        </DsPrimaryButton>
       }
     >
       <form
         id={formId}
-        className="balance-sheet-form"
+        className="ds-stack-3"
         onSubmit={e => {
           e.preventDefault()
           void submit()
         }}
       >
-        <DsFormGroup>
-          <div className="ds-form-row-input-wrap">
-            <input
-              type="text"
-              className="ds-form-row-input"
-              aria-label={t('common.name', undefined, locale)}
-              placeholder={t('balance.spherePlaceholder', undefined, locale)}
-              required
-              maxLength={1000}
-              value={name}
-              disabled={busy}
-              onChange={e => {
-                setName(e.target.value)
-                setError('')
-              }}
-            />
-          </div>
-          <div className="ds-form-row-input-wrap">
-            <textarea
-              className="ds-form-row-input"
-              aria-label={t('balance.tenDescription', undefined, locale)}
-              placeholder={t('balance.tenPlaceholder', undefined, locale)}
-              rows={3}
-              maxLength={4000}
-              value={tenDescription}
-              disabled={busy}
-              style={{ resize: 'vertical' }}
-              onChange={e => setTenDescription(e.target.value)}
-            />
-          </div>
-        </DsFormGroup>
+        <DsField
+          label={t('common.name', undefined, locale)}
+          placeholder={t('balance.spherePlaceholder', undefined, locale)}
+          required
+          autoFocus
+          maxLength={1000}
+          value={name}
+          disabled={busy}
+          onChange={e => {
+            setName(e.target.value)
+            setError('')
+          }}
+        />
 
-        <DsFormGroup title={t('common.color', undefined, locale)}>
-          <div className="ds-form-row">
-            <DsIcon name="palette" size={18} />
-            <div style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
-              <DsColorDots value={color} onChange={setColor} />
-            </div>
-          </div>
-        </DsFormGroup>
+        <DsTextArea
+          label={t('balance.tenDescription', undefined, locale)}
+          placeholder={t('balance.tenPlaceholder', undefined, locale)}
+          rows={3}
+          maxLength={4000}
+          value={tenDescription}
+          disabled={busy}
+          onChange={e => setTenDescription(e.target.value)}
+        />
+
+        <div className="ds-field">
+          <span className="ds-field-label">{t('common.color', undefined, locale)}</span>
+          <DsColorDots value={color} onChange={setColor} />
+        </div>
 
         {error && (
           <p className="ds-field-error" role="alert">

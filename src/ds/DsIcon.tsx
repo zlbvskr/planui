@@ -91,11 +91,40 @@ const DS_ICON_PATHS = {
       <path d="M16 12.5h5M3 10h18" />
     </>
   ),
+  download: (
+    <>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M5 20h14" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15V3" />
+      <path d="m7 8 5-5 5 5" />
+      <path d="M5 20h14" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    </>
+  ),
+  repeat: (
+    <>
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+    </>
+  ),
 } as const
 
 export type DsIconName = keyof typeof DS_ICON_PATHS
 
-export function DsIcon({ name, size = 24 }: { name: DsIconName; size?: number }) {
+export function DsIcon({ name, size = 20 }: { name: DsIconName; size?: number }) {
   return (
     <svg
       className="ds-icon"

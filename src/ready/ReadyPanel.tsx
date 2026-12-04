@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { TASK_ENERGIES } from '../domain/schemas'
 import type { TaskView } from '../data/task-board'
-import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsIcon, DsRow } from '../ds/components'
+import { DsAnimatedNumber, DsButton, DsChip, DsChipScroll, DsDetentDrawer, DsEmptyState, DsIcon, DsRow } from '../ds/components'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { useNewItemIds } from '../ds/useNewItemIds'
@@ -167,10 +167,21 @@ export function ReadyPanel({
         onEscape={closeDrawer}
       >
         {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
-        <div className="ds-chip-row-scroll ready-energy-filter" role="group" aria-label={t('task.energy')}>
-          <DsChip active={energy === 'all'} onClick={() => setEnergy('all')}>{t('filter.all')}</DsChip>
-          {TASK_ENERGIES.map(value => <DsChip key={value} active={energy === value} onClick={() => setEnergy(value)}>{t(`task.energy.${value}`)}</DsChip>)}
-        </div>
+        <DsChipScroll
+          activeKey={energy}
+          className="ready-energy-filter"
+          role="group"
+          ariaLabel={t('task.energy', undefined, locale)}
+        >
+          <DsChip active={energy === 'all'} onClick={() => setEnergy('all')}>
+            {t('filter.all', undefined, locale)}
+          </DsChip>
+          {TASK_ENERGIES.map(value => (
+            <DsChip key={value} active={energy === value} onClick={() => setEnergy(value)}>
+              {t(`task.energy.${value}`, undefined, locale)}
+            </DsChip>
+          ))}
+        </DsChipScroll>
         {loading ? (
           <p className="ds-t-meta ready-status-copy">{t('common.loadingAlt', undefined, locale)}</p>
         ) : visible.length ? (
@@ -217,7 +228,7 @@ export function ReadyPanel({
             })}
           </ul>
         ) : (
-          <p className="ds-t-meta ready-status-copy">{t('ready.empty', undefined, locale)}</p>
+          <DsEmptyState icon="day" message={t('ready.empty', undefined, locale)} />
         )}
       </DsDetentDrawer>
 
@@ -247,11 +258,11 @@ export function ReadyPanel({
           </span>
         </button>
         <DsButton
-          variant="circle-primary"
+          variant="fab"
           aria-label={t('ready.addTaskAria', undefined, locale)}
           onClick={add}
         >
-          <DsIcon name="plus" />
+          <DsIcon name="plus" size={22} />
         </DsButton>
       </header>
     </div>

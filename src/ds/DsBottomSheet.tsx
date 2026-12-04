@@ -9,6 +9,7 @@ import {
 } from './gestures'
 import { animateSpring, resolveMotionDuration, SPRING_PRESETS } from './motion'
 import { DsIcon } from './DsIcon'
+import { DsIconButton } from './DsPrimitives'
 import { historyStack } from '../ui/history-stack'
 import { t, useLocale } from '../i18n'
 
@@ -425,15 +426,14 @@ export function DsBottomSheet({
           ) : (
             <span className="ds-sheet-title-spacer" aria-hidden="true" />
           )}
-          <button
-            type="button"
-            className="ds-sheet-close"
+          <DsIconButton
+            variant="subtle"
             data-testid="ds-sheet-close"
             aria-label={t('common.close', undefined, locale)}
             onClick={() => requestClose(false)}
           >
-            <DsIcon name="close" size={18} />
-          </button>
+            <DsIcon name="close" size={16} />
+          </DsIconButton>
         </div>
 
         {confirmingDiscard && (

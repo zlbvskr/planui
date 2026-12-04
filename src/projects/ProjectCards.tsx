@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import type { Dataset, Project, Task } from '../domain/types'
-import { DsCard, DsIcon, DsProgress, DsRow } from '../ds/components'
+import { DsCard, DsIcon, DsIconButton, DsProgress, DsRow } from '../ds/components'
 import { DRAG_LONG_PRESS_MS, LONG_PRESS_MS, trySetPointerCapture } from '../ds/gestures'
 import { useLongPressAction } from '../ds/useLongPressAction'
 import { useSwipeRow } from '../ds/useSwipeRow'
@@ -27,35 +27,46 @@ export function ProjectHeaderBlock({
   archived: boolean
   onLongPress: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
   const pressProps = useLongPressAction({ onTap: onLongPress, onLongPress })
 
   return (
-    <button
-      type="button"
-      className="proj-detail-head"
-      data-archived={archived ? 'true' : undefined}
-      {...pressProps}
-    >
-      <h2 className={`ds-t-card proj-detail-title ${archived ? 'ds-row-title-done' : ''}`.trim()}>{title}</h2>
-      {(metaPrefix || deadlineText) && (
-        <span className="ds-t-meta ds-num">
-          {metaPrefix}
-          {metaPrefix && deadlineText ? ' · ' : null}
-          {deadlineText &&
-            (deadlineOverdue ? (
-              <span className="ds-deadline-overdue">{deadlineText}</span>
-            ) : (
-              deadlineText
-            ))}
-        </span>
-      )}
+    <div className="proj-detail-head" data-archived={archived ? 'true' : undefined}>
+      <div className="proj-detail-head-row">
+        <button
+          type="button"
+          className="proj-detail-head-main"
+          {...pressProps}
+        >
+          <h2 className={`ds-t-card proj-detail-title ${archived ? 'ds-row-title-done' : ''}`.trim()}>{title}</h2>
+          {(metaPrefix || deadlineText) && (
+            <span className="ds-t-meta ds-num">
+              {metaPrefix}
+              {metaPrefix && deadlineText ? ' · ' : null}
+              {deadlineText &&
+                (deadlineOverdue ? (
+                  <span className="ds-deadline-overdue">{deadlineText}</span>
+                ) : (
+                  deadlineText
+                ))}
+            </span>
+          )}
+        </button>
+        <DsIconButton
+          variant="ghost"
+          className="proj-more-btn"
+          aria-label={t('common.moreActions', { title }, locale)}
+          onClick={onLongPress}
+        >
+          <DsIcon name="more" size={20} />
+        </DsIconButton>
+      </div>
       {progress !== null && (
         <div className="proj-card-progress">
-          <DsProgress value={progress} color={color} label={t('format.progressTitle', { title })} />
+          <DsProgress value={progress} color={color} label={t('format.progressTitle', { title }, locale)} />
         </div>
       )}
-    </button>
+    </div>
   )
 }
 

@@ -9,10 +9,13 @@ import {
   DsBottomSheet,
   DsButton,
   DsChip,
+  DsChipScroll,
   DsDateField,
   DsFormGroup,
   DsFormRow,
+  DsPrimaryButton,
   DsSegmented,
+  DsSelect,
   DsSwitch,
 } from '../ds/components'
 import { isCurrencyMeasureUnit, t, useLocale, type TranslationKey } from '../i18n'
@@ -28,6 +31,8 @@ const MEASURE_CHIPS: readonly { value: MeasureChipKey; labelKey?: TranslationKey
   { value: '%', rawLabel: '%' },
   { value: 'boolean', labelKey: 'unit.boolean' },
 ]
+
+const CURRENCY_OPTIONS = GOAL_CURRENCIES.map(code => ({ value: code, label: code }))
 
 function detectMeasureKey(measure: Measure | null): MeasureChipKey {
   if (!measure) return 'none'
@@ -138,29 +143,34 @@ export function GoalEditor({
 
   const sourceOptions = [
     { value: 'manual' as const, label: t('goals.manual', undefined, locale) },
-    { value: 'folder' as const, label: t('common.folder') },
-    { value: 'project' as const, label: t('projects.project') },
-    { value: 'finance' as const, label: t('goals.finance') },
+    { value: 'folder' as const, label: t('common.folder', undefined, locale) },
+    { value: 'project' as const, label: t('projects.project', undefined, locale) },
+    { value: 'finance' as const, label: t('goals.finance', undefined, locale) },
+  ]
+
+  const projectSelectOptions = [
+    { value: '', label: t('goals.chooseProject', undefined, locale) },
+    ...projects.map(project => ({ value: project.id, label: project.title })),
   ]
 
   function buildManualMeasure(): Measure | null {
     if (measureKey === 'none') return null
     if (measureKey === 'boolean') return { kind: 'boolean', current: boolValue }
 
-    const parsedCurrent = currentValue.trim() === '' ? 0 : Number(currentValue.replace(',', '.'))
-    if (!Number.isFinite(parsedCurrent) || parsedCurrent < 0) {
+    const parsedCurrentNum = currentValue.trim() === '' ? 0 : Number(currentValue.replace(',', '.'))
+    if (!Number.isFinite(parsedCurrentNum) || parsedCurrentNum < 0) {
       throw new RangeError(t('goals.errorCurrentNonNeg', undefined, locale))
     }
     const trimmedTarget = targetValue.trim()
-    let parsedTarget: number | null = null
+    let parsedTargetNum: number | null = null
     if (trimmedTarget !== '') {
-      parsedTarget = Number(trimmedTarget.replace(',', '.'))
-      if (!Number.isFinite(parsedTarget) || parsedTarget <= 0) {
+      parsedTargetNum = Number(trimmedTarget.replace(',', '.'))
+      if (!Number.isFinite(parsedTargetNum) || parsedTargetNum <= 0) {
         throw new RangeError(t('goals.errorTargetPos', undefined, locale))
       }
     }
     const unit = measureKey === 'pcs' ? customUnit.trim() || 'pcs' : measureKey
-    return { kind: 'numeric', unit, current: parsedCurrent, target: parsedTarget }
+    return { kind: 'numeric', unit, current: parsedCurrentNum, target: parsedTargetNum }
   }
 
   async function save(forceReplaceManual = false) {
@@ -295,76 +305,74 @@ export function GoalEditor({
       }}
       footer={
         !confirmDelete && !confirmReplaceManual ? (
-          <DsButton type="submit" form={formId} variant="primary" disabled={!canSubmit}>
+          <DsPrimaryButton type="submit" form={formId} disabled={!canSubmit}>
             {busy
               ? t('common.saving', undefined, locale)
               : goal
                 ? t('common.save', undefined, locale)
                 : t('common.create', undefined, locale)}
-          </DsButton>
+          </DsPrimaryButton>
         ) : undefined
       }
     >
       {confirmDelete && goal ? (
-        <div className="ds-stack-2">
+        <div className="ds-stack-3">
           <p className="ds-t-body">{t('goals.deleteConfirm', { title: goal.title }, locale)}</p>
           {error && (
             <p className="ds-field-error" role="alert">
               {error}
             </p>
           )}
-          <DsButton
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              void runAction(() => commands.removeContainer('goals', goal.id))
-            }}
-          >
-            {t('common.confirmDelete', undefined, locale)}
-          </DsButton>
-          <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
-            {t('common.cancel', undefined, locale)}
-          </DsButton>
+          <div className="ds-stack-1">
+            <DsButton
+              variant="danger"
+              disabled={busy}
+              onClick={() => {
+                void runAction(() => commands.removeContainer('goals', goal.id))
+              }}
+            >
+              {t('common.confirmDelete', undefined, locale)}
+            </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
+              {t('common.cancel', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       ) : (
         <form
           id={formId}
-          className="ds-stack-2"
+          className="ds-stack-3"
           onSubmit={e => {
             e.preventDefault()
             void save(false)
           }}
         >
-          <DsFormGroup>
-            <div className="ds-form-row-input-wrap">
-              <input
-                type="text"
-                className="ds-form-row-input"
-                aria-label={t('common.name', undefined, locale)}
-                placeholder={t('goals.titlePlaceholder', undefined, locale)}
-                required
-                maxLength={1000}
-                disabled={busy}
-                value={title}
-                onChange={e => {
-                  setTitle(e.target.value)
-                  setError('')
-                }}
-              />
-            </div>
-          </DsFormGroup>
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('goals.titlePlaceholder', undefined, locale)}
+            required
+            maxLength={1000}
+            autoFocus={!goal}
+            disabled={busy}
+            value={title}
+            onChange={e => {
+              setTitle(e.target.value)
+              setError('')
+            }}
+          />
 
           <div className="ds-field">
             <span className="ds-field-label">{t('goals.sphere', undefined, locale)}</span>
             {sphereOptions.length === 0 ? (
               <p className="ds-t-meta">{t('goals.noActiveSpheres', undefined, locale)}</p>
             ) : (
-              <div className="ds-chip-row-scroll" role="group" aria-label={t('goals.sphere', undefined, locale)}>
+              <DsChipScroll activeKey={sphereId} ariaLabel={t('goals.sphere', undefined, locale)}>
                 {sphereOptions.map(sphere => (
                   <DsChip
                     key={sphere.id}
                     active={sphereId === sphere.id}
-                    accentColor={sphere.color}
                     disabled={busy}
                     onClick={() => {
                       setSphereId(sphere.id)
@@ -375,14 +383,14 @@ export function GoalEditor({
                     <span>{sphere.name}</span>
                   </DsChip>
                 ))}
-              </div>
+              </DsChipScroll>
             )}
           </div>
 
           <DsFormGroup>
             <DsDateField
               label={t('common.deadline', undefined, locale)}
-              placeholder={t('goals.noDate')}
+              placeholder={t('goals.noDate', undefined, locale)}
               allowClear
               value={deadline}
               onChange={iso => {
@@ -398,6 +406,7 @@ export function GoalEditor({
               ariaLabel={t('common.progress', undefined, locale)}
               options={sourceOptions}
               value={source}
+              disabled={busy}
               onChange={next => {
                 setSource(next)
                 setConfirmReplaceManual(false)
@@ -410,84 +419,116 @@ export function GoalEditor({
           </div>
 
           {source === 'folder' ? (
-            <div className="ds-field">
-              <span className="ds-field-label">{t('common.folder', undefined, locale)}</span>
-              {folders.length === 0 ? (
-                <p className="ds-t-meta">{t('goals.noFolders', undefined, locale)}</p>
-              ) : (
-                <div className="ds-chip-row-scroll" role="group" aria-label={t('common.folder', undefined, locale)}>
-                  {folders.map(folder => (
-                    <DsChip
-                      key={folder.id}
-                      active={folderId === folder.id}
-                      accentColor={folder.color}
-                      disabled={busy}
-                      onClick={() => {
-                        setFolderId(folder.id)
-                        setConfirmReplaceManual(false)
-                        setError('')
-                      }}
-                    >
-                      <span className="ds-chip-dot" style={{ background: folder.color }} aria-hidden="true" />
-                      <span>{folder.title}</span>
-                    </DsChip>
-                  ))}
-                </div>
-              )}
+            <div className="ds-stack-3">
+              <div className="ds-field">
+                <span className="ds-field-label">{t('common.folder', undefined, locale)}</span>
+                {folders.length === 0 ? (
+                  <p className="ds-t-meta">{t('goals.noFolders', undefined, locale)}</p>
+                ) : (
+                  <DsChipScroll activeKey={folderId} ariaLabel={t('common.folder', undefined, locale)}>
+                    {folders.map(folder => (
+                      <DsChip
+                        key={folder.id}
+                        active={folderId === folder.id}
+                        disabled={busy}
+                        onClick={() => {
+                          setFolderId(folder.id)
+                          setConfirmReplaceManual(false)
+                          setError('')
+                        }}
+                      >
+                        <span className="ds-chip-dot" style={{ background: folder.color }} aria-hidden="true" />
+                        <span>{folder.title}</span>
+                      </DsChip>
+                    ))}
+                  </DsChipScroll>
+                )}
+              </div>
 
-              <label className="proj-check-option">
-                <input type="checkbox" checked={folderActiveOnly} onChange={event => setFolderActiveOnly(event.target.checked)} />
-                {t('goals.activeOnly')}
-              </label>
+              <DsFormGroup>
+                <DsFormRow label={t('goals.activeOnly', undefined, locale)}>
+                  <DsSwitch
+                    checked={folderActiveOnly}
+                    disabled={busy}
+                    ariaLabel={t('goals.activeOnly', undefined, locale)}
+                    onChange={setFolderActiveOnly}
+                  />
+                </DsFormRow>
+              </DsFormGroup>
 
               {confirmReplaceManual && (
-                <div className="ds-card ds-stack-1" role="alert">
+                <div className="ds-card ds-stack-2" role="alert">
                   <p className="ds-t-meta">{t('goals.replaceMeasureWarning', undefined, locale)}</p>
-                  <DsButton
-                    variant="primary"
+                  <DsPrimaryButton
                     disabled={busy}
                     onClick={() => {
                       void save(true)
                     }}
                   >
                     {t('goals.confirmReplace', undefined, locale)}
-                  </DsButton>
+                  </DsPrimaryButton>
                 </div>
               )}
             </div>
           ) : source === 'finance' ? (
-            <DsFormGroup>
-              <label className="ds-field">
-                <span>{t('goals.financeCurrency')}</span>
-                <select className="ds-input" aria-label={t('goals.financeCurrency')} value={financeCurrency} onChange={event => setFinanceCurrency(event.target.value as typeof financeCurrency)}>
-                  {GOAL_CURRENCIES.map(code => <option key={code}>{code}</option>)}
-                </select>
-              </label>
-              <label className="ds-field">
-                <span>{t('goals.financeCurrent')}</span>
-                <input className="ds-input" inputMode="decimal" value={financeCurrent} onChange={event => setFinanceCurrent(event.target.value)} />
-              </label>
-              <label className="ds-field">
-                <span>{t('common.target')}</span>
-                <input className="ds-input" inputMode="decimal" value={financeTarget} onChange={event => setFinanceTarget(event.target.value)} />
-              </label>
-              {finance && <p className="ds-t-meta ds-num">
-                {financialAmountsLabel(finance)}<br />{financialDeadlineLabel(finance, deadline || null, today)}
-              </p>}
-            </DsFormGroup>
+            <div className="ds-stack-3">
+              <div className="ds-field">
+                <span className="ds-field-label">{t('goals.financeCurrency', undefined, locale)}</span>
+                <DsSegmented
+                  ariaLabel={t('goals.financeCurrency', undefined, locale)}
+                  options={CURRENCY_OPTIONS}
+                  value={financeCurrency}
+                  disabled={busy}
+                  onChange={setFinanceCurrency}
+                />
+              </div>
+
+              <DsFormGroup>
+                <DsFormRow label={t('goals.financeCurrent', undefined, locale)}>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    className="ds-form-row-inline-num"
+                    placeholder="0"
+                    disabled={busy}
+                    value={financeCurrent}
+                    onChange={event => setFinanceCurrent(event.target.value)}
+                  />
+                </DsFormRow>
+                <DsFormRow label={t('common.target', undefined, locale)}>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    className="ds-form-row-inline-num"
+                    placeholder="1000"
+                    disabled={busy}
+                    value={financeTarget}
+                    onChange={event => setFinanceTarget(event.target.value)}
+                  />
+                </DsFormRow>
+              </DsFormGroup>
+
+              {finance && (
+                <p className="ds-t-meta ds-num">
+                  {financialAmountsLabel(finance)}
+                  <br />
+                  {financialDeadlineLabel(finance, deadline || null, today)}
+                </p>
+              )}
+            </div>
           ) : source === 'project' ? (
-            <label className="ds-field">
-              <span>{t('goals.chooseProject')}</span>
-              <select className="ds-input" aria-label={t('goals.chooseProject')} value={projectId} onChange={event => setProjectId(event.target.value)}>
-                <option value="">{t('goals.chooseProject')}</option>
-                {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
-              </select>
-            </label>
+            <DsSelect
+              label={t('projects.project', undefined, locale)}
+              value={projectId}
+              options={projectSelectOptions}
+              disabled={busy}
+              onChange={setProjectId}
+            />
           ) : (
-            <div className="ds-stack-2">
+            <div className="ds-stack-3">
               <div className="ds-field">
                 <span className="ds-field-label">{t('common.measure', undefined, locale)}</span>
-                <div className="ds-chip-row-scroll" role="group" aria-label={t('common.measure', undefined, locale)}>
+                <DsChipScroll activeKey={measureKey} ariaLabel={t('common.measure', undefined, locale)}>
                   {MEASURE_CHIPS.map(chip => (
                     <DsChip
                       key={chip.value}
@@ -506,7 +547,7 @@ export function GoalEditor({
                           : chip.rawLabel}
                     </DsChip>
                   ))}
-                </div>
+                </DsChipScroll>
               </div>
 
               {(measureKey === 'currency' || measureKey === 'pcs' || measureKey === '%') && (

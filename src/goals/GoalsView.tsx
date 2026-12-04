@@ -328,11 +328,11 @@ export function GoalsView({
             </div>
 
             <DsButton
-              variant="circle-primary"
+              variant="fab"
               aria-label={t('goals.addAria')}
               onClick={() => setEditor({})}
             >
-              <DsIcon name="plus" />
+              <DsIcon name="plus" size={22} />
             </DsButton>
           </div>
         </div>

@@ -18,7 +18,7 @@ import {
   DsField,
   DsFormGroup,
   DsFormRow,
-  DsIcon,
+  DsPrimaryButton,
   DsSwitch,
   DsTimeField,
 } from '../ds/components'
@@ -186,10 +186,9 @@ function EventFormSheet({
         if (!busy) close()
       }}
       footer={
-        <DsButton
+        <DsPrimaryButton
           type="submit"
           form={formId}
-          variant="primary"
           disabled={busy || !draft.title.trim()}
         >
           {busy
@@ -197,33 +196,30 @@ function EventFormSheet({
             : event
               ? t('common.save', undefined, locale)
               : t('common.create', undefined, locale)}
-        </DsButton>
+        </DsPrimaryButton>
       }
     >
       <form
         id={formId}
-        className="ds-stack-2"
+        className="ds-stack-3"
         data-event-busy={busy}
         onSubmit={e => {
           e.preventDefault()
           void save()
         }}
       >
-        <DsFormGroup>
-          <div className="ds-form-row-input-wrap">
-            <input
-              type="text"
-              className="ds-form-row-input"
-              aria-label={t('common.name', undefined, locale)}
-              placeholder={t('event.titlePlaceholder', undefined, locale)}
-              required
-              maxLength={1000}
-              disabled={busy}
-              value={draft.title}
-              onChange={e => edit({ title: e.target.value })}
-            />
-          </div>
-        </DsFormGroup>
+        <input
+          type="text"
+          className="ds-quick-input"
+          aria-label={t('common.name', undefined, locale)}
+          placeholder={t('event.titlePlaceholder', undefined, locale)}
+          required
+          autoFocus={!event}
+          maxLength={1000}
+          disabled={busy}
+          value={draft.title}
+          onChange={e => edit({ title: e.target.value })}
+        />
 
         <DsFormGroup>
           <DsDateField
@@ -317,14 +313,10 @@ function EventFormSheet({
           </div>}
         </DsFormGroup>
 
-        <DsFormGroup title={t('common.color', undefined, locale)}>
-          <div className="ds-form-row">
-            <DsIcon name="palette" size={18} />
-            <div style={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
-              <DsColorDots value={draft.color} onChange={color => edit({ color })} />
-            </div>
-          </div>
-        </DsFormGroup>
+        <div className="ds-field">
+          <span className="ds-field-label">{t('common.color', undefined, locale)}</span>
+          <DsColorDots value={draft.color} onChange={color => edit({ color })} />
+        </div>
 
         {error && (
           <p className="ds-field-error" role="alert">

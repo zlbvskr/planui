@@ -18,6 +18,7 @@ import {
   DsFieldPair,
   DsFormGroup,
   DsFormRow,
+  DsPrimaryButton,
   DsTimeField,
 } from '../ds/components'
 import { t, useLocale } from '../i18n'
@@ -137,10 +138,9 @@ export function ScheduleForm({
         if (!busy) close()
       }}
       footer={
-        <DsButton
+        <DsPrimaryButton
           type="submit"
           form={formId}
-          variant="primary"
           disabled={busy || (!taskId && !title.trim()) || (Boolean(taskId) && !task)}
         >
           {busy
@@ -150,12 +150,12 @@ export function ScheduleForm({
               : taskId
                 ? t('schedule.plan', undefined, locale)
                 : t('common.create', undefined, locale)}
-        </DsButton>
+        </DsPrimaryButton>
       }
     >
       <form
         id={formId}
-        className="ds-stack-2"
+        className="ds-stack-3"
         onSubmit={e => {
           e.preventDefault()
           void save()
@@ -166,23 +166,21 @@ export function ScheduleForm({
             {task?.task.title ?? t('schedule.taskUnavailable', undefined, locale)}
           </p>
         ) : (
-          <DsFormGroup>
-            <div className="ds-form-row-input-wrap">
-              <input
-                type="text"
-                className="ds-form-row-input"
-                aria-label={t('common.name', undefined, locale)}
-                placeholder={t('ready.taskPlaceholder', undefined, locale)}
-                required
-                maxLength={1000}
-                value={title}
-                onChange={e => setTitle(e.target.value)}
-              />
-            </div>
-          </DsFormGroup>
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('ready.taskPlaceholder', undefined, locale)}
+            required
+            autoFocus
+            maxLength={1000}
+            disabled={busy}
+            value={title}
+            onChange={e => setTitle(e.target.value)}
+          />
         )}
 
-        {!taskId && <TaskEnergyField value={energy} onChange={setEnergy} />}
+        {!taskId && <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />}
 
         <DsFormGroup>
           <DsDateField

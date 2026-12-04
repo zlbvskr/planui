@@ -1,8 +1,8 @@
 import type { Inputs, Project, Wish, WishFolder } from '../domain/types'
 import { WISH_KINDS, WISH_URGENCIES } from '../domain/schemas'
 import { formatWishCurrencyUnit, fromMinorUnits, parseWishPriceInput, toMinorUnits, wishPriceToInput } from '../domain/wishes'
-import { DsDateField, DsField, DsFormGroup } from '../ds/components'
-import { t } from '../i18n'
+import { DsDateField, DsField, DsFormGroup, DsSegmented, DsSelect } from '../ds/components'
+import { t, useLocale } from '../i18n'
 import { CURRENCY_CODES } from '../settings/preferences'
 
 export function wishDraft(currency: string, folderId: string | null, wish?: Wish) {
@@ -54,6 +54,7 @@ export function WishFields({ draft, onChange, projects, folders, busy, allowUnpr
   busy: boolean
   allowUnpricedPurchase?: boolean
 }) {
+  const locale = useLocale()
   const set = <K extends keyof WishDraft>(key: K, value: WishDraft[K]) => onChange({ ...draft, [key]: value })
   const unit = formatWishCurrencyUnit(draft.currency)
   const price = sliderAmount(draft.price, draft.currency)
@@ -63,59 +64,132 @@ export function WishFields({ draft, onChange, projects, folders, busy, allowUnpr
   const currencies: readonly string[] = CURRENCY_CODES.includes(draft.currency as typeof CURRENCY_CODES[number])
     ? CURRENCY_CODES : [...CURRENCY_CODES, draft.currency]
 
+  const kindOptions = WISH_KINDS.map(kind => ({
+    value: kind,
+    label: t(`wishes.kind.${kind}`, undefined, locale),
+  }))
+
+  const urgencyOptions = WISH_URGENCIES.map(urgency => ({
+    value: urgency,
+    label: t(`wishes.urgency.${urgency}`, undefined, locale),
+  }))
+
+  const currencyOptions = currencies.map(code => ({ value: code, label: code }))
+
+  const folderOptions = [
+    { value: '', label: t('common.noFolder', undefined, locale) },
+    ...folders.map(folder => ({ value: folder.id, label: folder.title })),
+  ]
+
+  const projectOptions = [
+    { value: '', label: t('common.noProject', undefined, locale) },
+    ...projects.map(project => ({ value: project.id, label: project.title })),
+  ]
+
   return (
-    <DsFormGroup>
-      <div className="ds-form-group-pad ds-stack-2">
-        <label className="ds-field">
-          <span>{t('common.type')}</span>
-          <select className="ds-input" aria-label={t('common.type')} disabled={busy} value={draft.kind} onChange={e => set('kind', e.target.value as Wish['kind'])}>
-            {WISH_KINDS.map(kind => <option key={kind} value={kind}>{t(`wishes.kind.${kind}`)}</option>)}
-          </select>
-        </label>
-        <label className="ds-field">
-          <span>{t('wishes.urgency')}</span>
-          <select className="ds-input" aria-label={t('wishes.urgency')} disabled={busy} value={draft.urgency} onChange={e => set('urgency', e.target.value as Wish['urgency'])}>
-            {WISH_URGENCIES.map(urgency => <option key={urgency} value={urgency}>{t(`wishes.urgency.${urgency}`)}</option>)}
-          </select>
-        </label>
-        <label className="ds-field">
-          <span>{t('goals.financeCurrency')}</span>
-          <select className="ds-input" aria-label={t('goals.financeCurrency')} disabled={busy} value={draft.currency} onChange={e => onChange({ ...draft, currency: e.target.value, savedCurrency: e.target.value })}>
-            {currencies.map(currency => <option key={currency}>{currency}</option>)}
-          </select>
-        </label>
-        <DsField label={t(draft.kind === 'obligation' ? 'wishes.amountLabel' : 'wishes.priceLabel', { unit })}
-          inputMode="decimal" required={draft.kind === 'obligation' || (draft.kind === 'purchase' && !allowUnpricedPurchase)} disabled={busy}
-          value={draft.price} onChange={e => set('price', e.target.value)} />
-        {draft.kind !== 'leisure' && (
-          <>
-            <DsField label={t('wishes.savedLabel', { unit: formatWishCurrencyUnit(draft.savedCurrency) })} inputMode="decimal" disabled={busy}
-              value={draft.saved} onChange={e => set('saved', e.target.value)} />
-            {price > 0n && draft.savedCurrency === draft.currency && <input type="range" aria-label={t('wishes.savedSlider')} min={0} max={Number(max)} value={slider}
-              disabled={busy} onChange={e => set('saved', fromMinorUnits(BigInt(e.target.value) * price / max))} />}
-          </>
-        )}
-        {draft.kind === 'obligation' && <DsDateField label={t('common.deadline')} allowClear value={draft.deadline}
-          onChange={value => set('deadline', value)} />}
-        {draft.kind === 'leisure' && <DsField label={t('wishes.tags')} value={draft.tags} disabled={busy}
-          onChange={e => set('tags', e.target.value)} />}
-        {folders.length > 0 && <label className="ds-field">
-          <span>{t('common.folder')}</span>
-          <select className="ds-input" aria-label={t('common.folder')} disabled={busy} value={draft.folderId} onChange={e => set('folderId', e.target.value)}>
-            <option value="">{t('common.noFolder')}</option>
-            {folders.map(folder => <option key={folder.id} value={folder.id}>{folder.title}</option>)}
-          </select>
-        </label>}
-        {projects.length > 0 && (['blockedBy', 'unlocks'] as const).map(key => (
-          <label className="ds-field" key={key}>
-            <span>{t(`wishes.link.${key}`)}</span>
-            <select className="ds-input" aria-label={t(`wishes.link.${key}`)} disabled={busy} value={draft[key]} onChange={e => set(key, e.target.value)}>
-              <option value="">{t('common.noProject')}</option>
-              {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
-            </select>
-          </label>
-        ))}
+    <div className="ds-stack-3">
+      <div className="ds-field">
+        <span className="ds-field-label">{t('common.type', undefined, locale)}</span>
+        <DsSegmented<Wish['kind']>
+          ariaLabel={t('common.type', undefined, locale)}
+          options={kindOptions}
+          value={draft.kind}
+          disabled={busy}
+          onChange={kind => set('kind', kind)}
+        />
       </div>
-    </DsFormGroup>
+
+      <div className="ds-field">
+        <span className="ds-field-label">{t('wishes.urgency', undefined, locale)}</span>
+        <DsSegmented<Wish['urgency']>
+          ariaLabel={t('wishes.urgency', undefined, locale)}
+          options={urgencyOptions}
+          value={draft.urgency}
+          disabled={busy}
+          onChange={urgency => set('urgency', urgency)}
+        />
+      </div>
+
+      <DsSelect
+        label={t('goals.financeCurrency', undefined, locale)}
+        value={draft.currency}
+        options={currencyOptions}
+        disabled={busy}
+        onChange={nextCurrency => onChange({ ...draft, currency: nextCurrency, savedCurrency: nextCurrency })}
+      />
+
+      <DsField
+        label={t(draft.kind === 'obligation' ? 'wishes.amountLabel' : 'wishes.priceLabel', { unit }, locale)}
+        inputMode="decimal"
+        required={draft.kind === 'obligation' || (draft.kind === 'purchase' && !allowUnpricedPurchase)}
+        disabled={busy}
+        value={draft.price}
+        onChange={e => set('price', e.target.value)}
+      />
+
+      {draft.kind !== 'leisure' && (
+        <>
+          <DsField
+            label={t('wishes.savedLabel', { unit: formatWishCurrencyUnit(draft.savedCurrency) }, locale)}
+            inputMode="decimal"
+            disabled={busy}
+            value={draft.saved}
+            onChange={e => set('saved', e.target.value)}
+          />
+          {price > 0n && draft.savedCurrency === draft.currency && (
+            <input
+              type="range"
+              aria-label={t('wishes.savedSlider', undefined, locale)}
+              min={0}
+              max={Number(max)}
+              value={slider}
+              disabled={busy}
+              onChange={e => set('saved', fromMinorUnits(BigInt(e.target.value) * price / max))}
+            />
+          )}
+        </>
+      )}
+
+      {draft.kind === 'obligation' && (
+        <DsFormGroup>
+          <DsDateField
+            label={t('common.deadline', undefined, locale)}
+            allowClear
+            value={draft.deadline}
+            onChange={value => set('deadline', value)}
+          />
+        </DsFormGroup>
+      )}
+
+      {draft.kind === 'leisure' && (
+        <DsField
+          label={t('wishes.tags', undefined, locale)}
+          value={draft.tags}
+          disabled={busy}
+          onChange={e => set('tags', e.target.value)}
+        />
+      )}
+
+      {folders.length > 0 && (
+        <DsSelect
+          label={t('common.folder', undefined, locale)}
+          value={draft.folderId}
+          options={folderOptions}
+          disabled={busy}
+          onChange={folderId => set('folderId', folderId)}
+        />
+      )}
+
+      {projects.length > 0 && (['blockedBy', 'unlocks'] as const).map(key => (
+        <DsSelect
+          key={key}
+          label={t(`wishes.link.${key}`, undefined, locale)}
+          value={draft[key]}
+          options={projectOptions}
+          disabled={busy}
+          onChange={projectId => set(key, projectId)}
+        />
+      ))}
+    </div>
   )
 }

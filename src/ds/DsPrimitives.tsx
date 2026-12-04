@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useState } from 'react'
-import type { ButtonHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react'
 import { haptic } from './haptic'
 import { prefersReducedMotion } from './motion'
 import { DsIcon, type DsIconName } from './DsIcon'
@@ -77,8 +77,8 @@ export function DsCollapsible({
   )
 }
 
-/* Button — primary (full-width solid fill), secondary (outlined), danger (red text), circle */
-export type DsButtonVariant = 'primary' | 'secondary' | 'danger' | 'circle' | 'circle-primary'
+/* Button — primary (full-width solid fill), secondary (outlined), danger (red text), circle, fab */
+export type DsButtonVariant = 'primary' | 'secondary' | 'danger' | 'circle' | 'circle-primary' | 'fab'
 
 export function DsButton({
   variant = 'secondary',
@@ -87,35 +87,121 @@ export function DsButton({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: DsButtonVariant }) {
   const variantClass =
-    variant === 'circle-primary'
-      ? 'ds-btn-circle ds-btn-circle-primary'
-      : `ds-btn-${variant}`
+    variant === 'fab'
+      ? 'ds-fab-add'
+      : variant === 'circle-primary'
+        ? 'ds-btn-circle ds-btn-circle-primary'
+        : `ds-btn-${variant}`
   return <button {...props} type={type} className={`ds-btn ${variantClass} ${className}`.trim()} />
 }
 
-/* Chip — neutral elevated active state with crisp border (or entity accentColor), never solid white slab */
+/* PrimaryButton — full-width primary action button */
+export function DsPrimaryButton({
+  className = '',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <DsButton {...props} variant="primary" className={className} />
+}
+
+/* IconButton — ghost (borderless header/row icon) or subtle (32px filled circle with >=44px hit target) */
+export function DsIconButton({
+  variant = 'ghost',
+  type = 'button',
+  className = '',
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'ghost' | 'subtle' }) {
+  return (
+    <button
+      {...props}
+      type={type}
+      className={`ds-icon-btn ds-icon-btn-${variant} ${className}`.trim()}
+    />
+  )
+}
+
+/* Chip — 999px pill, uniform selection style, optional integrated clear × action */
 export const DsChip = forwardRef<
   HTMLButtonElement,
-  ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; accentColor?: string }
->(function DsChip({ active = false, accentColor, className = '', style, type = 'button', children, ...props }, ref) {
-  const mergedStyle: CSSProperties | undefined = accentColor
-    ? { ...style, ['--chip-accent' as string]: accentColor }
-    : style
-  return (
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    active?: boolean
+    accentColor?: string
+    onClear?: () => void
+    clearLabel?: string
+  }
+>(function DsChip(
+  { active = false, accentColor: _accentColor, onClear, clearLabel, className = '', style, type = 'button', children, ...props },
+  ref,
+) {
+  const button = (
     <button
       ref={ref}
       {...props}
       type={type}
       aria-pressed={active}
-      style={mergedStyle}
+      style={style}
       className={`ds-chip ${className}`.trim()}
     >
       {children}
     </button>
   )
+  if (!onClear) return button
+  return (
+    <span className="ds-chip-group" data-active={active ? 'true' : undefined}>
+      {button}
+      <button
+        type="button"
+        className="ds-chip-clear"
+        aria-label={clearLabel}
+        disabled={props.disabled}
+        onClick={e => {
+          e.stopPropagation()
+          haptic('tick')
+          onClear()
+        }}
+      >
+        <DsIcon name="close" size={14} />
+      </button>
+    </span>
+  )
 })
 
-/* Segmented Control — elevated active thumb with crisp outline */
+/* Horizontal chip scroller with right-edge fade and automatic scroll-into-view for active chip */
+export function DsChipScroll({
+  activeKey,
+  className = '',
+  role,
+  ariaLabel,
+  children,
+}: {
+  activeKey?: string | null
+  className?: string
+  role?: string
+  ariaLabel?: string
+  children: ReactNode
+}) {
+  const [node, setNode] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!node) return
+    const selected = node.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (selected && typeof selected.scrollIntoView === 'function') {
+      selected.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        inline: 'nearest',
+        block: 'nearest',
+      })
+    }
+  }, [node, activeKey])
+
+  return (
+    <div className={`ds-chip-scroll-fade ${className}`.trim()}>
+      <div ref={setNode} className="ds-chip-row-scroll" role={role} aria-label={ariaLabel}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/* Segmented Control — uniform surface-3 + border-selected active thumb */
 export interface DsSegmentOption<T extends string> {
   readonly value: T
   readonly label: string
@@ -126,11 +212,13 @@ export function DsSegmented<T extends string>({
   value,
   onChange,
   ariaLabel,
+  disabled = false,
 }: {
   options: readonly DsSegmentOption<T>[]
   value: T
   onChange: (next: T) => void
   ariaLabel: string
+  disabled?: boolean
 }) {
   return (
     <div
@@ -144,6 +232,7 @@ export function DsSegmented<T extends string>({
           key={option.value}
           type="button"
           className="ds-segment"
+          disabled={disabled}
           aria-pressed={value === option.value}
           onClick={() => {
             if (option.value !== value) {
@@ -272,28 +361,44 @@ export function DsFormRow({
   )
 }
 
-/* Centered Empty State with muted icon, one sentence, and optional CTA */
+/* Centered Empty State with soft circular icon, max-width 260px text, and optional CTA */
 export function DsEmptyState({
   icon,
   message,
   actionLabel,
   onAction,
+  compact = false,
+  actionVariant = 'secondary',
+  actionIcon,
 }: {
   icon: DsIconName
   message: string
   actionLabel?: string
   onAction?: () => void
+  compact?: boolean
+  actionVariant?: 'secondary' | 'text'
+  actionIcon?: DsIconName
 }) {
   return (
-    <div className="ds-empty-state">
-      <div className="ds-empty-icon" aria-hidden="true">
-        <DsIcon name={icon} size={28} />
-      </div>
-      <p className="ds-t-body ds-empty-msg">{message}</p>
+    <div className={`ds-empty-state ${compact ? 'ds-empty-state-compact' : ''}`.trim()}>
+      {!compact && (
+        <div className="ds-empty-icon" aria-hidden="true">
+          <DsIcon name={icon} size={24} />
+        </div>
+      )}
+      <p className={`${compact ? 'ds-t-meta' : 'ds-t-body'} ds-empty-msg`}>{message}</p>
       {actionLabel && onAction && (
-        <DsButton variant="secondary" className="ds-empty-action" onClick={onAction}>
-          {actionLabel}
-        </DsButton>
+        actionVariant === 'text' ? (
+          <button type="button" className="ds-empty-action-text" onClick={onAction}>
+            {actionIcon && <DsIcon name={actionIcon} size={16} />}
+            <span>{actionLabel}</span>
+          </button>
+        ) : (
+          <DsButton variant="secondary" className="ds-empty-action" onClick={onAction}>
+            {actionIcon && <DsIcon name={actionIcon} size={16} />}
+            <span>{actionLabel}</span>
+          </DsButton>
+        )
       )}
     </div>
   )

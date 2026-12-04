@@ -162,11 +162,11 @@ export function UpcomingDrawerBar({
         </span>
       </button>
       <DsButton
-        variant="circle-primary"
+        variant="fab"
         aria-label={t('month.newEvent', undefined, locale)}
         onClick={onNewEvent}
       >
-        <DsIcon name="plus" />
+        <DsIcon name="plus" size={22} />
       </DsButton>
     </header>
   )

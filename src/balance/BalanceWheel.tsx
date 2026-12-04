@@ -60,7 +60,7 @@ export function BalanceWheel({
     for (const s of sectors) {
       map[s.sphere.id] = {
         radius: s.score !== null ? scoreRadius(s.score, innerRadius, outerRadius) : innerRadius,
-        color: s.fillColor,
+        color: s.sphere.color,
       }
     }
     return map
@@ -69,7 +69,7 @@ export function BalanceWheel({
   const targetSignature = useMemo(
     () =>
       sectors
-        .map(s => `${s.sphere.id}:${s.score ?? 'x'}:${s.fillColor}`)
+        .map(s => `${s.sphere.id}:${s.score ?? 'x'}:${s.sphere.color}`)
         .join('|'),
     [sectors],
   )
@@ -78,7 +78,7 @@ export function BalanceWheel({
     if (!hasWheelIntroPlayed() && !prefersReducedMotion() && sectors.length > 0) {
       const initial: Record<string, SectorVisual> = {}
       for (const s of sectors) {
-        initial[s.sphere.id] = { radius: innerRadius, color: s.fillColor }
+        initial[s.sphere.id] = { radius: innerRadius, color: s.sphere.color }
       }
       return initial
     }
@@ -250,26 +250,26 @@ export function BalanceWheel({
             : t('balance.wheelAria', { count: spheres.length })
         }
       >
-        {/* Subtle mid guide (5) */}
+        {/* Subtle solid guide circles at 5 and 10 */}
         <circle
           cx={cx}
           cy={cy}
           r={scoreRadius(5, innerRadius, outerRadius)}
           fill="none"
           stroke="var(--ds-line)"
+          strokeOpacity={0.7}
           strokeWidth={1}
           pointerEvents="none"
         />
 
-        {/* Thin dashed outer 10-score reference ring */}
         <circle
           cx={cx}
           cy={cy}
           r={outerRadius}
           fill="none"
           stroke="var(--ds-line-strong)"
+          strokeOpacity={0.5}
           strokeWidth={1}
-          strokeDasharray="3 4"
           pointerEvents="none"
         />
 
@@ -281,7 +281,7 @@ export function BalanceWheel({
           }`
           const visual = renderedVisuals[sector.sphere.id] ?? targetVisuals[sector.sphere.id]
           const currentRadius = visual ? visual.radius : innerRadius
-          const currentColor = visual ? visual.color : sector.fillColor
+          const currentColor = visual ? visual.color : sector.sphere.color
           const animatedPath =
             currentRadius > innerRadius + 0.25
               ? sector.isFullCircle
@@ -306,21 +306,18 @@ export function BalanceWheel({
                 }
               }}
             >
-              {/* Full-sector hit target; unrated sectors show dashed outline */}
+              {/* Full-sector hit target with thin solid border */}
               <path
                 d={sector.outerPath}
                 fill={isUnrated ? 'var(--ds-unassessed-fill)' : 'transparent'}
-                fillOpacity={isUnrated ? 0.65 : 0}
+                fillOpacity={isUnrated ? 0.5 : 0}
                 stroke={
                   isSelected
                     ? 'var(--ds-text)'
-                    : isUnrated
-                      ? 'var(--ds-unassessed-stroke)'
-                      : 'var(--ds-line)'
+                    : 'var(--ds-line)'
                 }
-                strokeOpacity={isSelected ? 0.9 : isUnrated ? 0.9 : 0.55}
+                strokeOpacity={isSelected ? 0.9 : 0.65}
                 strokeWidth={isSelected ? 1.5 : 1}
-                strokeDasharray={isUnrated ? '3 3' : undefined}
               />
 
               {/* Score-scaled colored sector (animated outward on first session mount & 300ms on score change) */}

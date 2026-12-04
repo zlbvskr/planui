@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectKind, ProjectLocation } from '../domain/project-tree'
@@ -6,13 +6,17 @@ import { TaskEnergyField } from '../ready/TaskEnergyField'
 import type { Dataset, Task } from '../domain/types'
 import {
   DsBottomSheet,
-  DsButton,
   DsChip,
   DsCollapsible,
   DsColorDots,
+  DsDateField,
   DsDatePicker,
+  DsFormGroup,
+  DsFormRow,
   DsIcon,
-  DsTextTabs,
+  DsPrimaryButton,
+  DsSegmented,
+  DsSwitch,
 } from '../ds/components'
 import { DS_ACCENTS } from '../ds/tokens'
 import { formatNumericDate } from '../settings/preferences'
@@ -34,6 +38,7 @@ export function ProjectCreateSheet({
   onClose: () => void
 }) {
   const locale = useLocale()
+  const formId = useId()
   /* Consistent order everywhere: primary item first, container/secondary second */
   const options = useMemo<readonly { value: ProjectKind; label: string }[]>(() => {
     if (location.kind === 'root') {
@@ -61,7 +66,7 @@ export function ProjectCreateSheet({
   const [isReady, setReady] = useState(false)
   const [energy, setEnergy] = useState<Task['energy']>(null)
   const [duration, setDuration] = useState(30)
-  const [openPicker, setOpenPicker] = useState<'color' | 'folder' | 'deadline' | 'duration' | null>(null)
+  const [openPicker, setOpenPicker] = useState<'folder' | 'deadline' | 'duration' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -152,18 +157,25 @@ export function ProjectCreateSheet({
       onClose={() => {
         if (!busy) onClose()
       }}
+      footer={
+        <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
+          {busy ? t('common.saving', undefined, locale) : t('common.create', undefined, locale)}
+        </DsPrimaryButton>
+      }
     >
       <form
-        className="ds-stack-2"
+        id={formId}
+        className="ds-stack-3"
         onSubmit={e => {
           e.preventDefault()
           void save()
         }}
       >
         {options.length > 1 && (
-          <DsTextTabs
+          <DsSegmented
             options={options}
             value={kind}
+            disabled={busy}
             onChange={next => {
               setKind(next)
               setOpenPicker(null)
@@ -190,159 +202,204 @@ export function ProjectCreateSheet({
           }}
         />
 
-        <div className="ds-quick-bar">
-          <div className="ds-quick-chips">
-            {kind === 'folders' && (
-              <DsChip
-                active={openPicker === 'color'}
-                accentColor={folderColor}
-                onClick={() => setOpenPicker(p => (p === 'color' ? null : 'color'))}
-              >
-                <span className="ds-chip-dot" style={{ background: folderColor }} aria-hidden="true" />
-                <span>{t('common.color', undefined, locale)}</span>
-              </DsChip>
+        {kind === 'folders' && (
+          <div className="ds-field">
+            <span className="ds-field-label">{t('common.color', undefined, locale)}</span>
+            <DsColorDots
+              value={folderColor}
+              onChange={setFolderColor}
+              ariaLabel={t('projects.folderColorAria', undefined, locale)}
+            />
+          </div>
+        )}
+
+        {kind === 'projects' && (
+          <>
+            {location.kind === 'root' && data.folders.length > 0 && (
+              <>
+                <div className="ds-quick-chips">
+                  <DsChip
+                    active={Boolean(folderId) || openPicker === 'folder'}
+                    onClick={() => setOpenPicker(p => (p === 'folder' ? null : 'folder'))}
+                    onClear={
+                      folderId
+                        ? () => {
+                            setFolderId('')
+                            setOpenPicker(null)
+                          }
+                        : undefined
+                    }
+                    clearLabel={t('common.clearSelection', { label: t('common.folder', undefined, locale) }, locale)}
+                  >
+                    {selectedFolder ? (
+                      <span className="ds-chip-dot" style={{ background: selectedFolder.color }} aria-hidden="true" />
+                    ) : (
+                      <DsIcon name="projects" size={16} />
+                    )}
+                    <span>{selectedFolder?.title ?? t('common.folder', undefined, locale)}</span>
+                  </DsChip>
+                </div>
+
+                <DsCollapsible open={openPicker === 'folder'}>
+                  <div className="ds-quick-popover">
+                    <div className="ds-chip-row" role="group" aria-label={t('common.folder', undefined, locale)}>
+                      <DsChip
+                        active={folderId === ''}
+                        onClick={() => {
+                          setFolderId('')
+                          setOpenPicker(null)
+                        }}
+                      >
+                        {t('common.noFolder', undefined, locale)}
+                      </DsChip>
+                      {data.folders.map(folder => (
+                        <DsChip
+                          key={folder.id}
+                          active={folderId === folder.id}
+                          onClick={() => {
+                            setFolderId(folder.id)
+                            setOpenPicker(null)
+                          }}
+                        >
+                          <span className="ds-chip-dot" style={{ background: folder.color }} aria-hidden="true" />
+                          <span>{folder.title}</span>
+                        </DsChip>
+                      ))}
+                    </div>
+                  </div>
+                </DsCollapsible>
+              </>
             )}
 
-            {kind === 'projects' && location.kind === 'root' && data.folders.length > 0 && (
-              <DsChip
-                active={Boolean(folderId) || openPicker === 'folder'}
-                accentColor={selectedFolder?.color}
-                onClick={() => setOpenPicker(p => (p === 'folder' ? null : 'folder'))}
-              >
-                {selectedFolder ? (
-                  <span className="ds-chip-dot" style={{ background: selectedFolder.color }} aria-hidden="true" />
-                ) : (
-                  <DsIcon name="projects" size={15} />
-                )}
-                <span>{selectedFolder?.title ?? t('common.folder', undefined, locale)}</span>
-              </DsChip>
-            )}
+            <DsFormGroup>
+              <DsDateField
+                label={t('common.deadline', undefined, locale)}
+                placeholder={t('common.noDeadline', undefined, locale)}
+                allowClear
+                value={deadline}
+                onChange={setDeadline}
+              />
+              <DsDateField
+                label={t('projects.startDate', undefined, locale)}
+                value={statusFields.startDate ?? ''}
+                allowClear
+                onChange={startDate => setStatusFields(prev => ({ ...prev, startDate: startDate || null }))}
+              />
+            </DsFormGroup>
 
-            {kind !== 'folders' && (
+            <ProjectStatusFields
+              value={statusFields}
+              onChange={setStatusFields}
+              includeStartDate={false}
+              disabled={busy}
+            />
+          </>
+        )}
+
+        {(kind === 'tasks' || kind === 'stages') && (
+          <>
+            <div className="ds-quick-chips">
               <DsChip
                 active={Boolean(deadline) || openPicker === 'deadline'}
                 onClick={() => setOpenPicker(p => (p === 'deadline' ? null : 'deadline'))}
+                onClear={
+                  deadline
+                    ? () => {
+                        setDeadline('')
+                        setOpenPicker(null)
+                      }
+                    : undefined
+                }
+                clearLabel={t('common.clearSelection', { label: t('common.deadline', undefined, locale) }, locale)}
               >
-                <DsIcon name="calendar" size={15} />
+                <DsIcon name="calendar" size={16} />
                 <span className="ds-num">
                   {deadline
                     ? formatNumericDate(deadline, { withYear: false })
                     : t('common.deadline', undefined, locale)}
                 </span>
               </DsChip>
-            )}
 
-            {kind === 'tasks' && (
-              <DsChip
-                active={duration !== 30 || openPicker === 'duration'}
-                onClick={() => setOpenPicker(p => (p === 'duration' ? null : 'duration'))}
-              >
-                <DsIcon name="clock" size={15} />
-                <span className="ds-num">
-                  {duration}
-                  {'\u00A0'}
-                  {t('unit.minutesShort', undefined, locale)}
-                </span>
-              </DsChip>
-            )}
-          </div>
-
-          <DsButton
-            type="submit"
-            variant="circle-primary"
-            disabled={busy || !title.trim()}
-            aria-label={t('common.create', undefined, locale)}
-          >
-            <DsIcon name="arrowUp" size={20} />
-          </DsButton>
-        </div>
-
-        <DsCollapsible open={openPicker === 'color' && kind === 'folders'}>
-          <div className="ds-quick-popover">
-            <DsColorDots
-              value={folderColor}
-              onChange={hex => {
-                setFolderColor(hex)
-                setOpenPicker(null)
-              }}
-              ariaLabel={t('projects.folderColorAria', undefined, locale)}
-            />
-          </div>
-        </DsCollapsible>
-
-        <DsCollapsible open={openPicker === 'folder' && kind === 'projects'}>
-          <div className="ds-quick-popover">
-            <div className="ds-chip-row" role="group" aria-label={t('common.folder', undefined, locale)}>
-              <DsChip
-                active={folderId === ''}
-                onClick={() => {
-                  setFolderId('')
-                  setOpenPicker(null)
-                }}
-              >
-                {t('common.noFolder', undefined, locale)}
-              </DsChip>
-              {data.folders.map(folder => (
+              {kind === 'tasks' && (
                 <DsChip
-                  key={folder.id}
-                  active={folderId === folder.id}
-                  accentColor={folder.color}
-                  onClick={() => {
-                    setFolderId(folder.id)
-                    setOpenPicker(null)
-                  }}
+                  active={duration !== 30 || openPicker === 'duration'}
+                  onClick={() => setOpenPicker(p => (p === 'duration' ? null : 'duration'))}
+                  onClear={
+                    duration !== 30
+                      ? () => {
+                          setDuration(30)
+                          setOpenPicker(null)
+                        }
+                      : undefined
+                  }
+                  clearLabel={t('common.clearSelection', { label: t('common.duration', undefined, locale) }, locale)}
                 >
-                  <span className="ds-chip-dot" style={{ background: folder.color }} aria-hidden="true" />
-                  <span>{folder.title}</span>
-                </DsChip>
-              ))}
-            </div>
-          </div>
-        </DsCollapsible>
-
-        <DsCollapsible open={openPicker === 'deadline' && kind !== 'folders'}>
-          <div className="ds-quick-popover">
-            <DsDatePicker
-              value={deadline}
-              allowClear
-              onChange={iso => {
-                setDeadline(iso)
-                setOpenPicker(null)
-              }}
-              onClear={() => {
-                setDeadline('')
-                setOpenPicker(null)
-              }}
-            />
-          </div>
-        </DsCollapsible>
-
-        <DsCollapsible open={openPicker === 'duration' && kind === 'tasks'}>
-          <div className="ds-quick-popover">
-            <div className="ds-chip-row-scroll" role="group" aria-label={t('common.duration', undefined, locale)}>
-              {DURATION_PRESETS.map(mins => (
-                <DsChip
-                  key={mins}
-                  active={duration === mins}
-                  onClick={() => {
-                    setDuration(mins)
-                    setOpenPicker(null)
-                  }}
-                >
+                  <DsIcon name="clock" size={16} />
                   <span className="ds-num">
-                    {mins} {t('unit.minutesShort', undefined, locale)}
+                    {duration}
+                    {'\u00A0'}
+                    {t('unit.minutesShort', undefined, locale)}
                   </span>
                 </DsChip>
-              ))}
+              )}
             </div>
-          </div>
-        </DsCollapsible>
 
-        {kind === 'tasks' && <>
-          <label className="proj-check-option"><input type="checkbox" checked={isReady} onChange={e => setReady(e.target.checked)} />{t('ready.inReady')}</label>
-          <TaskEnergyField value={energy} onChange={setEnergy} />
-        </>}
-        {kind === 'projects' && <ProjectStatusFields value={statusFields} onChange={setStatusFields} />}
+            <DsCollapsible open={openPicker === 'deadline'}>
+              <div className="ds-quick-popover">
+                <DsDatePicker
+                  value={deadline}
+                  allowClear
+                  onChange={iso => {
+                    setDeadline(iso)
+                    setOpenPicker(null)
+                  }}
+                  onClear={() => {
+                    setDeadline('')
+                    setOpenPicker(null)
+                  }}
+                />
+              </div>
+            </DsCollapsible>
+
+            {kind === 'tasks' && (
+              <>
+                <DsCollapsible open={openPicker === 'duration'}>
+                  <div className="ds-quick-popover">
+                    <div className="ds-chip-row-scroll" role="group" aria-label={t('common.duration', undefined, locale)}>
+                      {DURATION_PRESETS.map(mins => (
+                        <DsChip
+                          key={mins}
+                          active={duration === mins}
+                          onClick={() => {
+                            setDuration(mins)
+                            setOpenPicker(null)
+                          }}
+                        >
+                          <span className="ds-num">
+                            {mins} {t('unit.minutesShort', undefined, locale)}
+                          </span>
+                        </DsChip>
+                      ))}
+                    </div>
+                  </div>
+                </DsCollapsible>
+
+                <DsFormGroup>
+                  <DsFormRow label={t('ready.inReady', undefined, locale)}>
+                    <DsSwitch
+                      checked={isReady}
+                      disabled={busy}
+                      ariaLabel={t('ready.inReady', undefined, locale)}
+                      onChange={setReady}
+                    />
+                  </DsFormRow>
+                </DsFormGroup>
+
+                <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />
+              </>
+            )}
+          </>
+        )}
 
         {error && (
           <p role="alert" className="ds-field-error">

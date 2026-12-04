@@ -1,26 +1,40 @@
-/* Wishes View — OLED Design System v2 */
+/* Wishes View — OLED Design System v3 */
 
 .wish-folder-header {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 10px;
+  padding: 2px 0;
+  min-width: 0;
 }
 
-.wish-folder-header > .ds-btn {
-  flex: none;
-  width: auto;
+.wish-folder-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
 }
 
 .wish-folder-heading {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: break-word;
+}
+
+.wish-folder-heading h2 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
 }
 
 .wish-settings {
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  margin-inline: 0.25rem;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: -6px;
 }
 
 .wish-scroll {
@@ -34,6 +48,115 @@
   flex-direction: column;
   gap: var(--ds-s-2);
   padding: 0;
+}
+
+.wish-folder-list .ds-row-surface {
+  min-height: 64px;
+}
+
+/* Structured Wish Row */
+.ds-row-surface.wish-row-surface {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 60px;
+  padding: 12px 12px 12px 16px;
+}
+
+.wish-row-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.wish-row-main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wish-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wish-row-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wish-urgency-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ds-r-chip);
+  background: var(--ds-surface-2);
+  border: 1px solid var(--ds-line);
+  color: var(--ds-meta);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.wish-row-extra {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--ds-tertiary);
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.wish-row-price {
+  flex-shrink: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ds-text);
+  white-space: nowrap;
+}
+
+.wish-row-savings {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 36px;
+  padding-right: 4px;
+}
+
+.wish-row-savings-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--ds-tertiary);
+}
+
+.wish-row-savings-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wish-status {

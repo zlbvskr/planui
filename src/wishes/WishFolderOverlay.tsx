@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
 import type { WishFolder } from '../domain/types'
 import { wishFolderPath } from '../domain/wishes'
 import { showUndoToast } from '../ui/undo-toast'
-import { DsBottomSheet, DsButton, DsField } from '../ds/components'
+import { DsBottomSheet, DsButton, DsPrimaryButton, DsSelect } from '../ds/components'
 import { t, useLocale } from '../i18n'
 
 export function WishFolderOverlay({
@@ -25,7 +25,8 @@ export function WishFolderOverlay({
   onDeleted?: () => void
   close: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
+  const formId = useId()
   const commands = usePlannerCommands(db)
   const [title, setTitle] = useState(folder.title)
   const [parentId, setParentId] = useState(folder.parentFolderId ?? '')
@@ -34,6 +35,14 @@ export function WishFolderOverlay({
   const [confirmDelete, setConfirmDelete] = useState(Boolean(folder && initialDelete))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  const parentOptions = [
+    { value: '', label: t('common.noFolder', undefined, locale) },
+    ...parents.map(item => ({
+      value: item.id,
+      label: wishFolderPath(folderMap, item.id).map(part => part.title).join(' / '),
+    })),
+  ]
 
   async function save() {
     if (!title.trim()) return
@@ -56,7 +65,7 @@ export function WishFolderOverlay({
       onDeleted?.()
       close()
       showUndoToast({
-        message: t('common.deletedToast', { title: folder.title }),
+        message: t('common.deletedToast', { title: folder.title }, locale),
         onUndo: async () => {
           const result = await attempt(() => commands.restoreRecords(r.value.records))
           if (!result.ok) onError(result.error.message)
@@ -70,22 +79,33 @@ export function WishFolderOverlay({
   return (
     <DsBottomSheet
       open
-      title={t(confirmDelete ? 'common.deleting' : 'common.edit')}
+      title={t(confirmDelete ? 'common.deleting' : 'common.edit', undefined, locale)}
       dirty={!confirmDelete && (title !== folder.title || parentId !== (folder.parentFolderId ?? ''))}
       onClose={() => {
         if (!busy) close()
       }}
+      footer={
+        !confirmDelete ? (
+          <DsPrimaryButton type="submit" form={formId} disabled={busy || !title.trim()}>
+            {t(busy ? 'common.saving' : 'common.save', undefined, locale)}
+          </DsPrimaryButton>
+        ) : undefined
+      }
     >
       {!confirmDelete ? (
         <form
-          className="ds-stack-2"
+          id={formId}
+          className="ds-stack-3"
           onSubmit={e => {
             e.preventDefault()
             void save()
           }}
         >
-          <DsField
-            label={t('common.name')}
+          <input
+            type="text"
+            className="ds-quick-input"
+            aria-label={t('common.name', undefined, locale)}
+            placeholder={t('common.name', undefined, locale)}
             required
             maxLength={1000}
             disabled={busy}
@@ -96,13 +116,13 @@ export function WishFolderOverlay({
             }}
           />
 
-          <label className="ds-field">
-            <span>{t('wishes.parentFolder')}</span>
-            <select className="ds-input" aria-label={t('wishes.parentFolder')} disabled={busy} value={parentId} onChange={event => setParentId(event.target.value)}>
-              <option value="">{t('common.noFolder')}</option>
-              {parents.map(item => <option key={item.id} value={item.id}>{wishFolderPath(folderMap, item.id).map(part => part.title).join(' / ')}</option>)}
-            </select>
-          </label>
+          <DsSelect
+            label={t('wishes.parentFolder', undefined, locale)}
+            value={parentId}
+            options={parentOptions}
+            disabled={busy}
+            onChange={setParentId}
+          />
 
           {error && (
             <p className="ds-field-error" role="alert">
@@ -110,38 +130,36 @@ export function WishFolderOverlay({
             </p>
           )}
 
-          <DsButton type="submit" variant="primary" disabled={busy || !title.trim()}>
-            {t(busy ? 'common.saving' : 'common.save')}
-          </DsButton>
-
           {folder && (
             <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
-              {t('common.delete')}
+              {t('common.delete', undefined, locale)}
             </DsButton>
           )}
         </form>
       ) : (
-        <div className="ds-stack-2">
+        <div className="ds-stack-3">
           <p className="ds-t-body">
-            {t('wishes.deleteFolderMoveUp', { title: folder.title })}
+            {t('wishes.deleteFolderMoveUp', { title: folder.title }, locale)}
           </p>
           {error && (
             <p className="ds-field-error" role="alert">
               {error}
             </p>
           )}
-          <DsButton
-            variant="danger"
-            disabled={busy}
-            onClick={() => {
-              void removeFolder()
-            }}
-          >
-            {t('common.confirmDelete')}
-          </DsButton>
-          <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
-            {t('common.cancel')}
-          </DsButton>
+          <div className="ds-stack-1">
+            <DsButton
+              variant="danger"
+              disabled={busy}
+              onClick={() => {
+                void removeFolder()
+              }}
+            >
+              {t('common.confirmDelete', undefined, locale)}
+            </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
+              {t('common.cancel', undefined, locale)}
+            </DsButton>
+          </div>
         </div>
       )}
     </DsBottomSheet>

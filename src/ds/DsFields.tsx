@@ -1,11 +1,13 @@
-import { useId, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { haptic } from './haptic'
 import { DS_ACCENTS, interpolateScoreColor } from './tokens'
 import { DsAnimatedNumber } from './AnimatedNumber'
+import { DsCollapsible } from './DsPrimitives'
+import { DsIcon } from './DsIcon'
 import { t, useLocale } from '../i18n'
 
-/* Fields — 48px height, vertically centered date/time, width:100%, min-width:0, appearance:none */
+/* Fields — 48px height, 14px radius, width:100%, min-width:0, appearance:none */
 export function DsField({
   label,
   error,
@@ -49,10 +51,23 @@ export function DsTextArea({
   error,
   id,
   className = '',
+  autoGrow = true,
+  value,
+  onChange,
   ...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string; error?: string }) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { label: string; error?: string; autoGrow?: boolean }) {
   const autoId = useId()
   const inputId = id ?? autoId
+  const ref = useRef<HTMLTextAreaElement>(null)
+
+  useLayoutEffect(() => {
+    if (!autoGrow) return
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.max(el.scrollHeight, 80)}px`
+  }, [autoGrow, value])
+
   return (
     <div className="ds-field">
       <label className="ds-field-label" htmlFor={inputId}>
@@ -60,7 +75,10 @@ export function DsTextArea({
       </label>
       <textarea
         {...props}
+        ref={ref}
         id={inputId}
+        value={value}
+        onChange={onChange}
         className={`ds-input ds-textarea ${className}`.trim()}
         aria-invalid={Boolean(error)}
         aria-describedby={error ? `${inputId}-error` : undefined}
@@ -74,11 +92,95 @@ export function DsTextArea({
   )
 }
 
+export interface DsSelectOption<T extends string = string> {
+  readonly value: T
+  readonly label: string
+}
+
+/* Custom non-native Select (>4 options) with ChevronDown and inline collapsible option list */
+export function DsSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  placeholder,
+  disabled = false,
+  id,
+}: {
+  label: string
+  value: T
+  options: readonly DsSelectOption<T>[]
+  onChange: (next: T) => void
+  placeholder?: string
+  disabled?: boolean
+  id?: string
+}) {
+  const autoId = useId()
+  const triggerId = id ?? autoId
+  const [open, setOpen] = useState(false)
+  const selected = options.find(opt => opt.value === value)
+
+  useEffect(() => {
+    if (disabled && open) setOpen(false)
+  }, [disabled, open])
+
+  return (
+    <div className="ds-select-wrap">
+      <label className="ds-field-label" htmlFor={triggerId}>
+        {label}
+      </label>
+      <button
+        id={triggerId}
+        type="button"
+        className="ds-select-trigger"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => {
+          haptic('tick')
+          setOpen(prev => !prev)
+        }}
+      >
+        <span className={`ds-select-value ${selected ? '' : 'is-placeholder'}`.trim()}>
+          {selected?.label ?? placeholder ?? ''}
+        </span>
+        <span className="ds-select-chevron" aria-hidden="true">
+          <DsIcon name="chevronDown" size={18} />
+        </span>
+      </button>
+      <DsCollapsible open={open}>
+        <div className="ds-select-list" role="listbox" aria-label={label}>
+          {options.map(option => {
+            const active = option.value === value
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className="ds-select-option"
+                onClick={() => {
+                  haptic('tick')
+                  onChange(option.value)
+                  setOpen(false)
+                }}
+              >
+                <span>{option.label}</span>
+                {active && <DsIcon name="check" size={16} />}
+              </button>
+            )
+          })}
+        </div>
+      </DsCollapsible>
+    </div>
+  )
+}
+
 export function DsFieldPair({ children }: { children: ReactNode }) {
   return <div className="ds-field-pair">{children}</div>
 }
 
-/* 8-accent Circular Color Dots (compact palette for edit sheets) */
+/* 8-accent 36px Circular Color Swatches — selected swatch shows ring + Check icon */
 export function DsColorDots({
   value,
   onChange,
@@ -91,18 +193,26 @@ export function DsColorDots({
   const locale = useLocale()
   return (
     <div className="ds-color-dots" role="group" aria-label={ariaLabel ?? t('common.color', undefined, locale)}>
-      {DS_ACCENTS.map(accent => (
-        <button
-          key={accent.hex}
-          type="button"
-          className="ds-color-dot-btn"
-          aria-label={t(accent.nameKey, undefined, locale)}
-          aria-pressed={value.toUpperCase() === accent.hex}
-          onClick={() => onChange(accent.hex)}
-        >
-          <span className="ds-color-dot-fill" style={{ background: accent.hex }} />
-        </button>
-      ))}
+      {DS_ACCENTS.map(accent => {
+        const selected = value.toUpperCase() === accent.hex
+        return (
+          <button
+            key={accent.hex}
+            type="button"
+            className="ds-color-dot-btn"
+            aria-label={t(accent.nameKey, undefined, locale)}
+            aria-pressed={selected}
+            onClick={() => {
+              haptic('tick')
+              onChange(accent.hex)
+            }}
+          >
+            <span className="ds-color-dot-fill" style={{ background: accent.hex }}>
+              {selected && <DsIcon name="check" size={16} />}
+            </span>
+          </button>
+        )
+      })}
     </div>
   )
 }

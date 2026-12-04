@@ -67,8 +67,22 @@ export function TaskDetails({
   const energy = draftEnergy === undefined ? view?.task.energy ?? null : draftEnergy
   const dirty = (draft !== null && draft.trim() !== view?.task.title) || energy !== (view?.task.energy ?? null)
 
+  const formId = `task-details-${id}`
+
   return (
-    <DsBottomSheet open title={t('common.edit', undefined, locale)} onClose={() => { if (!busy) close() }}>
+    <DsBottomSheet
+      open
+      title={t('common.edit', undefined, locale)}
+      dirty={dirty}
+      onClose={() => { if (!busy) close() }}
+      footer={
+        dirty && view ? (
+          <DsButton type="submit" form={formId} variant="primary" disabled={busy || !currentTitle.trim()}>
+            {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
+          </DsButton>
+        ) : undefined
+      }
+    >
       {result && !result.ok ? (
         <p className="ds-field-error" role="alert">{result.error.message}</p>
       ) : !view ? (
@@ -76,7 +90,7 @@ export function TaskDetails({
           {result ? t('schedule.taskUnavailable', undefined, locale) : t('common.loadingAlt', undefined, locale)}
         </p>
       ) : (
-        <div className="ds-stack-2">
+        <div className="ds-stack-3">
           {(view.context || view.placement) && (
             <p className="ds-t-meta ds-num">
               {[
@@ -89,7 +103,8 @@ export function TaskDetails({
           )}
 
           <form
-            className="ds-stack-2"
+            id={formId}
+            className="ds-stack-3"
             onSubmit={e => {
               e.preventDefault()
               void run(() => commands.editTask(id, { title: currentTitle, energy }))
@@ -100,15 +115,11 @@ export function TaskDetails({
               rows={2}
               required
               maxLength={1000}
+              disabled={busy}
               value={currentTitle}
               onChange={e => setDraft(e.target.value)}
             />
-            <TaskEnergyField value={energy} onChange={setDraftEnergy} />
-            {dirty && (
-              <DsButton type="submit" variant="primary" disabled={busy || !currentTitle.trim()}>
-                {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
-              </DsButton>
-            )}
+            <TaskEnergyField value={energy} onChange={setDraftEnergy} disabled={busy} />
           </form>
 
           {error && <p className="ds-field-error" role="alert">{error}</p>}

@@ -1,12 +1,11 @@
 import type { Wish } from '../domain/types'
-import { formatWishesCountUk } from '../domain/ukrainian'
+import { formatShortDateUk } from '../domain/ukrainian'
 import { formatWishPrice, wishSavingsProgress } from '../domain/wishes'
 import { DS_ACCENTS } from '../ds/tokens'
-import { formatShortDateUk } from '../domain/ukrainian'
-import { t } from '../i18n'
+import { formatPlural, t, type Locale } from '../i18n'
 
-export function pluralWishes(count: number): string {
-  return formatWishesCountUk(count)
+export function pluralWishes(count: number, locale?: Locale): string {
+  return formatPlural(count, 'wishes', locale)
 }
 
 export function formatWishMeta(wish: Wish, blockedTitle?: string): string {

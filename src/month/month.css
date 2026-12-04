@@ -356,7 +356,7 @@
 /* Layer 1: Upcoming Events bar inside dock + absolute expanded panel over .month-shell */
 .month-dock-layer1 {
   position: relative;
-  min-height: 3.75rem;
+  min-height: calc(var(--fab-size) + 12px);
   overflow-x: clip;
 }
 
@@ -406,10 +406,9 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: 3.75rem;
-  min-height: 3.75rem;
-  padding: 0.5rem var(--gutter, 1rem) 0.25rem;
-  gap: 0.5rem;
+  min-height: calc(var(--fab-size) + 12px);
+  padding: 6px calc(var(--fab-right) + var(--fab-size) + 12px) 6px var(--page-pl);
+  gap: 8px;
   background: var(--ds-dock);
 }
 
@@ -428,9 +427,10 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: 44px;
   padding: 0;
   border: 0;
+  border-radius: 12px;
   background: transparent;
   color: var(--ds-text);
   text-align: left;
@@ -446,7 +446,7 @@
 }
 
 .month-upcoming-empty {
-  padding: var(--gutter, 1rem);
+  padding: 16px var(--page-pr) 16px var(--page-pl);
 }
 
 .month-upcoming-list {
@@ -466,14 +466,14 @@
 .month-upcoming-row {
   width: 100%;
   min-height: 3.5rem;
-  padding: 0.75rem var(--gutter, 1rem);
+  padding: 12px var(--page-pr) 12px var(--page-pl);
   border: 0;
   background: transparent;
   color: var(--ds-text);
   text-align: left;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 12px;
 }
 
 .month-upcoming-line {
@@ -482,7 +482,7 @@
 }
 
 .month-upcoming-more-wrap {
-  padding: 0.75rem var(--gutter, 1rem) 0.5rem;
+  padding: 12px var(--page-pr) 8px var(--page-pl);
 }
 
 /* Shifts overlay — polished monochrome card panel matching unified sheet styling */
@@ -494,14 +494,14 @@
   z-index: 20;
   overflow: hidden;
   overflow: clip;
-  background: var(--ds-elevated);
+  background: var(--ds-surface-1);
   border-top: 1px solid var(--ds-line);
   box-shadow: var(--ds-shadow-lg);
   border-radius: var(--ds-r-sheet) var(--ds-r-sheet) 0 0;
-  padding: 0.875rem var(--gutter, 1rem) 0.75rem;
+  padding: 14px var(--page-pr) 12px var(--page-pl);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 12px;
   animation: ds-fade-in var(--motion-small-open) var(--motion-small-ease) both;
 }
 

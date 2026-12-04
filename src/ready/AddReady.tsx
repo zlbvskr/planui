@@ -1,16 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   DsBottomSheet,
-  DsButton,
   DsCard,
   DsChip,
   DsCollapsible,
   DsDatePicker,
   DsField,
   DsIcon,
+  DsPrimaryButton,
   DsRow,
-  DsTextTabs,
+  DsSegmented,
   DsTimePicker,
 } from '../ds/components'
 import type { PlannerDatabase } from '../data/database'
@@ -44,6 +44,7 @@ export function AddReady({
   close: () => void
 }) {
   const locale = useLocale()
+  const formId = useId()
   const timeFormat = useTimeFormat()
   const [mode, setMode] = useState<'new' | 'existing'>('new')
   const [title, setTitle] = useState('')
@@ -69,11 +70,12 @@ export function AddReady({
   )
 
   const modeOptions = [
-    { value: 'new', label: t('ready.newTask', undefined, locale) },
+    { value: 'new', label: t('ready.tabNew', undefined, locale) },
     { value: 'existing', label: t('ready.fromProjects', undefined, locale) },
   ] as const
 
   const selectedProject = (projects ?? []).find(p => p.id === projectId)
+  const selectedProjectColor = selectedProject?.folderId ? folderColors.get(selectedProject.folderId) : undefined
   const effectiveDate = defaultDate ?? today().toString()
   const isDirty = mode === 'new' && (title.trim().length > 0 || Boolean(scheduleDate) || Boolean(projectId) || energy !== null)
 
@@ -116,6 +118,7 @@ export function AddReady({
       `${v.task.title} ${v.context ?? ''}`.toLocaleLowerCase(intlLocale).includes(search.toLocaleLowerCase(intlLocale)),
   )
 
+  const hasCustomTime = Boolean(scheduleDate) || duration !== defaultDurationMinutes
   const timeChipLabel = scheduleDate
     ? `${formatTimeForDisplay(scheduleTime, timeFormat)} · ${duration}\u00A0${t('unit.minutesShort', undefined, locale)}`
     : duration !== defaultDurationMinutes
@@ -130,11 +133,23 @@ export function AddReady({
       onClose={() => {
         if (!busy) close()
       }}
+      footer={
+        mode === 'new' ? (
+          <DsPrimaryButton
+            type="submit"
+            form={formId}
+            disabled={busy || !title.trim()}
+          >
+            {busy ? t('common.saving', undefined, locale) : t('common.create', undefined, locale)}
+          </DsPrimaryButton>
+        ) : undefined
+      }
     >
-      <DsTextTabs
+      <DsSegmented
         ariaLabel={t('ready.addModeAria', undefined, locale)}
         options={modeOptions}
         value={mode}
+        disabled={busy}
         onChange={next => {
           setMode(next)
           setOpenPicker(null)
@@ -144,7 +159,8 @@ export function AddReady({
 
       {mode === 'new' ? (
         <form
-          className="ds-stack-2"
+          id={formId}
+          className="ds-stack-3"
           onSubmit={e => {
             e.preventDefault()
             void handleSubmit()
@@ -167,51 +183,72 @@ export function AddReady({
             }}
           />
 
-          <TaskEnergyField value={energy} onChange={setEnergy} />
-          <div className="ds-quick-bar">
-            <div className="ds-quick-chips">
-              {zone && (
-                <DsChip
-                  active={Boolean(scheduleDate) || openPicker === 'date'}
-                  onClick={() => setOpenPicker(p => (p === 'date' ? null : 'date'))}
-                >
-                  <DsIcon name="calendar" size={15} />
-                  <span>
-                    {scheduleDate
-                      ? formatNumericDate(scheduleDate, { withYear: false })
-                      : t('common.date', undefined, locale)}
-                  </span>
-                </DsChip>
-              )}
+          <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />
 
+          <div className="ds-quick-chips">
+            {zone && (
               <DsChip
-                active={Boolean(scheduleDate) || duration !== defaultDurationMinutes || openPicker === 'time'}
-                onClick={() => setOpenPicker(p => (p === 'time' ? null : 'time'))}
+                active={Boolean(scheduleDate) || openPicker === 'date'}
+                onClick={() => setOpenPicker(p => (p === 'date' ? null : 'date'))}
+                onClear={
+                  scheduleDate
+                    ? () => {
+                        setScheduleDate('')
+                        setOpenPicker(null)
+                      }
+                    : undefined
+                }
+                clearLabel={t('common.clearSelection', { label: t('common.date', undefined, locale) }, locale)}
               >
-                <DsIcon name="clock" size={15} />
-                <span className="ds-num">{timeChipLabel}</span>
+                <DsIcon name="calendar" size={16} />
+                <span className="ds-num">
+                  {scheduleDate
+                    ? formatNumericDate(scheduleDate, { withYear: false })
+                    : t('common.date', undefined, locale)}
+                </span>
               </DsChip>
+            )}
 
-              {(projects?.length ?? 0) > 0 && (
-                <DsChip
-                  active={Boolean(projectId) || openPicker === 'project'}
-                  accentColor={selectedProject?.folderId ? folderColors.get(selectedProject.folderId) : undefined}
-                  onClick={() => setOpenPicker(p => (p === 'project' ? null : 'project'))}
-                >
-                  <DsIcon name="projects" size={15} />
-                  <span>{selectedProject?.title ?? t('common.project', undefined, locale)}</span>
-                </DsChip>
-              )}
-            </div>
-
-            <DsButton
-              type="submit"
-              variant="circle-primary"
-              disabled={busy || !title.trim()}
-              aria-label={t('common.create', undefined, locale)}
+            <DsChip
+              active={hasCustomTime || openPicker === 'time'}
+              onClick={() => setOpenPicker(p => (p === 'time' ? null : 'time'))}
+              onClear={
+                hasCustomTime
+                  ? () => {
+                      setDuration(defaultDurationMinutes)
+                      setScheduleDate('')
+                      setOpenPicker(null)
+                    }
+                  : undefined
+              }
+              clearLabel={t('common.clearSelection', { label: t('common.time', undefined, locale) }, locale)}
             >
-              <DsIcon name="arrowUp" size={20} />
-            </DsButton>
+              <DsIcon name="clock" size={16} />
+              <span className="ds-num">{timeChipLabel}</span>
+            </DsChip>
+
+            {(projects?.length ?? 0) > 0 && (
+              <DsChip
+                active={Boolean(projectId) || openPicker === 'project'}
+                onClick={() => setOpenPicker(p => (p === 'project' ? null : 'project'))}
+                onClear={
+                  projectId
+                    ? () => {
+                        setProjectId('')
+                        setOpenPicker(null)
+                      }
+                    : undefined
+                }
+                clearLabel={t('common.clearSelection', { label: t('common.project', undefined, locale) }, locale)}
+              >
+                {selectedProjectColor ? (
+                  <span className="ds-chip-dot" style={{ background: selectedProjectColor }} aria-hidden="true" />
+                ) : (
+                  <DsIcon name="projects" size={16} />
+                )}
+                <span>{selectedProject?.title ?? t('common.project', undefined, locale)}</span>
+              </DsChip>
+            )}
           </div>
 
           <DsCollapsible open={openPicker === 'date'}>
@@ -272,7 +309,6 @@ export function AddReady({
                     <DsChip
                       key={project.id}
                       active={projectId === project.id}
-                      accentColor={color}
                       onClick={() => {
                         setProjectId(project.id)
                         setOpenPicker(null)

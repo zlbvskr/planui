@@ -346,11 +346,11 @@ export function BalanceView({
             </div>
 
             <DsButton
-              variant="circle-primary"
+              variant="fab"
               aria-label={t('balance.addSphereAria')}
               onClick={() => setCreating(true)}
             >
-              <DsIcon name="plus" />
+              <DsIcon name="plus" size={22} />
             </DsButton>
           </div>
         </div>

@@ -82,7 +82,7 @@ export function TimelineDaySection({
   const locale = useLocale()
   const timeFormat = useTimeFormat()
   const plainDate = Temporal.PlainDate.from(day.date)
-  const daySlash = daySlashLabel(plainDate)
+  const daySlash = daySlashLabel(plainDate, locale)
   const dayHeader = headerDateLabel(plainDate, locale)
   const dayHours = day.timeHeight / (PIXELS_PER_MINUTE * 60)
   const dayHeightRem = `${dayHours * 4}rem`
@@ -333,6 +333,7 @@ export function TimelineDaySection({
             <div className="timeline-now-gutter">
               <span className="timeline-now-badge">{nowMarker.label}</span>
             </div>
+            <span className="timeline-now-dot" />
             <div className="timeline-now-line" />
           </div>
         )}

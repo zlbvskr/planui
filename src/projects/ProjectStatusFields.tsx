@@ -1,15 +1,17 @@
 import { PROJECT_STATUSES } from '../domain/schemas'
-import type { Project } from '../domain/types'
+import type { Dataset, Project } from '../domain/types'
 import { DsDateField, DsFormGroup, DsSegmented, DsSelect, DsTextArea } from '../ds/components'
 import { t, useLocale } from '../i18n'
+import { ProjectBlockerField } from './ProjectBlockerField'
 
-export type ProjectStatusFieldsValue = Pick<Project, 'status' | 'startDate' | 'priority' | 'blocker'>
+export type ProjectStatusFieldsValue = Pick<Project, 'status' | 'startDate' | 'priority' | 'blocker' | 'blockerRef'>
 
 export const defaultProjectStatusFields: ProjectStatusFieldsValue = {
   status: 'active',
   startDate: null,
   priority: 2,
   blocker: null,
+  blockerRef: null,
 }
 
 type PriorityValue = '1' | '2' | '3'
@@ -23,11 +25,15 @@ const PRIORITY_OPTIONS: readonly { value: PriorityValue; label: string }[] = [
 export function ProjectStatusFields({
   value,
   onChange,
+  data,
+  currentProjectId,
   includeStartDate = true,
   disabled = false,
 }: {
   value: ProjectStatusFieldsValue
   onChange: (value: ProjectStatusFieldsValue) => void
+  data?: Dataset
+  currentProjectId?: string
   includeStartDate?: boolean
   disabled?: boolean
 }) {
@@ -71,14 +77,28 @@ export function ProjectStatusFields({
         />
       </div>
 
-      <DsTextArea
-        label={t('projects.blocker', undefined, locale)}
-        rows={2}
-        maxLength={280}
-        disabled={disabled}
-        value={value.blocker ?? ''}
-        onChange={event => onChange({ ...value, blocker: event.target.value || null })}
-      />
+      {data ? (
+        <ProjectBlockerField
+          data={data}
+          currentProjectId={currentProjectId}
+          blockerText={value.blocker}
+          blockerRef={value.blockerRef}
+          disabled={disabled}
+          onChange={({ blocker, blockerRef }) => {
+            const nextStatus = blockerRef && value.status === 'active' ? 'queued' : value.status
+            onChange({ ...value, blocker, blockerRef, status: nextStatus })
+          }}
+        />
+      ) : (
+        <DsTextArea
+          label={t('projects.blocker', undefined, locale)}
+          rows={2}
+          maxLength={280}
+          disabled={disabled}
+          value={value.blocker ?? ''}
+          onChange={event => onChange({ ...value, blocker: event.target.value || null })}
+        />
+      )}
     </div>
   )
 }

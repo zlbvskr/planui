@@ -145,18 +145,18 @@ export function DsIcon({ name, size = 20 }: { name: DsIconName; size?: number })
   )
 }
 
-export function DsCheckCircle({ checked }: { checked: boolean }) {
+export function DsCheckCircle({ checked, iconSize = 16 }: { checked: boolean; iconSize?: number }) {
   return (
     <span className="ds-check-circle" data-checked={checked ? 'true' : undefined} aria-hidden="true">
       <svg
         className="ds-icon"
-        width="16"
-        height="16"
-        style={{ width: 16, height: 16 }}
+        width={iconSize}
+        height={iconSize}
+        style={{ width: iconSize, height: iconSize }}
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"

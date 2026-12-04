@@ -70,9 +70,11 @@ export function DsTextArea({
 
   return (
     <div className="ds-field">
-      <label className="ds-field-label" htmlFor={inputId}>
-        {label}
-      </label>
+      {label ? (
+        <label className="ds-field-label" htmlFor={inputId}>
+          {label}
+        </label>
+      ) : null}
       <textarea
         {...props}
         ref={ref}

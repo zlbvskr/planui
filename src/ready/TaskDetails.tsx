@@ -1,4 +1,5 @@
 import { TaskEnergyField } from './TaskEnergyField'
+import { TaskSubtasksEditor } from './TaskSubtasksEditor'
 import type { Task } from '../domain/types'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -121,6 +122,21 @@ export function TaskDetails({
             />
             <TaskEnergyField value={energy} onChange={setDraftEnergy} disabled={busy} />
           </form>
+
+          <TaskSubtasksEditor
+            value={view.task.subtasks ?? []}
+            disabled={busy}
+            onChange={next => {
+              const cleaned = next
+                .map(item => ({ ...item, title: item.title.trim() }))
+                .filter(item => item.title.length > 0)
+              void (async () => {
+                setError('')
+                const r = await attempt(() => commands.editTask(id, { subtasks: cleaned }))
+                if (!r.ok) setError(r.error.message)
+              })()
+            }}
+          />
 
           {error && <p className="ds-field-error" role="alert">{error}</p>}
 

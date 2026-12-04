@@ -3,7 +3,8 @@ import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectKind, ProjectLocation } from '../domain/project-tree'
 import { TaskEnergyField } from '../ready/TaskEnergyField'
-import type { Dataset, Task } from '../domain/types'
+import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
+import type { Dataset, Task, TaskSubtask } from '../domain/types'
 import {
   DsBottomSheet,
   DsChip,
@@ -65,6 +66,7 @@ export function ProjectCreateSheet({
   const [deadline, setDeadline] = useState('')
   const [isReady, setReady] = useState(false)
   const [energy, setEnergy] = useState<Task['energy']>(null)
+  const [subtasks, setSubtasks] = useState<TaskSubtask[]>([])
   const [duration, setDuration] = useState(30)
   const [openPicker, setOpenPicker] = useState<'folder' | 'deadline' | 'duration' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -81,6 +83,7 @@ export function ProjectCreateSheet({
       setDuration(30)
       setReady(false)
       setEnergy(null)
+      setSubtasks([])
       setOpenPicker(null)
       setError('')
     }
@@ -105,7 +108,7 @@ export function ProjectCreateSheet({
           : t('projects.taskPlaceholder', undefined, locale)
 
   const selectedFolder = data.folders.find(f => f.id === folderId)
-  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || isReady || energy !== null
+  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || isReady || energy !== null || subtasks.length > 0
 
   async function save() {
     if (!title.trim() || busy) return
@@ -141,6 +144,7 @@ export function ProjectCreateSheet({
         defaultDurationMinutes: duration,
         isReady,
         energy,
+        subtasks: subtasks.filter(s => s.title.trim().length > 0),
         deadline: deadline || null,
       })
     })
@@ -290,6 +294,7 @@ export function ProjectCreateSheet({
             <ProjectStatusFields
               value={statusFields}
               onChange={setStatusFields}
+              data={data}
               includeStartDate={false}
               disabled={busy}
             />
@@ -396,6 +401,8 @@ export function ProjectCreateSheet({
                 </DsFormGroup>
 
                 <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />
+
+                <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />
               </>
             )}
           </>

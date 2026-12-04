@@ -1,4 +1,6 @@
 import type { Dataset, Measure, Project, Stage, Task } from '../domain/types'
+import { resolveProjectBlocker } from '../domain/blockers'
+import { countSubtasks } from '../domain/subtasks'
 import { financialAmountsLabel } from '../domain/money'
 import { measureProgress, projectProgressDetail } from '../domain/progress'
 import { formatProjectsCountUk, formatShortDateUk, isIsoDateOverdue, NBSP } from '../domain/ukrainian'
@@ -63,11 +65,23 @@ export function buildProjectCardSummary(
 
   if (project.status !== 'active') prefixParts.push(t(`projects.status.${project.status}`))
   if (project.startDate) prefixParts.push(t('projects.startDate') + ' ' + formatShortDateUk(project.startDate))
-  if (project.blocker) prefixParts.push(t('projects.blocker') + ' ' + project.blocker)
+  const resolvedBlocker = resolveProjectBlocker(data, project)
+  if (resolvedBlocker) {
+    if (resolvedBlocker.kind === 'text') {
+      prefixParts.push(t('projects.blocker') + ': ' + resolvedBlocker.title)
+    } else {
+      prefixParts.push(
+        t('projects.blockerLinked', {
+          kind: t(`projects.blockerKind.${resolvedBlocker.kind}`),
+          title: resolvedBlocker.title,
+        }),
+      )
+    }
+  }
   const linkedWishes = data.wishes.filter(wish => wish.unlocksProjectId === project.id)
   const pendingWishes = linkedWishes.filter(wish => !wish.purchasedAt)
   for (const wish of pendingWishes) prefixParts.push(t('projects.waitForWish', { title: wish.title }))
-  if (!pendingWishes.length && !project.blocker && (
+  if (!pendingWishes.length && !resolvedBlocker && (
     (project.status === 'scheduled' && today && project.startDate && project.startDate <= today) ||
     project.status === 'queued' ||
     (project.status === 'inactive' && linkedWishes.length > 0)
@@ -147,6 +161,8 @@ export function buildStageSectionSummary(
 
 export function buildTaskRowMeta(task: Task): string {
   const parts: string[] = [`${task.defaultDurationMinutes}${NBSP}${t('unit.minutesShort')}`]
+  const { done, total } = countSubtasks(task.subtasks)
+  if (total > 0) parts.push(t('task.subtasksMeta', { done, total }))
   if (task.deadline) parts.push(formatDeadlineShort(task.deadline))
   if (task.energy) parts.push(t(`task.energy.${task.energy}`))
   return parts.join(' · ')

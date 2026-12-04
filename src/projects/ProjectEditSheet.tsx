@@ -3,7 +3,9 @@ import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectItem } from '../domain/project-tree'
 import { TaskEnergyField } from '../ready/TaskEnergyField'
-import type { Dataset, Measure, Task } from '../domain/types'
+import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
+import { subtasksEqual } from '../domain/subtasks'
+import type { Dataset, Measure, Task, TaskSubtask } from '../domain/types'
 import { formatProjectsCountUk, formatStagesCountUk, formatTasksCountUk } from '../domain/ukrainian'
 import {
   DsBottomSheet,
@@ -21,6 +23,7 @@ import { DS_ACCENTS } from '../ds/tokens'
 import { isCurrencyMeasureUnit, t, useLocale } from '../i18n'
 import { CURRENCY_META, useCurrency } from '../settings/preferences'
 
+import { MoveDestinationPicker } from './MoveDestinationPicker'
 import { defaultProjectStatusFields, ProjectStatusFields } from './ProjectStatusFields'
 
 type MeasureChipKey = 'none' | 'currency' | 'pcs' | '%' | 'boolean' | 'custom'
@@ -78,12 +81,18 @@ export function ProjectEditSheet({
   const initialMeasureBool = Boolean(initialMeasure?.kind === 'boolean' && initialMeasure.current)
 
   const initialStatusFields = projectRow ? {
-    status: projectRow.status, startDate: projectRow.startDate, priority: projectRow.priority, blocker: projectRow.blocker,
+    status: projectRow.status,
+    startDate: projectRow.startDate,
+    priority: projectRow.priority,
+    blocker: projectRow.blocker,
+    blockerRef: projectRow.blockerRef ?? null,
   } : defaultProjectStatusFields
+  const initialSubtasks: TaskSubtask[] = task?.subtasks ?? []
   const [statusFields, setStatusFields] = useState(initialStatusFields)
   const [budgetGoalId, setBudgetGoalId] = useState(projectRow?.budgetGoalId ?? '')
   const [isReady, setReady] = useState(task?.isReady ?? false)
   const [energy, setEnergy] = useState<Task['energy']>(task?.energy ?? null)
+  const [subtasks, setSubtasks] = useState<TaskSubtask[]>(initialSubtasks)
   const [action, setAction] = useState<'edit' | 'move' | 'delete'>(initialAction)
   const [title, setTitle] = useState(initialTitle)
   const [deadline, setDeadline] = useState(initialDeadline)
@@ -104,17 +113,29 @@ export function ProjectEditSheet({
 
   if (!row) return null
 
+  const statusChanged =
+    statusFields.status !== initialStatusFields.status ||
+    statusFields.startDate !== initialStatusFields.startDate ||
+    statusFields.priority !== initialStatusFields.priority ||
+    statusFields.blocker !== initialStatusFields.blocker ||
+    statusFields.blockerRef?.kind !== initialStatusFields.blockerRef?.kind ||
+    statusFields.blockerRef?.id !== initialStatusFields.blockerRef?.id
+
   const isDirty =
     action === 'edit' &&
     (title !== initialTitle ||
-      deadline !== initialDeadline || isReady !== (task?.isReady ?? false) || energy !== (task?.energy ?? null) ||
+      deadline !== initialDeadline ||
+      isReady !== (task?.isReady ?? false) ||
+      energy !== (task?.energy ?? null) ||
+      (task ? !subtasksEqual(subtasks, initialSubtasks) : false) ||
       number !== initialNumber ||
       color !== initialColor ||
       measureKey !== initialMeasureKey ||
       measureCurrent !== initialMeasureCurrent ||
       measureTarget !== initialMeasureTarget ||
-      measureBool !== initialMeasureBool || budgetGoalId !== (projectRow?.budgetGoalId ?? '') ||
-      Object.keys(initialStatusFields).some(key => statusFields[key as keyof typeof statusFields] !== initialStatusFields[key as keyof typeof statusFields]))
+      measureBool !== initialMeasureBool ||
+      budgetGoalId !== (projectRow?.budgetGoalId ?? '') ||
+      statusChanged)
 
   async function run(operation: () => Promise<unknown>, deleted = false) {
     setBusy(true)
@@ -153,7 +174,17 @@ export function ProjectEditSheet({
 
     void run(async () => {
       if (item.kind === 'tasks') {
-        return commands.editTask(item.id, { title, deadline: deadline || null, measure: nextMeasure, energy, isReady: task?.completedAt ? undefined : isReady })
+        const cleanedSubtasks = subtasks
+          .map(s => ({ ...s, title: s.title.trim() }))
+          .filter(s => s.title.length > 0)
+        return commands.editTask(item.id, {
+          title,
+          deadline: deadline || null,
+          measure: nextMeasure,
+          energy,
+          subtasks: cleanedSubtasks,
+          isReady: task?.completedAt ? undefined : isReady,
+        })
       }
       if (item.kind === 'folders') {
         return commands.edit('folders', item.id, { title, color, deadline: deadline || null, measure: nextMeasure })
@@ -182,23 +213,6 @@ export function ProjectEditSheet({
     { value: '', label: t('projects.noBudget', undefined, locale) },
     ...data.goals.filter(goal => goal.finance).map(goal => ({ value: goal.id, label: goal.title })),
   ]
-
-  const destinations: readonly { value: string; title: string }[] =
-    item.kind === 'projects'
-      ? [{ value: '', title: t('common.noFolder', undefined, locale) }, ...data.folders.map(f => ({ value: f.id, title: f.title }))]
-      : [
-          ...(item.kind === 'tasks' ? [{ value: '', title: t('common.noProject', undefined, locale) }] : []),
-          ...data.projects
-            .filter(p => p.status !== 'completed')
-            .flatMap(p => [
-              { value: p.id, title: p.title },
-              ...(item.kind === 'tasks'
-                ? data.stages
-                    .filter(s => s.projectId === p.id)
-                    .map(s => ({ value: s.id, title: `${p.title} · ${s.title}` }))
-                : []),
-            ]),
-        ]
 
   const childProjects = item.kind === 'folders' ? data.projects.filter(p => p.folderId === item.id) : []
   const childStages = data.stages.filter(s =>
@@ -306,6 +320,8 @@ export function ProjectEditSheet({
               <ProjectStatusFields
                 value={statusFields}
                 onChange={setStatusFields}
+                data={data}
+                currentProjectId={projectRow.id}
                 includeStartDate={false}
                 disabled={busy}
               />
@@ -396,6 +412,7 @@ export function ProjectEditSheet({
             </div>
           )}
 
+          {task && <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />}
           {task && <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />}
           {task && !task.completedAt && (
             <DsFormGroup>
@@ -447,19 +464,16 @@ export function ProjectEditSheet({
         </form>
       )}
 
-      {action === 'move' && (
+      {action === 'move' && item.kind !== 'folders' && (
         <div className="ds-stack-3">
-          <div className="ds-chip-row" role="group" aria-label={t('projects.moveTargetAria', undefined, locale)}>
-            {destinations.map(dest => (
-              <DsChip
-                key={dest.value || '__root'}
-                active={destination === dest.value}
-                onClick={() => setDestination(dest.value)}
-              >
-                {dest.title}
-              </DsChip>
-            ))}
-          </div>
+          <MoveDestinationPicker
+            data={data}
+            kind={item.kind}
+            itemId={item.id}
+            value={destination}
+            onChange={setDestination}
+            disabled={busy}
+          />
 
           {error && (
             <p role="alert" className="ds-field-error">

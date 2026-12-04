@@ -1,6 +1,7 @@
 import { schemas, tableNames } from './schemas'
 import type { Dataset, Entities, TableName } from './types'
 import { wishFolderPath } from './wishes'
+import { hasProjectBlockerCycle } from './blockers'
 import { instantCompare } from '../time/intervals'
 import { t } from '../i18n'
 
@@ -35,6 +36,12 @@ export function validateDataset(input: unknown): Dataset {
   for (const project of data.projects) {
     requireRef('folders', project.folderId)
     if (project.budgetGoalId && !financialGoalIds.has(project.budgetGoalId)) throw new Error(t('goals.invalidBudgetGoal'))
+    if (project.blockerRef) {
+      requireRef(project.blockerRef.kind, project.blockerRef.id)
+      if (hasProjectBlockerCycle(data.projects, project.id, project.blockerRef)) {
+        throw new Error(t('projects.blockerCycleError'))
+      }
+    }
   }
   for (const s of data.stages) requireRef('projects', s.projectId)
   for (const tRow of data.tasks) {

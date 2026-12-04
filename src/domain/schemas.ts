@@ -38,6 +38,11 @@ export const GoalSchema = z.strictObject({ ...base, ...content, ...deadline, tit
   .refine(v => [v.folderId, v.projectId, v.finance, v.measure].filter(Boolean).length <= 1 && (!v.folderActiveOnly || !!v.folderId), { error: () => t('goals.invalidSource') })
 export const FolderSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, color: Color })
 export const PROJECT_STATUSES = ['active', 'scheduled', 'queued', 'inactive', 'completed'] as const
+export const BLOCKER_ENTITY_KINDS = ['goals', 'projects', 'tasks'] as const
+export const ProjectBlockerRefSchema = z.strictObject({
+  kind: z.enum(BLOCKER_ENTITY_KINDS),
+  id: UUID,
+})
 export const ProjectSchema = z.strictObject({
   ...base, ...content, ...deadline, ...progress, title: Title, folderId: nullableId,
   budgetGoalId: nullableId,
@@ -45,11 +50,20 @@ export const ProjectSchema = z.strictObject({
   startDate: DateOnly.nullable().default(null),
   priority: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
   blocker: z.string().trim().max(280).nullable().default(null),
-}).refine(p => p.status !== 'scheduled' || p.startDate !== null, { error: () => t('projects.futureStartRequired') })
+  blockerRef: ProjectBlockerRefSchema.nullable().default(null),
+})
+  .refine(p => p.status !== 'scheduled' || p.startDate !== null, { error: () => t('projects.futureStartRequired') })
+  .refine(p => !(p.blockerRef?.kind === 'projects' && p.blockerRef.id === p.id), { error: () => t('projects.blockerSelfError') })
 export const StageSchema = z.strictObject({ ...base, ...content, ...deadline, ...progress, title: Title, projectId: UUID, number: z.number().int().positive().nullable().default(null) })
 export const TASK_ENERGIES = ['low', 'medium', 'high'] as const
+export const TaskSubtaskSchema = z.strictObject({
+  id: UUID,
+  title: Title,
+  done: z.boolean().default(false),
+})
 export const TaskSchema = z.strictObject({
   ...base, ...content, ...deadline, title: Title, projectId: nullableId, stageId: nullableId, isReady: z.boolean().default(false), energy: z.enum(TASK_ENERGIES).nullable().default(null),
+  subtasks: z.array(TaskSubtaskSchema).default([]),
   state: z.enum(['open', 'completed']).default('open'), readyState: z.enum(['ready', 'waiting', 'completed']).default('waiting'),
   defaultDurationMinutes: z.number().int().positive().default(30), completedAt: nullableInstant,
   completionContext: CompletionContext.nullable().default(null),

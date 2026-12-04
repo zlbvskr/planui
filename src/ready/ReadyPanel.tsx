@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { TASK_ENERGIES } from '../domain/schemas'
+import { countSubtasks } from '../domain/subtasks'
 import type { TaskView } from '../data/task-board'
 import { DsAnimatedNumber, DsButton, DsChip, DsChipScroll, DsDetentDrawer, DsEmptyState, DsIcon, DsRow } from '../ds/components'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
@@ -187,7 +188,15 @@ export function ReadyPanel({
         ) : visible.length ? (
           <ul className="ds-row-list">
             {visible.map(view => {
-              const meta = [view.context, view.task.energy ? t(`task.energy.${view.task.energy}`) : null, `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`].filter(Boolean).join(' · ')
+              const sub = countSubtasks(view.task.subtasks)
+              const meta = [
+                view.context,
+                sub.total > 0 ? t('task.subtasksMeta', { done: sub.done, total: sub.total }, locale) : null,
+                view.task.energy ? t(`task.energy.${view.task.energy}`) : null,
+                `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')
               return (
                 <DsRow
                   key={view.task.id}

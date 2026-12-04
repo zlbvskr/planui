@@ -17,7 +17,8 @@ import type { PlannerDatabase } from '../data/database'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
 import { TaskEnergyField } from './TaskEnergyField'
-import type { Task } from '../domain/types'
+import { TaskSubtasksEditor } from './TaskSubtasksEditor'
+import type { Task, TaskSubtask } from '../domain/types'
 import type { TaskView } from '../data/task-board'
 import { Temporal } from '@js-temporal/polyfill'
 import { resolveLocal } from '../time/intervals'
@@ -52,6 +53,7 @@ export function AddReady({
   const [scheduleDate, setScheduleDate] = useState('')
   const [scheduleTime, setScheduleTime] = useState('09:00')
   const [energy, setEnergy] = useState<Task['energy']>(null)
+  const [subtasks, setSubtasks] = useState<TaskSubtask[]>([])
   const [duration, setDuration] = useState(defaultDurationMinutes)
   const [projectId, setProjectId] = useState('')
   const [openPicker, setOpenPicker] = useState<'date' | 'time' | 'project' | null>(null)
@@ -77,7 +79,7 @@ export function AddReady({
   const selectedProject = (projects ?? []).find(p => p.id === projectId)
   const selectedProjectColor = selectedProject?.folderId ? folderColors.get(selectedProject.folderId) : undefined
   const effectiveDate = defaultDate ?? today().toString()
-  const isDirty = mode === 'new' && (title.trim().length > 0 || Boolean(scheduleDate) || Boolean(projectId) || energy !== null)
+  const isDirty = mode === 'new' && (title.trim().length > 0 || Boolean(scheduleDate) || Boolean(projectId) || energy !== null || subtasks.length > 0)
 
   async function run(fn: () => Promise<unknown>, finish = false) {
     setBusy(true)
@@ -96,6 +98,7 @@ export function AddReady({
         projectId: projectId || null,
         isReady: true,
         energy,
+        subtasks: subtasks.filter(s => s.title.trim().length > 0),
         defaultDurationMinutes: duration,
       }
       if (scheduleDate && zone) {
@@ -184,6 +187,8 @@ export function AddReady({
           />
 
           <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />
+
+          <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />
 
           <div className="ds-quick-chips">
             {zone && (

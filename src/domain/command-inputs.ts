@@ -2,9 +2,11 @@ import { z } from 'zod'
 import { TaskSchema, intervalFields, schemas } from './schemas'
 import type { TableName } from './types'
 
-export const taskCreateInput = z.strictObject(TaskSchema.shape).pick({ title: true, projectId: true, stageId: true, isReady: true, defaultDurationMinutes: true, measure: true, deadline: true, order: true }).partial().required({ title: true })
+export const taskCreateInput = z.strictObject(TaskSchema.shape).pick({ title: true, projectId: true, stageId: true, isReady: true, energy: true, defaultDurationMinutes: true, measure: true, deadline: true, order: true }).partial().required({ title: true })
 export const taskEditInput = z.strictObject({
   title: TaskSchema.shape.title.optional(),
+  energy: TaskSchema.shape.energy.removeDefault().optional(),
+  isReady: TaskSchema.shape.isReady.removeDefault().optional(),
   defaultDurationMinutes: TaskSchema.shape.defaultDurationMinutes.removeDefault().optional(),
   measure: TaskSchema.shape.measure.removeDefault().optional(),
   deadline: TaskSchema.shape.deadline.removeDefault().optional(),

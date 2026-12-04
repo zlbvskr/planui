@@ -16,9 +16,10 @@ import { getDbClientId, getDbLifecycleState, getDbSessionEpoch, getDbSyncState, 
 import { getLocale, t, type Locale } from '../i18n'
 import { getPreferences, type UserPreferences } from '../settings/preferences'
 
-export type EditableTable = Exclude<TableName, 'tasks' | 'taskPlacements' | 'balanceEntries' | 'settings' | 'shifts'>
-export type RestoreRecordsInput = Partial<{ [K in TableName]: readonly Entities[K][] }>
-const protectedTables = new Set<TableName>(['tasks', 'taskPlacements', 'balanceEntries', 'settings', 'shifts'])
+export type EditableTable = Exclude<TableName, 'tasks' | 'taskPlacements' | 'balanceEntries' | 'settings' | 'shifts' | 'routineMarks'>
+type DetachedLinks = { table: TableName; id: string; previous: Record<string, unknown>; detached: Record<string, unknown> }
+export type RestoreRecordsInput = Partial<{ [K in TableName]: readonly Entities[K][] }> & { detachedLinks?: DetachedLinks[] }
+const protectedTables = new Set<TableName>(['tasks', 'taskPlacements', 'balanceEntries', 'settings', 'shifts', 'routineMarks'])
 export class PlannerCommands {
   private knownEpoch: number
   constructor(readonly db: PlannerDatabase) {
@@ -106,10 +107,24 @@ export class PlannerCommands {
       return settings
     })
   }
+  private async validateProjectSchedule(patch: Partial<Inputs['projects']>, current?: Entities['projects']) {
+    const status = patch.status ?? current?.status
+    const startDate = patch.startDate === undefined ? current?.startDate : patch.startDate
+    if (status === 'active' && current && current.status !== 'active') {
+      const pending = await this.db.entity('wishes').filter(wish => wish.unlocksProjectId === current.id && !wish.purchasedAt).first()
+      if (pending) throw new StorageError('validation', t('projects.waitForWish', { title: pending.title }))
+    }
+    if (status !== 'scheduled' || (current?.status === status && current.startDate === startDate)) return
+    const settings = await this.db.entity('settings').where('singleton').equals('app').first()
+    const today = localDate(now(), settings?.plannerTimeZone ?? deviceTimeZone())
+    if (!startDate || startDate <= today) throw new StorageError('validation', t('projects.futureStartRequired'))
+  }
   create<K extends EditableTable>(table: K, input: Inputs[K]) {
     return this.write(async () => {
       if (protectedTables.has(table)) throw new Error(t('cmd.useSpecialized'))
       checkGenericInput(table, input)
+      if (table === 'wishes' && (input as Inputs['wishes']).purchasedAt != null) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'projects') await this.validateProjectSchedule(input as Inputs['projects'])
       if (table === 'goals') {
         const goalInput = input as Inputs['goals']
         const area = await this.required('spheres', goalInput.sphereId)
@@ -127,6 +142,8 @@ export class PlannerCommands {
     return this.write(async () => {
       if (protectedTables.has(table)) throw new Error(t('cmd.useSpecialized'))
       checkGenericInput(table, patch)
+      if (table === 'wishes' && (patch as Partial<Inputs['wishes']>).purchasedAt !== undefined) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'projects') await this.validateProjectSchedule(patch as Partial<Inputs['projects']>, await this.required('projects', id))
       if (table === 'goals') {
         const changes = patch as Partial<Inputs['goals']>
         const current = await this.required('goals', id)
@@ -134,10 +151,12 @@ export class PlannerCommands {
         if (changes.sphereId && (await this.required('spheres', changes.sphereId)).archivedAt) throw new StorageError('validation', t('cmd.sphereArchived'))
       }
       // Changing a stage's parent is rejected by graph validation if its tasks do not follow.
-      return this.patch(table, id, patch)
+      const edited = await this.patch(table, id, patch)
+      if (table === 'goals' && !(edited as Entities['goals']).finance) await this.detachBudgetGoal(id)
+      return edited
     })
   }
-  createTask(input: Pick<Inputs['tasks'], 'title'> & Partial<Pick<Inputs['tasks'], 'projectId' | 'stageId' | 'isReady' | 'defaultDurationMinutes' | 'measure' | 'deadline' | 'order'>>) {
+  createTask(input: Pick<Inputs['tasks'], 'title'> & Partial<Pick<Inputs['tasks'], 'projectId' | 'stageId' | 'isReady' | 'energy' | 'defaultDurationMinutes' | 'measure' | 'deadline' | 'order'>>) {
     return this.write(async () => {
       taskCreateInput.parse(input)
       const isReady = input.isReady ?? !input.projectId
@@ -181,8 +200,12 @@ export class PlannerCommands {
       return this.patch('settings', settings.id, cleanPatch)
     })
   }
-  editTask(id: string, changes: Partial<Pick<Inputs['tasks'], 'title' | 'defaultDurationMinutes' | 'measure' | 'deadline' | 'order'>>) {
-    return this.write(() => this.patch('tasks', id, taskEditInput.parse(changes)))
+  editTask(id: string, changes: Partial<Pick<Inputs['tasks'], 'title' | 'defaultDurationMinutes' | 'measure' | 'deadline' | 'order' | 'energy' | 'isReady'>>) {
+    return this.write(async () => {
+      const { isReady, ...fields } = taskEditInput.parse(changes)
+      const task = await this.patch('tasks', id, fields)
+      return isReady === undefined || task.isReady === isReady ? task : this.markReady(id, isReady)
+    })
   }
   createTaskAt(input: Parameters<PlannerCommands['createTask']>[0], interval: Interval) {
     return this.write(async () => {
@@ -224,12 +247,42 @@ export class PlannerCommands {
       return { task, records }
     })
   }
+  private async detachProjectGoals(projectIds: ReadonlySet<string>, undo?: DetachedLinks[]) {
+    const goals = projectIds.size ? (await this.db.entity('goals').toArray()).filter(goal => goal.projectId && projectIds.has(goal.projectId)) : []
+    for (const goal of goals) {
+      const detached = { projectId: null }
+      await this.patch('goals', goal.id, detached)
+      undo?.push({ table: 'goals', id: goal.id, previous: { projectId: goal.projectId }, detached })
+    }
+  }
+  private async detachWishProjects(projectIds: ReadonlySet<string>, undo?: DetachedLinks[]) {
+    const wishes = projectIds.size ? (await this.db.entity('wishes').toArray()).filter(wish =>
+      (wish.blockedByProjectId && projectIds.has(wish.blockedByProjectId)) ||
+      (wish.unlocksProjectId && projectIds.has(wish.unlocksProjectId)),
+    ) : []
+    for (const wish of wishes) {
+      const previous: Record<string, unknown> = {}
+      const detached: Record<string, null> = {}
+      for (const key of ['blockedByProjectId', 'unlocksProjectId'] as const) {
+        const id = wish[key]
+        if (id && projectIds.has(id)) {
+          previous[key] = id
+          detached[key] = null
+        }
+      }
+      await this.patch('wishes', wish.id, detached)
+      undo?.push({ table: 'wishes', id: wish.id, previous, detached })
+    }
+  }
   dissolveProject(id: string, confirmation: 'dissolve-project') {
     return this.write(async () => {
       if (confirmation !== 'dissolve-project') throw new Error(t('cmd.confirmDissolve'))
       await this.required('projects', id)
       for (const task of await this.db.entity('tasks').where('projectId').equals(id).toArray()) await this.patch('tasks', task.id, { projectId: null, stageId: null })
       await this.db.entity('stages').where('projectId').equals(id).delete()
+      const removedIds = new Set([id])
+      await this.detachProjectGoals(removedIds)
+      await this.detachWishProjects(removedIds)
       await this.db.entity('projects').delete(id)
     })
   }
@@ -259,6 +312,9 @@ export class PlannerCommands {
         else await this.deleteTask(task.id, 'delete-task', eraseHistory)
       }
       for (const stage of stages) await this.db.entity('stages').delete(stage.id)
+      const detachedLinks: DetachedLinks[] = []
+      await this.detachProjectGoals(projectIds, detachedLinks)
+      await this.detachWishProjects(projectIds, detachedLinks)
       for (const project of projects) await this.db.entity('projects').delete(project.id)
       if (table === 'folders') await this.removeContainer('folders', id)
 
@@ -269,6 +325,7 @@ export class PlannerCommands {
         ...(affectedTasks.length ? { tasks: affectedTasks } : {}),
         ...(deletedPlacements.length ? { taskPlacements: deletedPlacements } : {}),
         ...(linkedGoals.length ? { goals: linkedGoals } : {}),
+        detachedLinks,
       }
       return { entity: root, records }
     })
@@ -338,14 +395,14 @@ export class PlannerCommands {
       return this.patch('tasks', id, { state: 'completed', readyState: 'completed', completedAt, completionContext: { projectName: project?.title ?? null, stageName: stage?.title ?? null, folderName: folder?.title ?? null } })
     })
   }
-  assessBalance(sphereId: string, score: number, description: string) {
+  assessBalance(sphereId: string, score: number, description: string, comment?: string) {
     return this.write(async () => {
       const area = await this.required('spheres', sphereId)
       if (area.archivedAt) throw new StorageError('validation', t('cmd.sphereArchived'))
       const settings = (await this.db.entity('settings').toArray())[0]!
       const assessedAt = now()
       await this.patch('spheres', sphereId, { tenDescription: description })
-      return this.insert('balanceEntries', { sphereId, score, assessedAt, timeZone: settings.plannerTimeZone, localDate: localDate(assessedAt, settings.plannerTimeZone), tenDescriptionSnapshot: description, sphereNameSnapshot: area.name })
+      return this.insert('balanceEntries', { sphereId, score, ...(comment?.trim() ? { comment } : {}), assessedAt, timeZone: settings.plannerTimeZone, localDate: localDate(assessedAt, settings.plannerTimeZone), tenDescriptionSnapshot: description, sphereNameSnapshot: area.name })
     })
   }
   reorderSpheres(orderedIds: readonly string[]) {
@@ -468,6 +525,14 @@ export class PlannerCommands {
       return { event, records }
     })
   }
+  private async detachBudgetGoal(id: string, undo?: DetachedLinks[]) {
+    const projects = await this.db.entity('projects').filter(project => project.budgetGoalId === id).toArray()
+    for (const project of projects) {
+      const detached = { budgetGoalId: null }
+      await this.patch('projects', project.id, detached)
+      undo?.push({ table: 'projects', id: project.id, previous: { budgetGoalId: id }, detached })
+    }
+  }
   linkGoalFolder(goalId: string, folderId: string, confirmation?: 'replace-manual-measure') {
     return this.write(async () => {
       const goal = await this.required('goals', goalId)
@@ -475,7 +540,8 @@ export class PlannerCommands {
       const existing = await this.db.entity('goals').where('folderId').equals(folderId).first()
       if (existing && existing.id !== goalId) throw new StorageError('conflict', t('cmd.folderAlreadyLinked'))
       if (goal.measure !== null && confirmation !== 'replace-manual-measure') throw new StorageError('validation', t('cmd.confirmReplaceMeasure'))
-      return this.patch('goals', goalId, { folderId, measure: null })
+      await this.detachBudgetGoal(goalId)
+      return this.patch('goals', goalId, { folderId, projectId: null, finance: null, measure: null })
     })
   }
   unlinkGoalFolder(goalId: string) {
@@ -483,12 +549,12 @@ export class PlannerCommands {
       const goal = await this.required('goals', goalId)
       if (!goal.folderId) return goal
       const folder = await this.required('folders', goal.folderId)
-      return this.patch('goals', goalId, { folderId: null, measure: folder.measure })
+      return this.patch('goals', goalId, { folderId: null, folderActiveOnly: false, measure: goal.folderActiveOnly ? null : folder.measure })
     })
   }
   saveGoal(
     goalId: string,
-    patch: Partial<Pick<Inputs['goals'], 'title' | 'sphereId' | 'startDate' | 'deadline' | 'measure' | 'order'>>,
+    patch: Partial<Pick<Inputs['goals'], 'title' | 'sphereId' | 'startDate' | 'deadline' | 'measure' | 'order' | 'projectId' | 'folderActiveOnly' | 'finance'>>,
     folderAction?:
       | { kind: 'keep' }
       | { kind: 'unlink' }
@@ -504,7 +570,8 @@ export class PlannerCommands {
       if (folderAction?.kind === 'unlink' && goal.folderId) {
         const folder = await this.required('folders', goal.folderId)
         next.folderId = null
-        if (patch.measure === undefined) next.measure = folder.measure
+        next.folderActiveOnly = false
+        if (patch.measure === undefined) next.measure = goal.folderActiveOnly ? null : folder.measure
       } else if (folderAction?.kind === 'link') {
         await this.required('folders', folderAction.folderId)
         const existing = await this.db.entity('goals').where('folderId').equals(folderAction.folderId).first()
@@ -514,9 +581,13 @@ export class PlannerCommands {
           throw new StorageError('validation', t('cmd.confirmReplaceMeasure'))
         }
         next.folderId = folderAction.folderId
+        next.projectId = null
+        next.finance = null
         next.measure = null
       }
-      return this.patch('goals', goalId, next)
+      const saved = await this.patch('goals', goalId, next)
+      if (goal.finance && !saved.finance) await this.detachBudgetGoal(goalId)
+      return saved
     })
   }
   completeGoal(id: string) {
@@ -535,7 +606,7 @@ export class PlannerCommands {
       if (goal.archivedAt) return goal
       if (goal.folderId) {
         const folder = await this.required('folders', goal.folderId)
-        return this.patch('goals', id, { archivedAt: now(), folderId: null, measure: folder.measure })
+        return this.patch('goals', id, { archivedAt: now(), folderId: null, folderActiveOnly: false, measure: goal.folderActiveOnly ? null : folder.measure })
       }
       return this.patch('goals', id, { archivedAt: now() })
     })
@@ -548,7 +619,8 @@ export class PlannerCommands {
       containerName.parse(table)
       const container = await this.required(table, id)
       const records: RestoreRecordsInput = { [table]: [container] } as RestoreRecordsInput
-      if (table === 'projects' || table === 'spheres') {
+      if (table === 'projects') return this.deleteProjectContent('projects', id, 'delete-content')
+      if (table === 'spheres') {
         await this.patch(table, id, { archivedAt: now() })
         return { entity: container, records }
       }
@@ -558,17 +630,32 @@ export class PlannerCommands {
         if (projects.length) records.projects = projects
         if (goals.length) records.goals = goals
         for (const p of projects) await this.patch('projects', p.id, { folderId: null })
-        for (const g of goals) await this.patch('goals', g.id, { folderId: null, measure: 'measure' in container ? container.measure : null })
+        for (const g of goals) await this.patch('goals', g.id, { folderId: null, folderActiveOnly: false, measure: !g.folderActiveOnly && 'measure' in container ? container.measure : null })
       }
       if (table === 'stages') {
         const tasks = await this.db.entity('tasks').where('stageId').equals(id).toArray()
         if (tasks.length) records.tasks = tasks
         for (const t of tasks) await this.patch('tasks', t.id, { stageId: null })
       }
+      if (table === 'goals') {
+        records.detachedLinks = []
+        await this.detachBudgetGoal(id, records.detachedLinks)
+      }
       if (table === 'wishFolders') {
         const wishes = await this.db.entity('wishes').where('wishFolderId').equals(id).toArray()
-        if (wishes.length) records.wishes = wishes
-        for (const w of wishes) await this.patch('wishes', w.id, { wishFolderId: null })
+        const folder = await this.required('wishFolders', id)
+        const children = await this.db.entity('wishFolders').where('parentFolderId').equals(id).toArray()
+        records.detachedLinks = []
+        for (const wish of wishes) {
+          const detached = { wishFolderId: folder.parentFolderId }
+          await this.patch('wishes', wish.id, detached)
+          records.detachedLinks.push({ table: 'wishes', id: wish.id, previous: { wishFolderId: id }, detached })
+        }
+        for (const child of children) {
+          const detached = { parentFolderId: folder.parentFolderId }
+          await this.patch('wishFolders', child.id, detached)
+          records.detachedLinks.push({ table: 'wishFolders', id: child.id, previous: { parentFolderId: id }, detached })
+        }
       }
       if (table === 'shiftTemplates') {
         const shifts = await this.db.entity('shifts').where('templateId').equals(id).toArray()
@@ -582,7 +669,12 @@ export class PlannerCommands {
   purchaseWish(id: string) {
     return this.write(async () => {
       const wish = await this.required('wishes', id)
-      return wish.purchasedAt ? wish : this.patch('wishes', id, { purchasedAt: now() })
+      if (wish.purchasedAt) return wish
+      if (wish.blockedByProjectId) {
+        const project = await this.required('projects', wish.blockedByProjectId)
+        if (project.status !== 'completed') throw new StorageError('validation', t('wishes.blockedBy', { title: project.title }))
+      }
+      return this.patch('wishes', id, { purchasedAt: now() })
     })
   }
   restoreWish(id: string) {
@@ -600,7 +692,30 @@ export class PlannerCommands {
       return { wish, records }
     })
   }
-  restoreRecords(records: RestoreRecordsInput) {
+  recordRoutine(routineId: string, date: string) {
+    return this.write(async () => {
+      const routine = await this.required('routines', routineId)
+      if (routine.kind === 'daily') {
+        const existing = await this.db.entity('routineMarks').where('[routineId+date]').equals([routineId, date]).first()
+        if (existing) return existing
+      }
+      return this.insert('routineMarks', { routineId, date })
+    })
+  }
+  undoRoutineMark(id: string) {
+    return this.write(() => this.db.entity('routineMarks').delete(id))
+  }
+  deleteRoutine(id: string) {
+    return this.write(async () => {
+      const routine = await this.required('routines', id)
+      const marks = this.db.entity('routineMarks').where('routineId').equals(id)
+      const routineMarks = await marks.toArray()
+      await marks.delete()
+      await this.db.entity('routines').delete(id)
+      return { routines: [routine], routineMarks }
+    })
+  }
+  restoreRecords({ detachedLinks = [], ...records }: RestoreRecordsInput) {
     return this.write(async () => {
       for (const [table, rows] of Object.entries(records) as [TableName, readonly Entities[TableName][] | undefined][]) {
         if (!rows?.length) continue
@@ -608,6 +723,12 @@ export class PlannerCommands {
           const parsed = parseEntity(table, row)
           await this.db.entity(table).put(parsed as never)
         }
+      }
+      for (const link of detachedLinks) {
+        const current = await this.db.entity(link.table).get(link.id) as Record<string, unknown> | undefined
+        if (!current) continue
+        const unchanged = Object.entries(link.previous).filter(([key]) => current[key] === link.detached[key])
+        if (unchanged.length) await this.patch(link.table, link.id, Object.fromEntries(unchanged))
       }
     })
   }

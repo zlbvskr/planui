@@ -105,7 +105,7 @@ export function MonthView({
 
   const data = useLiveQuery(() => attempt(() => readMonth(db, first, last, zone)), [db, first, last, zone])
   const templatesResult = useLiveQuery(() => attempt(() => readShiftTemplates(db)), [db])
-  const upcoming = useLiveQuery(() => attempt(() => readUpcoming(db, today)), [db, today])
+  const upcoming = useLiveQuery(() => attempt(() => readUpcoming(db, today, zone)), [db, today, zone])
 
   const lastDataRef = useRef<typeof data>(undefined)
   if (data?.ok) lastDataRef.current = data
@@ -353,6 +353,19 @@ export function MonthView({
     return previewMonthData(effectiveData.value, shiftsOpen ? tool : null, previewDates, activeTemplate, zone)
   }, [effectiveData, shiftsOpen, tool, previewDates, activeTemplate, zone])
 
+  const recoveryDates = useMemo(() => {
+    const dates = new Set<string>()
+    for (const item of displayData?.timed ?? []) {
+      if (item.kind !== 'shift') continue
+      const start = Temporal.Instant.from(item.startInstant).toZonedDateTimeISO(zone)
+      const end = Temporal.Instant.from(item.endInstant).toZonedDateTimeISO(zone)
+      if (!start.toPlainDate().equals(end.toPlainDate()) && Temporal.PlainTime.compare(end.toPlainTime(), '00:00') > 0) {
+        dates.add(end.toPlainDate().toString())
+      }
+    }
+    return dates
+  }, [displayData, zone])
+
   const entriesByDate = useMemo(() => {
     if (!displayData) return new Map<string, MonthDayEntry[]>()
     return buildMonthDayEntries(displayData, first, last, zone, timeFormat)
@@ -448,6 +461,7 @@ export function MonthView({
         canvasRef={canvasRef}
         onScroll={handleScroll}
         effectiveData={effectiveData}
+        recoveryDates={recoveryDates}
         shiftsOpen={shiftsOpen}
         tool={tool}
         paintPhase={paintPhase}

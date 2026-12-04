@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { formatGoalValueLabel } from './GoalCard'
 import type { CSSProperties } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { GoalView } from '../data/goals'
@@ -517,6 +518,7 @@ export function GoalsTimeline({
             {views.map(view => {
               const goal = view.goal
               if (!goal.deadline) return null
+              const label = [goal.title, formatGoalValueLabel(view, today)].filter(Boolean).join(' · ')
               const sphereColor = view.sphere?.color ?? DEFAULT_SPHERE_COLOR
               const geom = goalBarGeometry(
                 { startDate: goal.startDate, deadline: goal.deadline },
@@ -554,7 +556,8 @@ export function GoalsTimeline({
                             left: `${barLeft}px`,
                             width: `${Math.max(44, barWidth)}px`,
                           }}
-                          aria-label={goal.title}
+                          aria-label={label}
+                          title={label}
                           onClick={() => onSelect(goal.id)}
                         >
                           <span
@@ -576,7 +579,7 @@ export function GoalsTimeline({
                             {showInside && (
                               <span className="goal-bar-layer">
                                 <span className="goal-bar-sticky" style={stickyLabelStyle}>
-                                  <span className="goal-bar-title">{goal.title}</span>
+                                  <span className="goal-bar-title">{label}</span>
                                 </span>
                               </span>
                             )}
@@ -595,18 +598,12 @@ export function GoalsTimeline({
                               />
                             )}
                           </span>
+                          {!showInside && (
+                            <span className="goal-bar-overflow-label" style={{ left: `${barWidth + 8}px` }}>
+                              <span className="goal-bar-overflow-title">{label}</span>
+                            </span>
+                          )}
                         </button>
-
-                        {!showInside && (
-                          <button
-                            type="button"
-                            className="goal-bar-overflow-label"
-                            style={{ left: `${barLeft + barWidth + 8}px` }}
-                            onClick={() => onSelect(goal.id)}
-                          >
-                            <span className="goal-bar-overflow-title">{goal.title}</span>
-                          </button>
-                        )}
                       </>
                     ) : (
                       <button
@@ -615,7 +612,7 @@ export function GoalsTimeline({
                         onClick={() => focusDate(goal.deadline!)}
                       >
                         <span className="data-dot" style={{ background: sphereColor }} />
-                        <span>{goal.title}</span>
+                        <span>{label}</span>
                       </button>
                     )}
                   </div>

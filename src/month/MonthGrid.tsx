@@ -21,6 +21,7 @@ export function MonthGrid({
   canvasRef,
   onScroll,
   effectiveData,
+  recoveryDates,
   shiftsOpen,
   tool,
   paintPhase,
@@ -39,6 +40,7 @@ export function MonthGrid({
   canvasRef: RefObject<HTMLDivElement | null>
   onScroll: () => void
   effectiveData: Result<MonthData> | undefined
+  recoveryDates: ReadonlySet<string>
   shiftsOpen: boolean
   tool: PaintTool | null
   paintPhase: PaintPhase
@@ -107,6 +109,7 @@ export function MonthGrid({
               const visuals = visualsByDate.get(iso)
               const firstShort = firstDayShortMonth(date, locale)
               const edges = monthBoundaryEdges(date, locale, weekStart)
+              const recovery = recoveryDates.has(iso)
 
               return (
                 <button
@@ -126,14 +129,16 @@ export function MonthGrid({
                       ? ({ '--ds-shift-color': primaryShift.color } as CSSProperties)
                       : undefined
                   }
-                  aria-label={
+                  data-recovery={recovery || undefined}
+                  aria-label={[
                     dayShifts.length
                       ? t('month.shiftDayAria', {
                           date: fullDateLabel(date, locale),
                           shifts: dayShifts.map(s => s.hoursLabel ?? s.title).join(', '),
                         }, locale)
-                      : fullDateLabel(date, locale)
-                  }
+                      : fullDateLabel(date, locale),
+                    recovery ? t('month.nightRecovery') : null,
+                  ].filter(Boolean).join(' · ')}
                   aria-current={isToday ? 'date' : undefined}
                   onClick={e => {
                     if (shiftsOpen && tool) {
@@ -230,6 +235,8 @@ export function MonthGrid({
                     </span>
                     {firstShort && <span className="month-first-short">{firstShort}</span>}
                   </span>
+
+                  {recovery && <span className="month-recovery-marker" title={t('month.nightRecovery')} aria-hidden="true">☾</span>}
 
                   {dayShifts.length > 0 && (
                     <span className="month-shift-stack" aria-hidden="true">

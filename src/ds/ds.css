@@ -559,6 +559,11 @@
   transition: border-color var(--motion-small-open) var(--motion-small-ease);
 }
 
+select.ds-input {
+  appearance: auto;
+  -webkit-appearance: auto;
+}
+
 .ds-input::placeholder {
   color: var(--ds-placeholder);
   opacity: 1;

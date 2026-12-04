@@ -1,7 +1,7 @@
 import type { PlannerDatabase } from './database'
-import type { BalanceAssessment, Folder, Goal, LifeArea } from '../domain/types'
+import type { BalanceAssessment, Folder, Goal, LifeArea, Project } from '../domain/types'
 import { latestAssessmentsBySphere } from '../domain/balance'
-import { goalProgressDetail } from '../domain/progress'
+import { goalProgressDetail, projectProgressDetail } from '../domain/progress'
 import type { GoalProgressDetail } from '../domain/progress'
 
 export type FolderTaskStats = {
@@ -13,6 +13,7 @@ export type GoalView = {
   goal: Goal
   sphere: LifeArea | null
   folder: Folder | null
+  project: Project | null
   detail: GoalProgressDetail
   folderTaskStats: FolderTaskStats | null
   effectiveProgress: number | null
@@ -25,6 +26,7 @@ export type GoalsSnapshot = {
   spheres: LifeArea[]
   activeSpheres: LifeArea[]
   folders: Folder[]
+  projects: Project[]
   latestBalanceBySphere: Map<string, BalanceAssessment>
 }
 
@@ -58,21 +60,13 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
       const folderMap = new Map(sortedFolders.map(f => [f.id, f]))
       const latestBalanceBySphere = latestAssessmentsBySphere(balanceEntries)
 
-      const projectFolderById = new Map<string, string>()
-      for (const project of projects) {
-        if (project.folderId && !project.archivedAt) {
-          projectFolderById.set(project.id, project.folderId)
-        }
-      }
-      const folderStatsMap = new Map<string, FolderTaskStats>()
+      const projectMap = new Map(projects.map(project => [project.id, project]))
+      const tasksByProject = new Map<string, typeof tasks>()
       for (const task of tasks) {
         if (!task.projectId) continue
-        const folderId = projectFolderById.get(task.projectId)
-        if (!folderId) continue
-        const entry = folderStatsMap.get(folderId) ?? { done: 0, total: 0 }
-        entry.total += 1
-        if (task.completedAt !== null) entry.done += 1
-        folderStatsMap.set(folderId, entry)
+        const group = tasksByProject.get(task.projectId)
+        if (group) group.push(task)
+        else tasksByProject.set(task.projectId, [task])
       }
 
       const sortedGoals = [...goals].sort((a, b) => {
@@ -88,9 +82,20 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
       const views: GoalView[] = sortedGoals.map(goal => {
         const detail = goalProgressDetail(goal, sortedFolders)
         const folder = goal.folderId ? folderMap.get(goal.folderId) ?? null : null
-        const folderTaskStats = folder ? (folderStatsMap.get(folder.id) ?? { done: 0, total: 0 }) : null
-        let effectiveProgress = detail.progress
-        let effectiveRawRatio = detail.rawRatio
+        const project = goal.projectId ? projectMap.get(goal.projectId) ?? null : null
+        const projectProgress = project ? projectProgressDetail(project, tasksByProject.get(project.id) ?? []) : null
+        const folderTasks = folder ? projects.filter(item => item.folderId === folder.id && (!goal.folderActiveOnly || item.status === 'active'))
+          .flatMap(item => tasksByProject.get(item.id) ?? []) : null
+        const folderTaskStats = folderTasks ? {
+          total: folderTasks.length, done: folderTasks.filter(task => task.completedAt !== null).length,
+        } : projectProgress && !projectProgress.measure ? { total: projectProgress.total, done: projectProgress.done } : null
+        if (projectProgress?.measure) detail.measure = projectProgress.measure
+        let effectiveProgress = projectProgress ? projectProgress.ratio : detail.progress
+        let effectiveRawRatio = projectProgress ? projectProgress.ratio : detail.rawRatio
+        if (goal.finance) {
+          effectiveRawRatio = goal.finance.currentAmount / goal.finance.targetAmount
+          effectiveProgress = Math.min(1, effectiveRawRatio)
+        }
         if (effectiveProgress === null && folderTaskStats && folderTaskStats.total > 0) {
           const ratio = folderTaskStats.done / folderTaskStats.total
           effectiveProgress = Math.max(0, Math.min(1, ratio))
@@ -100,6 +105,7 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
           goal,
           sphere: sphereMap.get(goal.sphereId) ?? null,
           folder,
+          project,
           detail,
           folderTaskStats,
           effectiveProgress,
@@ -113,6 +119,7 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
         spheres: sortedSpheres,
         activeSpheres: sortedSpheres.filter(s => !s.archivedAt),
         folders: sortedFolders,
+        projects,
         latestBalanceBySphere,
       }
     },

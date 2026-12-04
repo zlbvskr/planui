@@ -1,8 +1,10 @@
 import { useId, useState } from 'react'
+import { financialAmountsLabel, financialDeadlineLabel, minorAmountInput, parseMinorAmount } from '../domain/money'
+import { GOAL_CURRENCIES } from '../domain/schemas'
 import type { PlannerDatabase } from '../data/database'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
-import type { Folder, Goal, LifeArea, Measure } from '../domain/types'
+import type { Folder, Goal, LifeArea, Measure, Project } from '../domain/types'
 import {
   DsBottomSheet,
   DsButton,
@@ -16,7 +18,7 @@ import {
 import { isCurrencyMeasureUnit, t, useLocale, type TranslationKey } from '../i18n'
 import { CURRENCY_META, useCurrency } from '../settings/preferences'
 
-type ProgressSource = 'manual' | 'folder'
+type ProgressSource = 'manual' | 'folder' | 'project' | 'finance'
 type MeasureChipKey = 'none' | 'currency' | 'pcs' | '%' | 'boolean'
 
 const MEASURE_CHIPS: readonly { value: MeasureChipKey; labelKey?: TranslationKey; rawLabel?: string }[] = [
@@ -53,6 +55,7 @@ export function GoalEditor({
   goal,
   spheres,
   folders,
+  projects,
   today,
   initialDelete = false,
   close,
@@ -61,6 +64,7 @@ export function GoalEditor({
   goal?: Goal
   spheres: readonly LifeArea[]
   folders: readonly Folder[]
+  projects: readonly Project[]
   today: string
   initialDelete?: boolean
   close: () => void
@@ -77,7 +81,7 @@ export function GoalEditor({
   const initialTitle = goal?.title ?? ''
   const initialSphereId = goal?.sphereId ?? activeSpheres[0]?.id ?? ''
   const initialDeadline = goal?.deadline ?? ''
-  const initialSource: ProgressSource = goal?.folderId ? 'folder' : 'manual'
+  const initialSource: ProgressSource = goal?.finance ? 'finance' : goal?.folderId ? 'folder' : goal?.projectId ? 'project' : 'manual'
   const initialFolderId = goal?.folderId ?? folders[0]?.id ?? ''
   const initialMeasureKey = detectMeasureKey(goal?.measure ?? null)
   const initialCustomUnit = detectCustomUnit(goal?.measure ?? null)
@@ -91,6 +95,19 @@ export function GoalEditor({
   const [deadline, setDeadline] = useState(initialDeadline)
   const [source, setSource] = useState<ProgressSource>(initialSource)
   const [folderId, setFolderId] = useState(initialFolderId)
+  const [projectId, setProjectId] = useState(goal?.projectId ?? projects[0]?.id ?? '')
+  const [folderActiveOnly, setFolderActiveOnly] = useState(goal?.folderActiveOnly ?? false)
+
+  const [financeCurrent, setFinanceCurrent] = useState(goal?.finance ? minorAmountInput(goal.finance.currentAmount) : '0')
+  const [financeTarget, setFinanceTarget] = useState(goal?.finance ? minorAmountInput(goal.finance.targetAmount) : '')
+  const [financeCurrency, setFinanceCurrency] = useState<NonNullable<Goal['finance']>['currency']>(
+    goal?.finance?.currency ?? (currency === 'USD' || currency === 'EUR' ? currency : 'UAH'),
+  )
+  const parsedCurrent = parseMinorAmount(financeCurrent)
+  const parsedTarget = parseMinorAmount(financeTarget)
+  const finance = parsedCurrent !== null && parsedTarget !== null && parsedTarget > 0
+    ? { currentAmount: parsedCurrent, targetAmount: parsedTarget, currency: financeCurrency }
+    : null
 
   const [measureKey, setMeasureKey] = useState<MeasureChipKey>(initialMeasureKey)
   const [customUnit, setCustomUnit] = useState<string>(initialCustomUnit)
@@ -109,7 +126,9 @@ export function GoalEditor({
       sphereId !== initialSphereId ||
       deadline !== initialDeadline ||
       source !== initialSource ||
-      (source === 'folder' && folderId !== initialFolderId) ||
+      (source === 'folder' && (folderId !== initialFolderId || folderActiveOnly !== (goal?.folderActiveOnly ?? false))) ||
+      (source === 'project' && projectId !== goal?.projectId) ||
+      (source === 'finance' && (parsedCurrent !== goal?.finance?.currentAmount || parsedTarget !== goal?.finance?.targetAmount || financeCurrency !== goal?.finance?.currency)) ||
       (source === 'manual' &&
         (measureKey !== initialMeasureKey ||
           customUnit !== initialCustomUnit ||
@@ -119,7 +138,9 @@ export function GoalEditor({
 
   const sourceOptions = [
     { value: 'manual' as const, label: t('goals.manual', undefined, locale) },
-    { value: 'folder' as const, label: t('goals.fromFolderProjects', undefined, locale) },
+    { value: 'folder' as const, label: t('common.folder') },
+    { value: 'project' as const, label: t('projects.project') },
+    { value: 'finance' as const, label: t('goals.finance') },
   ]
 
   function buildManualMeasure(): Measure | null {
@@ -163,6 +184,16 @@ export function GoalEditor({
       return
     }
 
+    if (source === 'project' && !projectId) {
+      setError(t('goals.chooseProject'))
+      return
+    }
+
+    if (source === 'finance' && !finance) {
+      setError(t('goals.financeInvalid'))
+      return
+    }
+
     let nextMeasure: Measure | null = null
     if (source === 'manual') {
       try {
@@ -191,6 +222,9 @@ export function GoalEditor({
           startDate: effectiveStartDate,
           deadline: deadline || null,
           folderId: source === 'folder' ? folderId : null,
+          folderActiveOnly: source === 'folder' && folderActiveOnly,
+          projectId: source === 'project' ? projectId : null,
+          finance: source === 'finance' ? finance : null,
           measure: source === 'manual' ? nextMeasure : null,
         })
         return
@@ -203,6 +237,8 @@ export function GoalEditor({
             title,
             sphereId,
             deadline: deadline || null,
+            folderActiveOnly,
+            projectId: null,
           },
           goal.folderId === folderId
             ? { kind: 'keep' }
@@ -220,6 +256,8 @@ export function GoalEditor({
             sphereId,
             deadline: deadline || null,
             measure: nextMeasure,
+            projectId: source === 'project' ? projectId : null,
+            finance: source === 'finance' ? finance : null,
           },
           goal.folderId ? { kind: 'unlink' } : { kind: 'keep' },
         )
@@ -239,7 +277,7 @@ export function GoalEditor({
     else setError(result.error.message)
   }
 
-  const canSubmit = !busy && Boolean(title.trim()) && Boolean(sphereId) && (source !== 'folder' || Boolean(folderId))
+  const canSubmit = !busy && Boolean(title.trim()) && Boolean(sphereId) && (source !== 'folder' || Boolean(folderId)) && (source !== 'project' || Boolean(projectId))
 
   return (
     <DsBottomSheet
@@ -344,7 +382,7 @@ export function GoalEditor({
           <DsFormGroup>
             <DsDateField
               label={t('common.deadline', undefined, locale)}
-              placeholder={t('common.noDeadline', undefined, locale)}
+              placeholder={t('goals.noDate')}
               allowClear
               value={deadline}
               onChange={iso => {
@@ -397,6 +435,11 @@ export function GoalEditor({
                 </div>
               )}
 
+              <label className="proj-check-option">
+                <input type="checkbox" checked={folderActiveOnly} onChange={event => setFolderActiveOnly(event.target.checked)} />
+                {t('goals.activeOnly')}
+              </label>
+
               {confirmReplaceManual && (
                 <div className="ds-card ds-stack-1" role="alert">
                   <p className="ds-t-meta">{t('goals.replaceMeasureWarning', undefined, locale)}</p>
@@ -412,6 +455,34 @@ export function GoalEditor({
                 </div>
               )}
             </div>
+          ) : source === 'finance' ? (
+            <DsFormGroup>
+              <label className="ds-field">
+                <span>{t('goals.financeCurrency')}</span>
+                <select className="ds-input" aria-label={t('goals.financeCurrency')} value={financeCurrency} onChange={event => setFinanceCurrency(event.target.value as typeof financeCurrency)}>
+                  {GOAL_CURRENCIES.map(code => <option key={code}>{code}</option>)}
+                </select>
+              </label>
+              <label className="ds-field">
+                <span>{t('goals.financeCurrent')}</span>
+                <input className="ds-input" inputMode="decimal" value={financeCurrent} onChange={event => setFinanceCurrent(event.target.value)} />
+              </label>
+              <label className="ds-field">
+                <span>{t('common.target')}</span>
+                <input className="ds-input" inputMode="decimal" value={financeTarget} onChange={event => setFinanceTarget(event.target.value)} />
+              </label>
+              {finance && <p className="ds-t-meta ds-num">
+                {financialAmountsLabel(finance)}<br />{financialDeadlineLabel(finance, deadline || null, today)}
+              </p>}
+            </DsFormGroup>
+          ) : source === 'project' ? (
+            <label className="ds-field">
+              <span>{t('goals.chooseProject')}</span>
+              <select className="ds-input" aria-label={t('goals.chooseProject')} value={projectId} onChange={event => setProjectId(event.target.value)}>
+                <option value="">{t('goals.chooseProject')}</option>
+                {projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}
+              </select>
+            </label>
           ) : (
             <div className="ds-stack-2">
               <div className="ds-field">

@@ -1,6 +1,7 @@
+import { PROJECT_STATUSES } from '../domain/schemas'
 import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
 import type { Dataset, Folder, Project, Stage, Task } from '../domain/types'
-import { DsCard, DsCollapsible, DsEmptyState, DsRow } from '../ds/components'
+import { DsButton, DsCard, DsCollapsible, DsEmptyState, DsIcon, DsRow } from '../ds/components'
 import { DsBackRow } from '../ds/DsBackRow'
 import { t, useLocale } from '../i18n'
 import {
@@ -68,7 +69,7 @@ export function ProjectsRootLevel({
           <ul className="ds-row-list">
             {foldersSorted.map(folder => {
               const count = snapshot.projects.filter(
-                p => p.folderId === folder.id && (filter === 'active' ? !p.archivedAt : true),
+                p => p.folderId === folder.id && (filter === 'active' ? p.status === 'active' : true),
               ).length
               const isEmptyFolder =
                 !snapshot.projects.some(p => p.folderId === folder.id) &&
@@ -146,27 +147,7 @@ export function ProjectsRootLevel({
         </>
       ) : (
         <>
-          {rootProjects.length > 0 && (
-            <div className="proj-card-list">
-              {rootProjects.map(project => (
-                <ProjectSwipeCard
-                  key={project.id}
-                  data={snapshot}
-                  project={project}
-                  today={todayIso}
-                  entering={newProjectIds.has(project.id)}
-                  onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
-                  onEdit={() =>
-                    onOpenEditor({
-                      item: { kind: 'projects', id: project.id, title: project.title },
-                      initialAction: 'edit',
-                    })
-                  }
-                  onDelete={() => onSwipeDeleteProject(project)}
-                />
-              ))}
-            </div>
-          )}
+          {rootProjects.length > 0 && <ProjectStatusSections projects={rootProjects} filter={filter} {...{ snapshot, todayIso, newProjectIds, onNavigate, onOpenEditor, onSwipeDeleteProject }} />}
 
           {foldersSorted.length === 0 && rootProjects.length === 0 && (
             <DsEmptyState
@@ -226,25 +207,7 @@ export function ProjectsFolderLevel({
       )}
 
       {folderProjects.length > 0 ? (
-        <div className="proj-card-list">
-          {folderProjects.map(project => (
-            <ProjectSwipeCard
-              key={project.id}
-              data={snapshot}
-              project={project}
-              today={todayIso}
-              entering={newProjectIds.has(project.id)}
-              onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
-              onEdit={() =>
-                onOpenEditor({
-                  item: { kind: 'projects', id: project.id, title: project.title },
-                  initialAction: 'edit',
-                })
-              }
-              onDelete={() => onSwipeDeleteProject(project)}
-            />
-          ))}
-        </div>
+        <ProjectStatusSections projects={folderProjects} filter={filter} {...{ snapshot, todayIso, newProjectIds, onNavigate, onOpenEditor, onSwipeDeleteProject }} />
       ) : (
         <DsEmptyState
           icon="projects"
@@ -255,6 +218,40 @@ export function ProjectsFolderLevel({
       )}
     </>
   )
+}
+
+function ProjectStatusSections({ projects, filter, snapshot, todayIso, newProjectIds, onNavigate, onOpenEditor, onSwipeDeleteProject }: {
+  projects: Project[]
+  filter: ProjectFilter
+  snapshot: Dataset
+  todayIso: string
+  newProjectIds: ReadonlySet<string>
+  onNavigate: (loc: ProjectLocation) => void
+  onOpenEditor: (editor: ProjectEditorTarget) => void
+  onSwipeDeleteProject: (project: Project) => void
+}) {
+  const statuses = filter === 'completed' ? ['completed'] as const : PROJECT_STATUSES
+  return statuses.map(status => {
+    const entries = projects.filter(project => project.status === status)
+    if (!entries.length) return null
+    const cards = (
+      <div className="proj-card-list">
+        {entries.map(project => (
+          <ProjectSwipeCard key={project.id} data={snapshot} project={project} today={todayIso}
+            entering={newProjectIds.has(project.id)}
+            onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
+            onEdit={() => onOpenEditor({ item: { kind: 'projects', id: project.id, title: project.title }, initialAction: 'edit' })}
+            onDelete={() => onSwipeDeleteProject(project)} />
+        ))}
+      </div>
+    )
+    return status === 'active' || filter === 'completed'
+      ? <div key={status}>{cards}</div>
+      : <details key={status} className="proj-status-section" open={filter === 'all' || undefined}>
+          <summary>{t('projects.status.' + status as `projects.status.${Project['status']}`)} · {entries.length}</summary>
+          {cards}
+        </details>
+  })
 }
 
 export function ProjectsProjectLevel({
@@ -284,6 +281,7 @@ export function ProjectsProjectLevel({
   onEndStageReorder,
   onCancelStageReorder,
   onSwipeDeleteStage,
+  onCreateStageTask,
   onCreate,
 }: {
   snapshot: Dataset
@@ -312,6 +310,7 @@ export function ProjectsProjectLevel({
   onEndStageReorder: (pointerId: number) => void
   onCancelStageReorder: (pointerId: number) => void
   onSwipeDeleteStage: (stage: Stage) => void
+  onCreateStageTask: (id: string) => void
   onCreate?: () => void
 }) {
   useLocale()
@@ -331,7 +330,7 @@ export function ProjectsProjectLevel({
         deadlineOverdue={activeProjectSummary.deadlineOverdue}
         progress={activeProjectSummary.progress}
         color={activeProjectColor}
-        archived={Boolean(activeProject.archivedAt)}
+        archived={activeProject.status === 'completed'}
         onLongPress={() =>
           onOpenEditor({
             item: { kind: 'projects', id: activeProject.id, title: activeProject.title },
@@ -385,6 +384,7 @@ export function ProjectsProjectLevel({
                 : undefined
             }
           >
+            <div className="proj-stage-actions">
             <StageHeaderRow
               headerText={summary.headerText}
               progress={summary.progress}
@@ -401,6 +401,10 @@ export function ProjectsProjectLevel({
               onCancelReorder={onCancelStageReorder}
               onSwipeLeft={() => onSwipeDeleteStage(stage)}
             />
+            <DsButton variant="circle" aria-label={t('projects.addStageTask', { title: stage.title })} onClick={() => onCreateStageTask(stage.id)}>
+              <DsIcon name="plus" size={16} />
+            </DsButton>
+            </div>
 
             {stageTasks.length > 0 && (
               <DsCollapsible open={isOpen}>

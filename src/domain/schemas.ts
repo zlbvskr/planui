@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Temporal } from '@js-temporal/polyfill'
-import { dayBounds, durationMinutes, instantCompare, isTimeZone, localDate } from '../time/intervals'
+import { durationMinutes, instantCompare, isTimeZone, localDate } from '../time/intervals'
 import { t } from '../i18n'
 
 const valid = (fn: () => unknown) => { try { fn(); return true } catch { return false } }
@@ -24,13 +24,32 @@ const deadline = { deadline: DateOnly.nullable().default(null) }
 const progress = { progressMode: z.enum(['none', 'tasks', 'measure']).default('none') }
 const CompletionContext = z.strictObject({ projectName: z.string().nullable(), stageName: z.string().nullable(), folderName: z.string().nullable() })
 export const LifeAreaSchema = z.strictObject({ ...base, ...content, name: Title, color: Color, tenDescription: z.string().default(''), archivedAt: nullableInstant })
-export const BalanceAssessmentSchema = z.strictObject({ ...base, sphereId: UUID, score: z.number().int().min(1).max(10), assessedAt: Instant, localDate: DateOnly, timeZone: TimeZone, tenDescriptionSnapshot: z.string(), sphereNameSnapshot: Title }).refine(v => safeCheck(() => localDate(v.assessedAt, v.timeZone) === v.localDate), { error: () => t('schema.assessmentDateMismatch') })
-export const GoalSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, sphereId: UUID, folderId: nullableId, startDate: DateOnly, completedAt: nullableInstant, archivedAt: nullableInstant }).refine(v => !v.deadline || v.deadline >= v.startDate, { error: () => t('schema.deadlineBeforeStart') }).refine(v => !v.folderId || v.measure === null, { error: () => t('schema.linkedGoalMeasureFromFolder') })
+export const BalanceAssessmentSchema = z.strictObject({ ...base, sphereId: UUID, score: z.number().int().min(1).max(10), comment: z.string().trim().max(280).optional(), assessedAt: Instant, localDate: DateOnly, timeZone: TimeZone, tenDescriptionSnapshot: z.string(), sphereNameSnapshot: Title }).refine(v => safeCheck(() => localDate(v.assessedAt, v.timeZone) === v.localDate), { error: () => t('schema.assessmentDateMismatch') })
+export const GOAL_CURRENCIES = ['UAH', 'USD', 'EUR'] as const
+export const MAX_MONEY_MINOR = 999_999_999_999_999
+const MinorAmount = z.number().int().min(0).max(MAX_MONEY_MINOR)
+const FinanceSchema = z.strictObject({
+  currentAmount: MinorAmount,
+  targetAmount: MinorAmount.min(1),
+  currency: z.enum(GOAL_CURRENCIES),
+})
+export const GoalSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, sphereId: UUID, folderId: nullableId, projectId: nullableId, folderActiveOnly: z.boolean().default(false), finance: FinanceSchema.nullable().default(null), startDate: DateOnly, completedAt: nullableInstant, archivedAt: nullableInstant })
+  .refine(v => !v.deadline || v.deadline >= v.startDate, { error: () => t('schema.deadlineBeforeStart') })
+  .refine(v => [v.folderId, v.projectId, v.finance, v.measure].filter(Boolean).length <= 1 && (!v.folderActiveOnly || !!v.folderId), { error: () => t('goals.invalidSource') })
 export const FolderSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, color: Color })
-export const ProjectSchema = z.strictObject({ ...base, ...content, ...deadline, ...progress, title: Title, folderId: nullableId, archivedAt: nullableInstant })
+export const PROJECT_STATUSES = ['active', 'scheduled', 'queued', 'inactive', 'completed'] as const
+export const ProjectSchema = z.strictObject({
+  ...base, ...content, ...deadline, ...progress, title: Title, folderId: nullableId,
+  budgetGoalId: nullableId,
+  status: z.enum(PROJECT_STATUSES).default('active'),
+  startDate: DateOnly.nullable().default(null),
+  priority: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
+  blocker: z.string().trim().max(280).nullable().default(null),
+}).refine(p => p.status !== 'scheduled' || p.startDate !== null, { error: () => t('projects.futureStartRequired') })
 export const StageSchema = z.strictObject({ ...base, ...content, ...deadline, ...progress, title: Title, projectId: UUID, number: z.number().int().positive().nullable().default(null) })
+export const TASK_ENERGIES = ['low', 'medium', 'high'] as const
 export const TaskSchema = z.strictObject({
-  ...base, ...content, ...deadline, title: Title, projectId: nullableId, stageId: nullableId, isReady: z.boolean().default(false),
+  ...base, ...content, ...deadline, title: Title, projectId: nullableId, stageId: nullableId, isReady: z.boolean().default(false), energy: z.enum(TASK_ENERGIES).nullable().default(null),
   state: z.enum(['open', 'completed']).default('open'), readyState: z.enum(['ready', 'waiting', 'completed']).default('waiting'),
   defaultDurationMinutes: z.number().int().positive().default(30), completedAt: nullableInstant,
   completionContext: CompletionContext.nullable().default(null),
@@ -49,15 +68,45 @@ export const ShiftTemplateSchema = z.strictObject({ ...base, order: z.number().i
 export const ShiftAssignmentSchema = z.strictObject({ ...base, ...content, templateId: nullableId, startDate: DateOnly, ...intervalFields, label: Title, color: Color })
   .refine(v => safeCheck(() => instantCompare(v.startInstant, v.endInstant) < 0 && localDate(v.startInstant, v.timeZone) === v.startDate), { error: () => t('schema.invalidShiftInterval') })
   .refine(v => safeCheck(() => Temporal.Instant.from(v.startInstant).toZonedDateTimeISO(v.timeZone).add({ days: 1 }).epochNanoseconds >= Temporal.Instant.from(v.endInstant).epochNanoseconds), { error: () => t('schema.shiftOverDay') })
-export const EventSchema = z.strictObject({ ...base, ...content, title: Title, date: DateOnly, timeZone: TimeZone, color: Color, timing: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('allDay') }), z.strictObject({ kind: z.literal('timed'), startInstant: Instant, endInstant: Instant })]) })
+const SeriesChoice = z.enum(['earlier', 'later']).default('earlier')
+const RecurrenceSchema = z.strictObject({
+  everyWeeks: z.number().int().positive(),
+  untilDate: DateOnly.nullable().default(null),
+  startChoice: SeriesChoice,
+  endChoice: SeriesChoice,
+})
+export const EventSchema = z.strictObject({ ...base, ...content, title: Title, date: DateOnly, timeZone: TimeZone, color: Color, recurrence: RecurrenceSchema.nullable().default(null), timing: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('allDay') }), z.strictObject({ kind: z.literal('timed'), startInstant: Instant, endInstant: Instant, endDayOffset: z.union([z.literal(0), z.literal(1)]).optional() })]) })
   .refine(v => safeCheck(() => {
     if (v.timing.kind === 'allDay') return true
-    const bounds = dayBounds(v.date, v.timeZone)
-    return instantCompare(v.timing.startInstant, v.timing.endInstant) < 0 && instantCompare(v.timing.startInstant, bounds.startInstant) >= 0 && instantCompare(v.timing.endInstant, bounds.endInstant) <= 0
-  }), { error: () => t('schema.eventSingleLocalDate') })
+    const next = Temporal.PlainDate.from(v.date).add({ days: 1 }).toString()
+    const endDate = localDate(v.timing.endInstant, v.timeZone)
+    const endDayOffset = endDate === next ? 1 : 0
+    return instantCompare(v.timing.startInstant, v.timing.endInstant) < 0 &&
+      localDate(v.timing.startInstant, v.timeZone) === v.date &&
+      (endDate === v.date || endDate === next) &&
+      (v.timing.endDayOffset === undefined || v.timing.endDayOffset === endDayOffset)
+  }), { error: () => t('schema.eventEndDate') })
+  .refine(event => !event.recurrence?.untilDate || event.recurrence.untilDate >= event.date, { error: () => t('event.recurrenceEndInvalid') })
 const WishMoneySchema = z.strictObject({ amount: z.string().regex(/^(0|[1-9]\d*)(\.\d{1,2})?$/), currency: z.string().regex(/^[A-Z]{3}$/) })
-export const WishFolderSchema = z.strictObject({ ...base, ...content, title: Title })
-export const WishSchema = z.strictObject({ ...base, ...content, title: Title, wishFolderId: nullableId, price: WishMoneySchema.nullable().default(null), saved: WishMoneySchema.nullable().default(null), purchasedAt: nullableInstant })
+export const WishFolderSchema = z.strictObject({ ...base, ...content, title: Title, parentFolderId: nullableId })
+export const WISH_KINDS = ['purchase', 'obligation', 'leisure'] as const
+export const WISH_URGENCIES = ['timely', 'seasonal', 'flexible', 'longTerm'] as const
+export const WishSchema = z.strictObject({
+  ...base, ...content, title: Title, wishFolderId: nullableId,
+  kind: z.enum(WISH_KINDS).default('purchase'), urgency: z.enum(WISH_URGENCIES).default('flexible'),
+  currency: WishMoneySchema.shape.currency.default('UAH'),
+  price: WishMoneySchema.nullable().default(null), saved: WishMoneySchema.nullable().default(null),
+  ...deadline, tags: z.array(Title.max(40)).max(20).default([]),
+  blockedByProjectId: nullableId, unlocksProjectId: nullableId, purchasedAt: nullableInstant,
+}).refine(wish => !wish.blockedByProjectId || wish.blockedByProjectId !== wish.unlocksProjectId, { error: () => t('wishes.cyclicLink') })
+  .refine(wish => !wish.price || wish.price.currency === wish.currency, { error: () => t('wishes.errorInvalidCurrency') })
+  .refine(wish => (wish.kind === 'obligation' ? wish.price !== null : wish.deadline === null) &&
+    (wish.kind === 'leisure' ? wish.saved === null : wish.tags.length === 0), { error: () => t('wishes.invalidKindFields') })
+export const RoutineSchema = z.strictObject({
+  ...base, title: Title, kind: z.enum(['daily', 'weekly']),
+  weeklyTarget: z.number().int().positive().nullable().default(null),
+}).refine(routine => (routine.kind === 'weekly') === (routine.weeklyTarget !== null), { error: () => t('routines.invalidTarget') })
+export const RoutineMarkSchema = z.strictObject({ ...base, routineId: UUID, date: DateOnly })
 export const planningSettings = { defaultDurationMinutes:z.number().int().positive().max(10080).default(30), timeStepMinutes:z.number().int().min(1).max(60).default(15) }
 export const userPreferenceSettings = {
   theme: z.enum(['system', 'light', 'dark']).default('system'),
@@ -66,5 +115,5 @@ export const userPreferenceSettings = {
   currency: z.enum(['UAH', 'USD', 'EUR', 'GBP', 'PLN']).default('UAH'),
 }
 export const AppSettingsSchema = z.strictObject({ ...base, singleton: z.literal('app'), plannerTimeZone: TimeZone, ...planningSettings, ...userPreferenceSettings, language: z.enum(['uk', 'en']).optional() })
-export const schemas = { spheres: LifeAreaSchema, balanceEntries: BalanceAssessmentSchema, goals: GoalSchema, folders: FolderSchema, projects: ProjectSchema, stages: StageSchema, tasks: TaskSchema, taskPlacements: TaskPlacementSchema, shiftTemplates: ShiftTemplateSchema, shifts: ShiftAssignmentSchema, events: EventSchema, wishFolders: WishFolderSchema, wishes: WishSchema, settings: AppSettingsSchema }
+export const schemas = { spheres: LifeAreaSchema, balanceEntries: BalanceAssessmentSchema, goals: GoalSchema, folders: FolderSchema, projects: ProjectSchema, stages: StageSchema, tasks: TaskSchema, taskPlacements: TaskPlacementSchema, shiftTemplates: ShiftTemplateSchema, shifts: ShiftAssignmentSchema, events: EventSchema, wishFolders: WishFolderSchema, wishes: WishSchema, routines: RoutineSchema, routineMarks: RoutineMarkSchema, settings: AppSettingsSchema }
 export const tableNames = Object.keys(schemas) as (keyof typeof schemas)[]

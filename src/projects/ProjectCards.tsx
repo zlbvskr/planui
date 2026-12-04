@@ -112,7 +112,8 @@ export function ProjectSwipeCard({
           className="ds-card proj-card-btn"
           data-dragging={swipe.dragging ? 'true' : undefined}
           data-sliding-out={swipe.slidingOut ? 'true' : undefined}
-          data-archived={project.archivedAt ? 'true' : undefined}
+          data-archived={project.status === 'completed' ? 'true' : undefined}
+          data-muted={project.status !== 'active' && project.status !== 'completed' ? 'true' : undefined}
           style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
           {...swipe.surfaceProps}
           onClick={() => {
@@ -123,7 +124,7 @@ export function ProjectSwipeCard({
             onOpen()
           }}
         >
-          <span className={`ds-t-card proj-card-title ${project.archivedAt ? 'ds-row-title-done' : ''}`.trim()}>
+          <span className={`ds-t-card proj-card-title ${project.status === 'completed' ? 'ds-row-title-done' : ''}`.trim()}>
             {project.title}
           </span>
           {(summary.metaPrefix || summary.deadlineText) && (
@@ -296,6 +297,10 @@ export function ProjectTaskRows({
               rightSwipeLabel={task.isReady ? t('ready.removeFromReadyShort') : t('ready.title')}
               rightHaptic="tick"
               collapseOnSwipeLeft={!hasHistory}
+              trailingAction={!task.completedAt && <label className="proj-ready-check">
+                <input type="checkbox" checked={task.isReady} onChange={() => onToggleReady(task)} />
+                <span>{t('ready.inReady')}</span>
+              </label>}
               onToggleCheck={() => onToggleCheck(task)}
               onTap={() => onEdit(task)}
               onLongPress={() => onEdit(task)}

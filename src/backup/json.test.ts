@@ -206,7 +206,9 @@ test('legacy planner-pwa backup without schemaVersion field (only version) impor
     data: buildLargeDataset(5),
   }
   const parsed = parseBackup(JSON.stringify(legacyPayload))
-  assert.equal(parsed.databaseVersion, 4)
+  assert.equal(parsed.databaseVersion, 5)
+  assert.equal(parsed.data.projects[0]?.status, 'active')
+  assert.deepEqual(parsed.data.routineMarks, [])
   assert.equal(parsed.data.tasks.length, 5)
 })
 

@@ -84,8 +84,8 @@ test('currency formatting uses Intl.NumberFormat with canonical symbols for UAH/
   assert.ok(formatCurrencyAmount(1500, 'GBP', 'en').includes('£'))
   assert.ok(formatCurrencyAmount(1500, 'PLN', 'uk').includes('zł'))
 
-  const wishOut = formatWishPrice({ amount: '2400', currency: 'UAH' }, 'uk', 'EUR')
-  assert.ok(wishOut && wishOut.includes('€') && !wishOut.includes('грн'))
+  const wishOut = formatWishPrice({ amount: '2400', currency: 'UAH' }, 'uk')
+  assert.ok(wishOut && wishOut.includes('₴') && !wishOut.includes('грн'))
 
   const measureOut = formatMeasureSummary(
     { kind: 'numeric', current: 500, target: 2000, unit: 'currency' },
@@ -171,7 +171,7 @@ test('legacy v3 backup without new preferences and with legacy грн measure im
   assert.equal(migrated.goals[0]!.measure?.unit, 'currency')
 
   const parsed = parseBackup(JSON.stringify(legacyV3))
-  assert.equal(parsed.databaseVersion, 4)
+  assert.equal(parsed.databaseVersion, 5)
   assert.equal(parsed.data.settings[0]!.theme, 'system')
   assert.equal(parsed.data.settings[0]!.weekStart, 'monday')
   assert.equal(parsed.data.settings[0]!.timeFormat, '24h')

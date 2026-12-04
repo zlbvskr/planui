@@ -2,7 +2,8 @@ import { useId, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectItem } from '../domain/project-tree'
-import type { Dataset, Measure } from '../domain/types'
+import { TaskEnergyField } from '../ready/TaskEnergyField'
+import type { Dataset, Measure, Task } from '../domain/types'
 import { formatProjectsCountUk, formatStagesCountUk, formatTasksCountUk } from '../domain/ukrainian'
 import {
   DsBottomSheet,
@@ -18,6 +19,8 @@ import {
 import { DS_ACCENTS } from '../ds/tokens'
 import { isCurrencyMeasureUnit, t, useLocale } from '../i18n'
 import { CURRENCY_META, useCurrency } from '../settings/preferences'
+
+import { defaultProjectStatusFields, ProjectStatusFields } from './ProjectStatusFields'
 
 type MeasureChipKey = 'none' | 'currency' | 'pcs' | '%' | 'boolean' | 'custom'
 
@@ -73,6 +76,13 @@ export function ProjectEditSheet({
     initialMeasure?.kind === 'numeric' && initialMeasure.target !== null ? String(initialMeasure.target) : ''
   const initialMeasureBool = Boolean(initialMeasure?.kind === 'boolean' && initialMeasure.current)
 
+  const initialStatusFields = projectRow ? {
+    status: projectRow.status, startDate: projectRow.startDate, priority: projectRow.priority, blocker: projectRow.blocker,
+  } : defaultProjectStatusFields
+  const [statusFields, setStatusFields] = useState(initialStatusFields)
+  const [budgetGoalId, setBudgetGoalId] = useState(projectRow?.budgetGoalId ?? '')
+  const [isReady, setReady] = useState(task?.isReady ?? false)
+  const [energy, setEnergy] = useState<Task['energy']>(task?.energy ?? null)
   const [action, setAction] = useState<'edit' | 'move' | 'delete'>(initialAction)
   const [title, setTitle] = useState(initialTitle)
   const [deadline, setDeadline] = useState(initialDeadline)
@@ -96,13 +106,14 @@ export function ProjectEditSheet({
   const isDirty =
     action === 'edit' &&
     (title !== initialTitle ||
-      deadline !== initialDeadline ||
+      deadline !== initialDeadline || isReady !== (task?.isReady ?? false) || energy !== (task?.energy ?? null) ||
       number !== initialNumber ||
       color !== initialColor ||
       measureKey !== initialMeasureKey ||
       measureCurrent !== initialMeasureCurrent ||
       measureTarget !== initialMeasureTarget ||
-      measureBool !== initialMeasureBool)
+      measureBool !== initialMeasureBool || budgetGoalId !== (projectRow?.budgetGoalId ?? '') ||
+      Object.keys(initialStatusFields).some(key => statusFields[key as keyof typeof statusFields] !== initialStatusFields[key as keyof typeof statusFields]))
 
   async function run(operation: () => Promise<unknown>, deleted = false) {
     setBusy(true)
@@ -141,13 +152,15 @@ export function ProjectEditSheet({
 
     void run(async () => {
       if (item.kind === 'tasks') {
-        return commands.editTask(item.id, { title, deadline: deadline || null, measure: nextMeasure })
+        return commands.editTask(item.id, { title, deadline: deadline || null, measure: nextMeasure, energy, isReady: task?.completedAt ? undefined : isReady })
       }
       if (item.kind === 'folders') {
         return commands.edit('folders', item.id, { title, color, deadline: deadline || null, measure: nextMeasure })
       }
       if (item.kind === 'projects') {
         return commands.edit('projects', item.id, {
+          ...statusFields,
+          budgetGoalId: budgetGoalId || null,
           title,
           progressMode: nextProgressMode,
           deadline: deadline || null,
@@ -170,7 +183,7 @@ export function ProjectEditSheet({
       : [
           ...(item.kind === 'tasks' ? [{ value: '', title: t('common.noProject', undefined, locale) }] : []),
           ...data.projects
-            .filter(p => !p.archivedAt)
+            .filter(p => p.status !== 'completed')
             .flatMap(p => [
               { value: p.id, title: p.title },
               ...(item.kind === 'tasks'
@@ -275,6 +288,15 @@ export function ProjectEditSheet({
             />
           </DsFormGroup>
 
+          {projectRow && <ProjectStatusFields value={statusFields} onChange={setStatusFields} />}
+          {projectRow && <label className="ds-field">
+            <span>{t('projects.budget')}</span>
+            <select className="ds-input" aria-label={t('projects.budget')} value={budgetGoalId} onChange={event => setBudgetGoalId(event.target.value)}>
+              <option value="">{t('projects.noBudget')}</option>
+              {data.goals.filter(goal => goal.finance).map(goal => <option key={goal.id} value={goal.id}>{goal.title}</option>)}
+            </select>
+          </label>}
+
           <div className="ds-field">
             <span className="ds-field-label">{t('common.measure', undefined, locale)}</span>
             <div className="ds-chip-row-scroll" role="group" aria-label={t('common.measure', undefined, locale)}>
@@ -358,28 +380,12 @@ export function ProjectEditSheet({
             </p>
           )}
 
-          {projectRow?.archivedAt && (
-            <DsButton
-              variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                void run(() => commands.edit('projects', item.id, { archivedAt: null }))
-              }}
-            >
-              {t('projects.restoreFromArchive', undefined, locale)}
-            </DsButton>
-          )}
-
+          {task && <TaskEnergyField value={energy} onChange={setEnergy} />}
           {task && !task.completedAt && (
-            <DsButton
-              variant="secondary"
-              disabled={busy}
-              onClick={() => {
-                void run(() => commands.markReady(item.id, !task.isReady))
-              }}
-            >
-              {task.isReady ? t('ready.removeFromReady', undefined, locale) : t('ready.addToReady', undefined, locale)}
-            </DsButton>
+            <label className="proj-check-option">
+              <input type="checkbox" checked={isReady} onChange={event => setReady(event.target.checked)} />
+              {t('ready.inReady')}
+            </label>
           )}
 
           {item.kind !== 'folders' && (
@@ -460,7 +466,7 @@ export function ProjectEditSheet({
         <div className="ds-stack-2">
           <p className="ds-t-body">
             {item.kind === 'projects'
-              ? t('projects.deleteProjectHint', undefined, locale)
+              ? t('projects.deleteProjectConfirm', undefined, locale)
               : item.kind === 'folders'
                 ? t('projects.deleteFolderHint', undefined, locale)
                 : item.kind === 'stages'
@@ -518,7 +524,7 @@ export function ProjectEditSheet({
 
           <DsButton
             variant="danger"
-            disabled={busy || (taskHasHistory && !eraseHistory)}
+            disabled={busy || (taskHasHistory && !eraseHistory) || (item.kind === 'projects' && !withContent && !dissolve)}
             onClick={() => {
               void run(async () => {
                 if (item.kind === 'tasks') return commands.deleteTask(item.id, 'delete-task', eraseHistory)
@@ -528,9 +534,7 @@ export function ProjectEditSheet({
               }, true)
             }}
           >
-            {item.kind === 'projects' && !withContent && !dissolve
-              ? t('common.archive', undefined, locale)
-              : t('common.confirmDelete', undefined, locale)}
+            {t('common.confirmDelete', undefined, locale)}
           </DsButton>
 
           <DsButton variant="secondary" disabled={busy} onClick={() => setAction('edit')}>

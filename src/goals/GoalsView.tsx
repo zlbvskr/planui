@@ -95,6 +95,7 @@ export function GoalsView({
     if (!snapshot) return []
     const bySphere = new Map<string, GoalView[]>()
     for (const view of visible) {
+      if (view.goal.deadline) continue
       const list = bySphere.get(view.goal.sphereId)
       if (list) list.push(view)
       else bySphere.set(view.goal.sphereId, [view])
@@ -344,6 +345,7 @@ export function GoalsView({
           goal={editingGoal}
           spheres={snapshot.spheres}
           folders={snapshot.folders}
+          projects={snapshot.projects}
           today={today}
           initialDelete={editor.initialDelete}
           close={() => setEditor(null)}

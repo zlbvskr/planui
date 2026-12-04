@@ -1,5 +1,6 @@
 import { schemas, tableNames } from './schemas'
 import type { Dataset, Entities, TableName } from './types'
+import { wishFolderPath } from './wishes'
 import { instantCompare } from '../time/intervals'
 import { t } from '../i18n'
 
@@ -26,11 +27,15 @@ export function validateDataset(input: unknown): Dataset {
   if (data.settings.length !== 1) throw new Error(t('integrity.singleSettings'))
   const goalFolders = new Set<string>()
   for (const goal of data.goals) {
-    requireRef('spheres', goal.sphereId); requireRef('folders', goal.folderId)
+    requireRef('spheres', goal.sphereId); requireRef('folders', goal.folderId); requireRef('projects', goal.projectId)
     if (goal.folderId && goalFolders.has(goal.folderId)) throw new Error(t('integrity.folderAlreadyLinked'))
     if (goal.folderId) goalFolders.add(goal.folderId)
   }
-  for (const p of data.projects) requireRef('folders', p.folderId)
+  const financialGoalIds = new Set(data.goals.filter(goal => goal.finance).map(goal => goal.id))
+  for (const project of data.projects) {
+    requireRef('folders', project.folderId)
+    if (project.budgetGoalId && !financialGoalIds.has(project.budgetGoalId)) throw new Error(t('goals.invalidBudgetGoal'))
+  }
   for (const s of data.stages) requireRef('projects', s.projectId)
   for (const tRow of data.tasks) {
     requireRef('projects', tRow.projectId); requireRef('stages', tRow.stageId)
@@ -52,6 +57,24 @@ export function validateDataset(input: unknown): Dataset {
     dates.add(shift.startDate)
   }
   for (const b of data.balanceEntries) requireRef('spheres', b.sphereId)
-  for (const w of data.wishes) requireRef('wishFolders', w.wishFolderId)
+  const wishFolders = new Map(data.wishFolders.map(folder => [folder.id, folder]))
+  for (const folder of data.wishFolders) {
+    requireRef('wishFolders', folder.parentFolderId)
+    wishFolderPath(wishFolders, folder.id)
+  }
+  for (const wish of data.wishes) {
+    requireRef('wishFolders', wish.wishFolderId)
+    requireRef('projects', wish.blockedByProjectId)
+    requireRef('projects', wish.unlocksProjectId)
+  }
+  const dailyIds = new Set(data.routines.filter(routine => routine.kind === 'daily').map(routine => routine.id))
+  const dailyDates = new Set<string>()
+  for (const mark of data.routineMarks) {
+    requireRef('routines', mark.routineId)
+    if (!dailyIds.has(mark.routineId)) continue
+    const key = mark.routineId + ':' + mark.date
+    if (dailyDates.has(key)) throw new Error(t('routines.dailyDuplicate'))
+    dailyDates.add(key)
+  }
   return data
 }

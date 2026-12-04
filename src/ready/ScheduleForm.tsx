@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
-import type { AppSettings } from '../domain/types'
+import { TaskEnergyField } from './TaskEnergyField'
+import type { AppSettings, Task } from '../domain/types'
 import type { TaskView } from '../data/task-board'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
@@ -55,6 +56,7 @@ export function ScheduleForm({
   const [time, setTime] = useState(initial.time)
   const [choice, setChoice] = useState<DSTChoice>(initial.choice)
   const [title, setTitle] = useState('')
+  const [energy, setEnergy] = useState<Task['energy']>(null)
   const [duration, setDuration] = useState(initialDuration)
   const [defaultDuration, setDefaultDuration] = useState(String(settings?.defaultDurationMinutes ?? 30))
   const [step, setStep] = useState(String(settings?.timeStepMinutes ?? 15))
@@ -65,7 +67,7 @@ export function ScheduleForm({
   const stepMinutes = settings?.timeStepMinutes ?? 15
 
   const isDirty =
-    title.trim().length > 0 ||
+    title.trim().length > 0 || energy !== null ||
     date !== initial.date ||
     time !== initial.time ||
     duration !== initialDuration
@@ -95,7 +97,7 @@ export function ScheduleForm({
     const result = await attempt(async () => {
       if (placementId) await commands.rescheduleTask(placementId, interval)
       else if (taskId) await commands.scheduleTask(taskId, interval)
-      else await commands.createTaskAt({ title, defaultDurationMinutes: Number(duration) }, interval)
+      else await commands.createTaskAt({ title, energy, defaultDurationMinutes: Number(duration) }, interval)
       return interval.startInstant
     })
     setBusy(false)
@@ -179,6 +181,8 @@ export function ScheduleForm({
             </div>
           </DsFormGroup>
         )}
+
+        {!taskId && <TaskEnergyField value={energy} onChange={setEnergy} />}
 
         <DsFormGroup>
           <DsDateField

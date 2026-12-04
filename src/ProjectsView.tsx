@@ -59,7 +59,7 @@ export function ProjectsView({
   const [location, setLocation] = useState<ProjectLocation>(() => loadNavState().projectsLocation)
   const [filter, setFilter] = useState<ProjectFilter>('active')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState<boolean | string>(false)
   const [editor, setEditor] = useState<ProjectEditorTarget | null>(null)
   const [stageOpenOverrides, setStageOpenOverrides] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
@@ -389,12 +389,11 @@ export function ProjectsView({
 
   const rootProjects = snapshot.projects
     .filter(p => p.folderId === null)
-    .filter(p => (filter === 'active' ? !p.archivedAt : filter === 'completed' ? Boolean(p.archivedAt) : true))
-    .sort((a, b) => a.order - b.order)
+    .sort((a, b) => a.priority - b.priority || a.order - b.order)
 
   const archivedAllProjects = snapshot.projects
-    .filter(p => Boolean(p.archivedAt))
-    .sort((a, b) => a.order - b.order)
+    .filter(p => p.status === 'completed')
+    .sort((a, b) => a.priority - b.priority || a.order - b.order)
 
   const completedStandaloneTasks = snapshot.tasks
     .filter(t => t.projectId === null && Boolean(t.completedAt))
@@ -408,8 +407,7 @@ export function ProjectsView({
   const folderProjects = activeFolder
     ? snapshot.projects
         .filter(p => p.folderId === activeFolder.id)
-        .filter(p => (filter === 'active' ? !p.archivedAt : filter === 'completed' ? Boolean(p.archivedAt) : true))
-        .sort((a, b) => a.order - b.order)
+        .sort((a, b) => a.priority - b.priority || a.order - b.order)
     : []
 
   const activeProject: Project | null =
@@ -549,6 +547,7 @@ export function ProjectsView({
                 onEndStageReorder={handleEndStageReorder}
                 onCancelStageReorder={handleCancelStageReorder}
                 onSwipeDeleteStage={handleSwipeDeleteStage}
+                onCreateStageTask={id => setCreateOpen(id)}
                 onCreate={() => setCreateOpen(true)}
               />
             )}
@@ -604,9 +603,9 @@ export function ProjectsView({
       </BottomDockPortal>
 
       <ProjectCreateSheet
-        open={createOpen}
+        open={Boolean(createOpen)}
         data={snapshot}
-        location={effectiveLocation}
+        location={typeof createOpen === 'string' ? { kind: 'stages', id: createOpen } : effectiveLocation}
         onClose={() => setCreateOpen(false)}
       />
 

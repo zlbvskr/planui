@@ -500,7 +500,7 @@ export function ContinuousTimeline({
       return
     }
     if (item.kind === 'event' && onEvent) {
-      onEvent(item.id)
+      onEvent(item.eventId ?? item.id)
       return
     }
     setDetail({

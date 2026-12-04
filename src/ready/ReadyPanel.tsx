@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { TASK_ENERGIES } from '../domain/schemas'
 import type { TaskView } from '../data/task-board'
-import { DsAnimatedNumber, DsButton, DsDetentDrawer, DsIcon, DsRow } from '../ds/components'
+import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsIcon, DsRow } from '../ds/components'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { useNewItemIds } from '../ds/useNewItemIds'
@@ -48,6 +49,8 @@ export function ReadyPanel({
   const listScrollRef = useRef<HTMLDivElement>(null)
   const prevCollapseRequestRef = useRef(collapseRequest)
   const id = useId()
+  const [energy, setEnergy] = useState<'all' | typeof TASK_ENERGIES[number]>('all')
+  const visible = energy === 'all' ? items : items.filter(view => view.task.energy === energy)
   const newItemIds = useNewItemIds(
     items.map(v => v.task.id),
     loading ? 'loading' : 'ready',
@@ -164,12 +167,16 @@ export function ReadyPanel({
         onEscape={closeDrawer}
       >
         {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
+        <div className="ds-chip-row-scroll ready-energy-filter" role="group" aria-label={t('task.energy')}>
+          <DsChip active={energy === 'all'} onClick={() => setEnergy('all')}>{t('filter.all')}</DsChip>
+          {TASK_ENERGIES.map(value => <DsChip key={value} active={energy === value} onClick={() => setEnergy(value)}>{t(`task.energy.${value}`)}</DsChip>)}
+        </div>
         {loading ? (
           <p className="ds-t-meta ready-status-copy">{t('common.loadingAlt', undefined, locale)}</p>
-        ) : items.length ? (
+        ) : visible.length ? (
           <ul className="ds-row-list">
-            {items.map(view => {
-              const meta = [view.context, `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`].filter(Boolean).join(' · ')
+            {visible.map(view => {
+              const meta = [view.context, view.task.energy ? t(`task.energy.${view.task.energy}`) : null, `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`].filter(Boolean).join(' · ')
               return (
                 <DsRow
                   key={view.task.id}

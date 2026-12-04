@@ -5,7 +5,7 @@ import type { PlannerDatabase } from '../data/database'
 import type { Event } from '../domain/types'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
-import { eventDraft, eventInput } from '../time/events'
+import { eventDraft, eventEndDate, eventInput } from '../time/events'
 import type { EventDraft } from '../time/events'
 import { resolveLocal } from '../time/intervals'
 import type { DSTChoice } from '../time/intervals'
@@ -15,6 +15,7 @@ import {
   DsChip,
   DsColorDots,
   DsDateField,
+  DsField,
   DsFormGroup,
   DsFormRow,
   DsIcon,
@@ -23,7 +24,7 @@ import {
 } from '../ds/components'
 import { DS_ACCENTS } from '../ds/tokens'
 import { showUndoToast } from '../ui/undo-toast'
-import { t, useLocale } from '../i18n'
+import { formatNumericDate, t, useLocale } from '../i18n'
 
 export function EventEditor({
   db,
@@ -114,7 +115,9 @@ function EventFormSheet({
           allDay: false,
           start: '09:00',
           end: '09:30',
-          endOfDay: false,
+          endDayOffset: 0,
+          everyWeeks: '',
+          untilDate: '',
           startChoice: 'reject',
           endChoice: 'reject',
         },
@@ -137,7 +140,8 @@ function EventFormSheet({
     draft.allDay !== initialDraft.allDay ||
     draft.start !== initialDraft.start ||
     draft.end !== initialDraft.end ||
-    draft.endOfDay !== initialDraft.endOfDay
+    draft.endDayOffset !== initialDraft.endDayOffset || draft.startChoice !== initialDraft.startChoice || draft.endChoice !== initialDraft.endChoice ||
+    draft.everyWeeks !== initialDraft.everyWeeks || draft.untilDate !== initialDraft.untilDate
 
   async function save() {
     setError('')
@@ -157,10 +161,12 @@ function EventFormSheet({
     else setError(result.error.message)
   }
 
+  const endDate = eventEndDate(draft.date, draft.endDayOffset)
   function dstOffsets(key: 'start' | 'end'): string[] {
     try {
-      const a = resolveLocal(draft.date, draft[key], timeZone, 'earlier')
-      const b = resolveLocal(draft.date, draft[key], timeZone, 'later')
+      const day = key === 'start' ? draft.date : endDate
+      const a = resolveLocal(day, draft[key], timeZone, 'earlier')
+      const b = resolveLocal(day, draft[key], timeZone, 'later')
       if (a !== b) return [a, b].map(i => Temporal.Instant.from(i).toZonedDateTimeISO(timeZone).offset)
     } catch {
       /* Explicit validation on submit. */
@@ -169,12 +175,12 @@ function EventFormSheet({
   }
 
   const startOffsets = !draft.allDay ? dstOffsets('start') : []
-  const endOffsets = !draft.allDay && !draft.endOfDay ? dstOffsets('end') : []
+  const endOffsets = !draft.allDay ? dstOffsets('end') : []
 
   return (
     <DsBottomSheet
       open
-      title={event ? t('common.edit', undefined, locale) : t('month.newEvent', undefined, locale)}
+      title={t(event?.recurrence ? 'event.series' : event ? 'common.edit' : 'month.newEvent')}
       dirty={isDirty}
       onClose={() => {
         if (!busy) close()
@@ -235,12 +241,12 @@ function EventFormSheet({
           </DsFormRow>
           {!draft.allDay && (
             <>
-              <DsFormRow label={t('event.untilMidnight', undefined, locale)}>
+              <DsFormRow label={t('event.endNextDay')}>
                 <DsSwitch
-                  checked={draft.endOfDay}
+                  checked={draft.endDayOffset === 1}
                   disabled={busy}
-                  ariaLabel={t('event.untilMidnight', undefined, locale)}
-                  onChange={checked => edit({ endOfDay: checked })}
+                  ariaLabel={t('event.endNextDay')}
+                  onChange={checked => edit({ endDayOffset: checked ? 1 : 0, endChoice: 'reject' })}
                 />
               </DsFormRow>
               <DsTimeField
@@ -248,17 +254,11 @@ function EventFormSheet({
                 value={draft.start}
                 onChange={hhmm => edit({ start: hhmm, startChoice: 'reject' })}
               />
-              {!draft.endOfDay ? (
-                <DsTimeField
-                  label={t('common.end', undefined, locale)}
-                  value={draft.end}
-                  onChange={hhmm => edit({ end: hhmm, endChoice: 'reject' })}
-                />
-              ) : (
-                <DsFormRow label={t('common.end', undefined, locale)} icon="clock">
-                  <span className="ds-form-row-value ds-num">24:00</span>
-                </DsFormRow>
-              )}
+              <DsTimeField
+                label={draft.endDayOffset ? t('event.endOnDate', { date: formatNumericDate(Temporal.PlainDate.from(endDate), { withYear: true }) }) : t('common.end')}
+                value={draft.end}
+                onChange={hhmm => edit({ end: hhmm, endChoice: 'reject' })}
+              />
             </>
           )}
         </DsFormGroup>
@@ -303,6 +303,20 @@ function EventFormSheet({
           </div>
         )}
 
+        <DsFormGroup>
+          <DsFormRow label={t('event.repeat')}>
+            <DsSwitch checked={Boolean(draft.everyWeeks)} disabled={busy} ariaLabel={t('event.repeat')}
+              onChange={checked => edit({ everyWeeks: checked ? '1' : '', untilDate: checked ? draft.untilDate : '' })} />
+          </DsFormRow>
+          {draft.everyWeeks !== '' && <div className="ds-form-group-pad ds-stack-1">
+            <DsField label={t('event.everyWeeks')} type="number" min={1} step={1} required value={draft.everyWeeks.trim()}
+              onChange={event => edit({ everyWeeks: event.target.value || ' ' })} />
+            <DsDateField label={t('event.repeatUntil')} placeholder={t('goals.noDate')} allowClear value={draft.untilDate}
+              onChange={untilDate => edit({ untilDate })} />
+            {!draft.allDay && <p className="ds-t-meta">{t('event.repeatDST')}</p>}
+          </div>}
+        </DsFormGroup>
+
         <DsFormGroup title={t('common.color', undefined, locale)}>
           <div className="ds-form-row">
             <DsIcon name="palette" size={18} />
@@ -326,7 +340,7 @@ function EventFormSheet({
 
         {event && deleting && (
           <div className="ds-stack-1">
-            <p className="ds-t-meta">{t('event.deleteConfirm', { title: event.title }, locale)}</p>
+            <p className="ds-t-meta">{t(event.recurrence ? 'event.deleteSeriesConfirm' : 'event.deleteConfirm', { title: event.title }, locale)}</p>
             <DsButton
               variant="danger"
               disabled={busy}

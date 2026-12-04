@@ -1,3 +1,5 @@
+import { TaskEnergyField } from './TaskEnergyField'
+import type { Task } from '../domain/types'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
@@ -45,6 +47,7 @@ export function TaskDetails({
   const result = useLiveQuery(() => attempt(() => readTaskBoard(db)), [db])
   const view = result?.ok ? result.value.all.find(v => v.task.id === id) : null
   const [draft, setDraft] = useState<string | null>(null)
+  const [draftEnergy, setDraftEnergy] = useState<Task['energy'] | undefined>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<'none' | 'normal' | 'history'>('none')
@@ -57,11 +60,12 @@ export function TaskDetails({
     setBusy(false)
     if (!r.ok) setError(r.error.message)
     else if (finish) close()
-    else setDraft(null)
+    else { setDraft(null); setDraftEnergy(undefined) }
   }
 
   const currentTitle = draft ?? view?.task.title ?? ''
-  const dirty = draft !== null && draft.trim() !== view?.task.title
+  const energy = draftEnergy === undefined ? view?.task.energy ?? null : draftEnergy
+  const dirty = (draft !== null && draft.trim() !== view?.task.title) || energy !== (view?.task.energy ?? null)
 
   return (
     <DsBottomSheet open title={t('common.edit', undefined, locale)} onClose={() => { if (!busy) close() }}>
@@ -88,7 +92,7 @@ export function TaskDetails({
             className="ds-stack-2"
             onSubmit={e => {
               e.preventDefault()
-              void run(() => commands.editTask(id, { title: currentTitle }))
+              void run(() => commands.editTask(id, { title: currentTitle, energy }))
             }}
           >
             <DsTextArea
@@ -99,6 +103,7 @@ export function TaskDetails({
               value={currentTitle}
               onChange={e => setDraft(e.target.value)}
             />
+            <TaskEnergyField value={energy} onChange={setDraftEnergy} />
             {dirty && (
               <DsButton type="submit" variant="primary" disabled={busy || !currentTitle.trim()}>
                 {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
@@ -140,6 +145,8 @@ export function TaskDetails({
               )}
             </div>
           )}
+
+          {view.task.completedAt && <DsButton onClick={() => void run(() => commands.restoreTask(id), true)} disabled={busy}>{t('common.returnToActive')}</DsButton>}
 
           {confirmDelete === 'none' ? (
             <DsButton

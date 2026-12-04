@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { haptic } from './haptic'
 import { useSwipeRow } from './useSwipeRow'
@@ -12,6 +13,9 @@ export function DsRow({
   done = false,
   selected = false,
   checkbox = false,
+  checkLabel,
+  checkDisabled = false,
+  trailingAction,
   dotColor,
   stripeColor,
   bottomProgress,
@@ -35,6 +39,9 @@ export function DsRow({
   done?: boolean
   selected?: boolean
   checkbox?: boolean
+  checkLabel?: string
+  checkDisabled?: boolean
+  trailingAction?: ReactNode
   dotColor?: string
   stripeColor?: string
   bottomProgress?: { value: number; color: string; label?: string }
@@ -73,7 +80,7 @@ export function DsRow({
     collapseOnRight: collapseOnSwipeRight,
     rightHaptic,
     longPressMs,
-    ignoreTargetSelector: '.ds-row-check',
+    ignoreTargetSelector: '.ds-row-check, .ds-row-trailing',
     onSwipeLeft,
     onSwipeRight,
     onLongPress,
@@ -159,9 +166,10 @@ export function DsRow({
             <button
               type="button"
               className="ds-row-check"
-              aria-label={visualDone
+              aria-label={checkLabel ?? (visualDone
                 ? t('row.returnItemAria', { title }, locale)
-                : t('row.completeItemAria', { title }, locale)}
+                : t('row.completeItemAria', { title }, locale))}
+              disabled={checkDisabled}
               aria-pressed={visualDone}
               onClick={e => {
                 e.stopPropagation()
@@ -194,6 +202,7 @@ export function DsRow({
               </span>
             )}
           </button>
+          {trailingAction && <div className="ds-row-trailing">{trailingAction}</div>}
         </div>
       </div>
     </li>

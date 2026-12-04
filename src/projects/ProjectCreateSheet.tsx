@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectKind, ProjectLocation } from '../domain/project-tree'
-import type { Dataset } from '../domain/types'
+import { TaskEnergyField } from '../ready/TaskEnergyField'
+import type { Dataset, Task } from '../domain/types'
 import {
   DsBottomSheet,
   DsButton,
@@ -16,6 +17,8 @@ import {
 import { DS_ACCENTS } from '../ds/tokens'
 import { formatNumericDate } from '../settings/preferences'
 import { t, useLocale } from '../i18n'
+
+import { defaultProjectStatusFields, ProjectStatusFields } from './ProjectStatusFields'
 
 const DURATION_PRESETS = [15, 30, 45, 60, 90] as const
 
@@ -53,7 +56,10 @@ export function ProjectCreateSheet({
   const [title, setTitle] = useState('')
   const [folderColor, setFolderColor] = useState<string>(defaultFolderColor)
   const [folderId, setFolderId] = useState<string>(location.kind === 'folders' ? location.id : '')
+  const [statusFields, setStatusFields] = useState(defaultProjectStatusFields)
   const [deadline, setDeadline] = useState('')
+  const [isReady, setReady] = useState(false)
+  const [energy, setEnergy] = useState<Task['energy']>(null)
   const [duration, setDuration] = useState(30)
   const [openPicker, setOpenPicker] = useState<'color' | 'folder' | 'deadline' | 'duration' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -66,7 +72,10 @@ export function ProjectCreateSheet({
       setFolderColor(DS_ACCENTS[data.folders.length % DS_ACCENTS.length]!.hex)
       setFolderId(location.kind === 'folders' ? location.id : '')
       setDeadline('')
+      setStatusFields(defaultProjectStatusFields)
       setDuration(30)
+      setReady(false)
+      setEnergy(null)
       setOpenPicker(null)
       setError('')
     }
@@ -91,7 +100,7 @@ export function ProjectCreateSheet({
           : t('projects.taskPlaceholder', undefined, locale)
 
   const selectedFolder = data.folders.find(f => f.id === folderId)
-  const isDirty = title.trim().length > 0 || Boolean(deadline)
+  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || isReady || energy !== null
 
   async function save() {
     if (!title.trim() || busy) return
@@ -104,6 +113,7 @@ export function ProjectCreateSheet({
       if (kind === 'projects') {
         return commands.create('projects', {
           title,
+          ...statusFields,
           folderId: location.kind === 'folders' ? location.id : (folderId || null),
           deadline: deadline || null,
         })
@@ -124,6 +134,8 @@ export function ProjectCreateSheet({
         projectId,
         stageId: location.kind === 'stages' ? location.id : null,
         defaultDurationMinutes: duration,
+        isReady,
+        energy,
         deadline: deadline || null,
       })
     })
@@ -325,6 +337,12 @@ export function ProjectCreateSheet({
             </div>
           </div>
         </DsCollapsible>
+
+        {kind === 'tasks' && <>
+          <label className="proj-check-option"><input type="checkbox" checked={isReady} onChange={e => setReady(e.target.checked)} />{t('ready.inReady')}</label>
+          <TaskEnergyField value={energy} onChange={setEnergy} />
+        </>}
+        {kind === 'projects' && <ProjectStatusFields value={statusFields} onChange={setStatusFields} />}
 
         {error && (
           <p role="alert" className="ds-field-error">

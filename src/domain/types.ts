@@ -17,5 +17,7 @@ export type ShiftAssignment = Entities['shifts']
 export type Event = Entities['events']
 export type WishFolder = Entities['wishFolders']
 export type Wish = Entities['wishes']
+export type Routine = Entities['routines']
+export type RoutineMark = Entities['routineMarks']
 export type AppSettings = Entities['settings']
 export type Measure = z.output<typeof MeasureSchema>

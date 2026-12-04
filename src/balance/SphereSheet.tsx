@@ -54,6 +54,7 @@ export function SphereSheet({
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
   const [scoreDraft, setScoreDraft] = useState<number>(latest?.score ?? 5)
+  const [comment, setComment] = useState('')
   const [tenDraft, setTenDraft] = useState<string>(sphere.tenDescription)
   const [nameDraft, setNameDraft] = useState<string>(sphere.name)
   const [colorDraft, setColorDraft] = useState<string>(sphere.color)
@@ -73,14 +74,14 @@ export function SphereSheet({
   const dirty =
     !sphere.archivedAt &&
     (scoreDraft !== (latest?.score ?? 5) ||
-      tenDraft !== sphere.tenDescription ||
+      tenDraft !== sphere.tenDescription || comment !== '' ||
       nameDraft !== sphere.name ||
       colorDraft.toUpperCase() !== sphere.color.toUpperCase())
 
   async function saveAssessment() {
     setBusy(true)
     setError('')
-    const r = await attempt(() => commands.assessBalance(sphere.id, scoreDraft, tenDraft))
+    const r = await attempt(() => commands.assessBalance(sphere.id, scoreDraft, tenDraft, comment))
     setBusy(false)
     if (r.ok) close()
     else setError(r.error.message)
@@ -151,6 +152,9 @@ export function SphereSheet({
             }}
           />
 
+          <DsTextArea label={t('balance.assessmentComment')} rows={2} maxLength={280}
+            disabled={busy} value={comment} onChange={e => setComment(e.target.value)} />
+
           <DsTextArea
             label={t('balance.tenDescription')}
             placeholder={t('balance.tenPlaceholder')}
@@ -216,6 +220,7 @@ export function SphereSheet({
                     {entry.score}
                   </span>
                 </div>
+                {entry.comment && <p className="balance-history-desc">{entry.comment}</p>}
                 {showTenDescription && (
                   <p className="balance-history-desc">{entry.tenDescriptionSnapshot.trim()}</p>
                 )}

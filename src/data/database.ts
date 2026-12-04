@@ -2,11 +2,11 @@ import Dexie from 'dexie'
 import type { Table } from 'dexie'
 import type { Entities, TableName } from '../domain/types'
 import { StorageError } from './errors'
-import { storesV1, storesV2, upgradeToV2, upgradeToV3, upgradeToV4 } from './migrations'
+import { storesV1, storesV2, storesV5, upgradeToV2, upgradeToV3, upgradeToV4, upgradeToV5 } from './migrations'
 import { initDbSessionEpoch, markDbBlocked, markDbVersionChange } from './coordination'
 import { t } from '../i18n'
 
-export const DATABASE_VERSION = 4
+export const DATABASE_VERSION = 5
 export const DATABASE_NAME = 'planui:db'
 export const LEGACY_DATABASE_NAMES = ['personal-planner', 'planner-pwa'] as const
 
@@ -16,7 +16,8 @@ export class PlannerDatabase extends Dexie {
     this.version(1).stores(storesV1)
     this.version(2).stores(storesV2).upgrade(upgradeToV2)
     this.version(3).stores(storesV2).upgrade(upgradeToV3)
-    this.version(DATABASE_VERSION).stores(storesV2).upgrade(upgradeToV4)
+    this.version(4).stores(storesV2).upgrade(upgradeToV4)
+    this.version(DATABASE_VERSION).stores(storesV5).upgrade(upgradeToV5)
     initDbSessionEpoch(this)
     this.on('versionchange', event => {
       markDbVersionChange(this, {

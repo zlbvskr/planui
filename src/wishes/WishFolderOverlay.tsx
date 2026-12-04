@@ -3,7 +3,8 @@ import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
 import type { WishFolder } from '../domain/types'
-import { formatWishesCountUk } from '../domain/ukrainian'
+import { wishFolderPath } from '../domain/wishes'
+import { showUndoToast } from '../ui/undo-toast'
 import { DsBottomSheet, DsButton, DsField } from '../ds/components'
 import { t, useLocale } from '../i18n'
 
@@ -11,22 +12,25 @@ export function WishFolderOverlay({
   db,
   folder,
   initialDelete = false,
-  wishCount,
-  nextOrder,
+  folders,
+  onError,
   onDeleted,
   close,
 }: {
   db: PlannerDatabase
-  folder?: WishFolder
+  folder: WishFolder
   initialDelete?: boolean
-  wishCount: number
-  nextOrder: number
+  folders: readonly WishFolder[]
+  onError: (message: string) => void
   onDeleted?: () => void
   close: () => void
 }) {
   useLocale()
   const commands = usePlannerCommands(db)
-  const [title, setTitle] = useState(folder?.title ?? '')
+  const [title, setTitle] = useState(folder.title)
+  const [parentId, setParentId] = useState(folder.parentFolderId ?? '')
+  const folderMap = new Map(folders.map(item => [item.id, item]))
+  const parents = folders.filter(item => !wishFolderPath(folderMap, item.id).some(part => part.id === folder.id))
   const [confirmDelete, setConfirmDelete] = useState(Boolean(folder && initialDelete))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -36,9 +40,7 @@ export function WishFolderOverlay({
     setBusy(true)
     setError('')
     const r = await attempt(() =>
-      folder
-        ? commands.edit('wishFolders', folder.id, { title })
-        : commands.create('wishFolders', { title, order: nextOrder }),
+      commands.edit('wishFolders', folder.id, { title, parentFolderId: parentId || null }),
     )
     setBusy(false)
     if (r.ok) close()
@@ -46,7 +48,6 @@ export function WishFolderOverlay({
   }
 
   async function removeFolder() {
-    if (!folder) return
     setBusy(true)
     setError('')
     const r = await attempt(() => commands.removeContainer('wishFolders', folder.id))
@@ -54,6 +55,13 @@ export function WishFolderOverlay({
     if (r.ok) {
       onDeleted?.()
       close()
+      showUndoToast({
+        message: t('common.deletedToast', { title: folder.title }),
+        onUndo: async () => {
+          const result = await attempt(() => commands.restoreRecords(r.value.records))
+          if (!result.ok) onError(result.error.message)
+        },
+      })
     } else {
       setError(r.error.message)
     }
@@ -62,7 +70,8 @@ export function WishFolderOverlay({
   return (
     <DsBottomSheet
       open
-      title={confirmDelete ? t('common.deleting') : folder ? t('common.edit') : t('wishes.newFolder')}
+      title={t(confirmDelete ? 'common.deleting' : 'common.edit')}
+      dirty={!confirmDelete && (title !== folder.title || parentId !== (folder.parentFolderId ?? ''))}
       onClose={() => {
         if (!busy) close()
       }}
@@ -87,6 +96,14 @@ export function WishFolderOverlay({
             }}
           />
 
+          <label className="ds-field">
+            <span>{t('wishes.parentFolder')}</span>
+            <select className="ds-input" aria-label={t('wishes.parentFolder')} disabled={busy} value={parentId} onChange={event => setParentId(event.target.value)}>
+              <option value="">{t('common.noFolder')}</option>
+              {parents.map(item => <option key={item.id} value={item.id}>{wishFolderPath(folderMap, item.id).map(part => part.title).join(' / ')}</option>)}
+            </select>
+          </label>
+
           {error && (
             <p className="ds-field-error" role="alert">
               {error}
@@ -94,7 +111,7 @@ export function WishFolderOverlay({
           )}
 
           <DsButton type="submit" variant="primary" disabled={busy || !title.trim()}>
-            {busy ? t('common.saving') : folder ? t('common.save') : t('common.create')}
+            {t(busy ? 'common.saving' : 'common.save')}
           </DsButton>
 
           {folder && (
@@ -106,12 +123,7 @@ export function WishFolderOverlay({
       ) : (
         <div className="ds-stack-2">
           <p className="ds-t-body">
-            {wishCount > 0
-              ? t('wishes.deleteFolderWithItems', {
-                  title: folder?.title ?? '',
-                  count: formatWishesCountUk(wishCount),
-                })
-              : t('wishes.deleteFolderEmpty', { title: folder?.title ?? '' })}
+            {t('wishes.deleteFolderMoveUp', { title: folder.title })}
           </p>
           {error && (
             <p className="ds-field-error" role="alert">

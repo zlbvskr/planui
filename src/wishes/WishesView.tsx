@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { database } from '../data/client'
 import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
 import { readWishesSnapshot } from '../data/wishes'
+import { formatWishPrice, fromMinorUnits, wishFolderPath, wishFolderTotals } from '../domain/wishes'
 import type { Wish, WishFolder } from '../domain/types'
 import {
   DsButton,
@@ -17,7 +18,6 @@ import {
 } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
 import { useEdgeSwipeBack } from '../ds/useEdgeSwipeBack'
-import { DsBackRow } from '../ds/DsBackRow'
 import { useNewItemIds } from '../ds/useNewItemIds'
 import {
   formatWishMeta,
@@ -29,7 +29,7 @@ import { WishCreateSheet } from './WishCreateSheet'
 import { WishEditorOverlay } from './WishEditorOverlay'
 import { WishFolderOverlay } from './WishFolderOverlay'
 import { loadNavState, saveNavPatch, saveTabScroll, usePersistedTabScroll, type HeaderBackAction } from '../ui/navigation-state'
-import { historyStack } from '../ui/history-stack'
+import { historyStack, type HistoryEntry } from '../ui/history-stack'
 import { showUndoToast } from '../ui/undo-toast'
 import { BottomDockPortal } from '../ui/BottomDockContext'
 import { t, useLocale, type TranslationKey } from '../i18n'
@@ -74,6 +74,7 @@ export function WishesView({
   const prevResetRequestRef = useRef(resetRequest)
   const [suppressNavAnim, setSuppressNavAnim] = useState(false)
   const prevNavKeyRef = useRef<string | null>(null)
+  const pushedHistoryIds = useRef<string[]>([])
 
   useEffect(() => {
     if (resetRequest !== prevResetRequestRef.current) {
@@ -93,26 +94,28 @@ export function WishesView({
   const closeFilterMenu = useCallback(() => setFilterMenuOpen(false), [])
   useDismissMenu(filterMenuOpen, filterAnchorRef, closeFilterMenu)
 
-  const headerFolder =
-    result?.ok && openFolderId
-      ? result.value.folders.find(f => f.id === openFolderId) ?? null
-      : null
+  const snapshot = result?.ok ? result.value : null
+  const folderMap = useMemo(() => new Map(snapshot?.folders.map(folder => [folder.id, folder])), [snapshot])
+  const path = useMemo(() => wishFolderPath(folderMap, openFolderId), [folderMap, openFolderId])
+  const headerFolder = path.at(-1)
+  const navigate = useCallback((id: string | null, suppress = false) => {
+    setSuppressNavAnim(suppress)
+    setOpenFolderId(id)
+  }, [])
+  const goBack = useCallback(() => navigate(headerFolder?.parentFolderId ?? null), [navigate, headerFolder?.parentFolderId])
 
   useEffect(() => {
     if (!onHeaderBackChange) return
     if (headerFolder) {
       onHeaderBackChange({
         label: headerFolder.title,
-        onBack: () => {
-          setSuppressNavAnim(false)
-          setOpenFolderId(null)
-        },
+        onBack: goBack,
         onLongPress: () => setEditFolder({ folder: headerFolder, initialDelete: false }),
       })
     } else {
       onHeaderBackChange(null)
     }
-  }, [onHeaderBackChange, headerFolder?.id, headerFolder?.title])
+  }, [onHeaderBackChange, headerFolder, goBack])
 
   useEffect(() => () => onHeaderBackChange?.(null), [onHeaderBackChange])
 
@@ -125,26 +128,26 @@ export function WishesView({
   }, [isLoaded, resolvedFolderId])
 
   useEffect(() => {
-    if (!isActive || !resolvedFolderId) return
-    const entryId = `wishes:folder:${resolvedFolderId}`
-    historyStack.push(entryId, 'level', ({ fromSystemSwipe }) => {
-      setSuppressNavAnim(fromSystemSwipe)
-      setOpenFolderId(null)
-    })
-    return () => {
-      historyStack.remove(entryId)
+    const desired: HistoryEntry[] = isActive ? path.map((folder, index) => ({
+      id: `wishes:level:${index + 1}`, kind: 'level',
+      onPop: ({ fromSystemSwipe }) => navigate(folder.parentFolderId, fromSystemSwipe),
+    })) : []
+    const desiredIds = new Set(desired.map(entry => entry.id))
+    historyStack.removeMany(pushedHistoryIds.current.filter(id => !desiredIds.has(id)))
+    if (!historyStack.adoptLevels(desired)) {
+      for (const entry of desired) historyStack.push(entry.id, entry.kind, entry.onPop)
     }
-  }, [isActive, resolvedFolderId])
+    pushedHistoryIds.current = desired.map(entry => entry.id)
+  }, [isActive, path, navigate])
+
+  useEffect(() => () => historyStack.removeMany(pushedHistoryIds.current), [])
 
   usePersistedTabScroll('wishes', scrollRef, isLoaded)
 
-  useEdgeSwipeBack(scrollRef, isActive && openFolderId !== null, () => {
-    setSuppressNavAnim(false)
-    setOpenFolderId(null)
-  })
+  useEdgeSwipeBack(scrollRef, isActive && resolvedFolderId !== null, goBack)
 
   const navKey = resolvedFolderId ? `folder:${resolvedFolderId}` : 'root'
-  const navDepth = resolvedFolderId ? 1 : 0
+  const navDepth = path.length
 
   useEffect(() => {
     if (!isLoaded) return
@@ -180,17 +183,19 @@ export function WishesView({
   }
   if (!result.ok) return <p className="ds-field-error wish-status" role="alert">{result.error.message}</p>
 
-  const snapshot = result.value
-  const foldersSorted = [...snapshot.folders].sort((a, b) => a.order - b.order)
+  const data = result.value
+  const foldersSorted = data.folders
+  const totals = wishFolderTotals(data.wishes, folderMap)
   const folderIndexById = new Map(foldersSorted.map((f, i) => [f.id, i]))
-  const currentFolder = openFolderId ? foldersSorted.find(f => f.id === openFolderId) ?? null : null
-  const activeFolderId = currentFolder ? currentFolder.id : null
+  const currentFolder = headerFolder ?? null
+  const activeFolderId = currentFolder?.id ?? null
+  const childFolders = foldersSorted.filter(folder => folder.parentFolderId === activeFolderId)
   const currentFolderColor = currentFolder
     ? wishFolderDotColor(folderIndexById.get(currentFolder.id) ?? 0)
     : STANDALONE_WISH_ACCENT
 
-  const nextWishOrder = snapshot.wishes.reduce((max, w) => Math.max(max, w.order), -1) + 1
-  const nextFolderOrder = snapshot.folders.reduce((max, f) => Math.max(max, f.order), -1) + 1
+  const nextWishOrder = data.wishes.reduce((max, w) => Math.max(max, w.order), -1) + 1
+  const nextFolderOrder = data.folders.reduce((max, f) => Math.max(max, f.order), -1) + 1
 
   async function togglePurchased(wish: Wish) {
     setBusyId(wish.id)
@@ -221,7 +226,7 @@ export function WishesView({
   }
 
   async function handleSwipeDeleteFolder(folder: WishFolder) {
-    const hasWishes = snapshot.wishes.some(w => w.wishFolderId === folder.id)
+    const hasWishes = data.wishes.some(w => w.wishFolderId === folder.id) || foldersSorted.some(child => child.parentFolderId === folder.id)
     if (hasWishes) {
       setEditFolder({ folder, initialDelete: true })
       return
@@ -253,23 +258,30 @@ export function WishesView({
     })
 
   const rootStandaloneWishes = sortWishes(
-    snapshot.wishes.filter(w => w.wishFolderId === null && filterMatches(w)),
+    data.wishes.filter(w => w.wishFolderId === null && filterMatches(w)),
   )
 
-  const receivedAllWishes = sortWishes(snapshot.wishes.filter(w => Boolean(w.purchasedAt)))
+  const receivedAllWishes = sortWishes(data.wishes.filter(w => Boolean(w.purchasedAt)))
 
   const folderWishes = currentFolder
-    ? sortWishes(snapshot.wishes.filter(w => w.wishFolderId === currentFolder.id && filterMatches(w)))
+    ? sortWishes(data.wishes.filter(w => w.wishFolderId === currentFolder.id && filterMatches(w)))
     : []
 
   const filterOption = WISH_FILTER_OPTIONS.find(o => o.value === filter)
   const filterLabel = t(filterOption?.labelKey ?? 'filter.active')
+
+  const settingsButton = (title: string, onClick: () => void) => <DsButton variant="circle" className="wish-settings"
+    aria-label={t('wishes.itemSettings', { title })} onClick={onClick}><DsIcon name="gear" size={18} /></DsButton>
+
+  const folderTotal = (id: string) => [...(totals.get(id) ?? [])]
+    .map(([currency, amount]) => formatWishPrice({ currency, amount: fromMinorUnits(amount) })).join(' · ')
 
   const renderWishRows = (wishes: Wish[], accentColor?: string) => (
     <DsCard flush>
       <ul className="ds-row-list">
         {wishes.map(wish => {
           const isBusy = busyId === wish.id
+          const blocker = data.projects.find(project => project.id === wish.blockedByProjectId && project.status !== 'completed')
           const progress = wishProgressPercent(wish)
           const rowAccent =
             accentColor ??
@@ -286,7 +298,9 @@ export function WishesView({
               collapseOnComplete={filter === 'active'}
               collapseOnSwipeLeft
               title={wish.title}
-              meta={formatWishMeta(wish)}
+              meta={formatWishMeta(wish, blocker?.title)}
+              checkDisabled={isBusy || Boolean(blocker && !wish.purchasedAt)}
+              checkLabel={!wish.purchasedAt ? t(`wishes.done.${wish.kind}`) + ' · ' + wish.title : undefined}
               bottomProgress={
                 progress !== null
                   ? { value: progress, color: rowAccent, label: t('wishes.savedPercent', { percent: progress }) }
@@ -295,6 +309,7 @@ export function WishesView({
               onToggleCheck={() => {
                 if (!isBusy) void togglePurchased(wish)
               }}
+              trailingAction={settingsButton(wish.title, () => setEditWish(wish))}
               onTap={() => setEditWish(wish)}
               onLongPress={() => setEditWish(wish)}
               onSwipeLeft={() => {
@@ -307,6 +322,34 @@ export function WishesView({
       </ul>
     </DsCard>
   )
+
+  const renderFolderRows = () => childFolders.length > 0 && filter !== 'received' && (
+    <DsCard flush>
+      <ul className="ds-row-list">
+        {childFolders.map(folder => {
+          const count = data.wishes.filter(wish => wish.wishFolderId === folder.id && filterMatches(wish)).length
+          const edit = () => setEditFolder({ folder, initialDelete: false })
+          return <DsRow key={folder.id} dotColor={wishFolderDotColor(folderIndexById.get(folder.id) ?? 0)}
+            entering={newFolderIds.has(folder.id)} title={folder.title}
+            meta={[pluralWishes(count), folderTotal(folder.id)].filter(Boolean).join(' · ')}
+            onTap={() => navigate(folder.id)} onLongPress={edit} trailingAction={settingsButton(folder.title, edit)}
+            onSwipeLeft={() => { if (busyId !== folder.id) void handleSwipeDeleteFolder(folder) }} />
+        })}
+      </ul>
+    </DsCard>
+  )
+
+  const renderWishGroups = (wishes: Wish[], accentColor?: string) => {
+    const general = wishes.filter(wish => wish.kind !== 'obligation')
+    const obligations = wishes.filter(wish => wish.kind === 'obligation')
+    return <>
+      {general.length > 0 && renderWishRows(general, accentColor)}
+      {obligations.length > 0 && <section aria-label={t('wishes.obligations')}>
+        <h2 className="ds-t-meta">{t('wishes.obligations')}</h2>
+        {renderWishRows(obligations, accentColor)}
+      </section>}
+    </>
+  }
 
   return (
     <>
@@ -326,19 +369,18 @@ export function WishesView({
             {/* FOLDER LEVEL */}
             {currentFolder && (
               <>
-                {!onHeaderBackChange && (
-                  <DsBackRow
-                    label={currentFolder.title}
-                    onBack={() => {
-                      setSuppressNavAnim(false)
-                      setOpenFolderId(null)
-                    }}
-                    onLongPress={() => setEditFolder({ folder: currentFolder, initialDelete: false })}
-                  />
-                )}
+                <div className="wish-folder-header">
+                  <DsButton onClick={goBack}><DsIcon name="chevronLeft" size={16} />{t('common.back')}</DsButton>
+                  <div className="wish-folder-heading">
+                    <h2 className="ds-t-card">{currentFolder.title}</h2>
+                    {folderTotal(currentFolder.id) && <p className="ds-t-meta">{folderTotal(currentFolder.id)}</p>}
+                  </div>
+                  {settingsButton(currentFolder.title, () => setEditFolder({ folder: currentFolder, initialDelete: false }))}
+                </div>
+                {renderFolderRows()}
                 {folderWishes.length > 0 ? (
-                  renderWishRows(folderWishes, currentFolderColor)
-                ) : (
+                  renderWishGroups(folderWishes, currentFolderColor)
+                ) : (filter === 'received' || childFolders.length === 0) && (
                   <DsEmptyState
                     icon="wishes"
                     message={filter === 'received' ? t('wishes.emptyReceived') : t('wishes.empty')}
@@ -352,47 +394,18 @@ export function WishesView({
             {/* ROOT LEVEL */}
             {!currentFolder && (
               <>
-                {filter !== 'received' && foldersSorted.length > 0 && (
-                  <DsCard flush>
-                    <ul className="ds-row-list">
-                      {foldersSorted.map((folder, index) => {
-                        const count = snapshot.wishes.filter(
-                          w => w.wishFolderId === folder.id && filterMatches(w),
-                        ).length
-                        const isEmptyFolder = !snapshot.wishes.some(w => w.wishFolderId === folder.id)
-                        return (
-                          <DsRow
-                            key={folder.id}
-                            dotColor={wishFolderDotColor(index)}
-                            entering={newFolderIds.has(folder.id)}
-                            collapseOnSwipeLeft={isEmptyFolder}
-                            title={folder.title}
-                            meta={pluralWishes(count)}
-                            onTap={() => {
-                              setSuppressNavAnim(false)
-                              setOpenFolderId(folder.id)
-                            }}
-                            onLongPress={() => setEditFolder({ folder, initialDelete: false })}
-                            onSwipeLeft={() => {
-                              if (busyId !== folder.id) void handleSwipeDeleteFolder(folder)
-                            }}
-                          />
-                        )
-                      })}
-                    </ul>
-                  </DsCard>
-                )}
+                {renderFolderRows()}
 
                 {filter === 'received' ? (
                   receivedAllWishes.length > 0 ? (
-                    renderWishRows(receivedAllWishes)
+                    renderWishGroups(receivedAllWishes)
                   ) : (
                     <DsEmptyState icon="wishes" message={t('wishes.emptyReceived')} />
                   )
                 ) : (
                   <>
-                    {rootStandaloneWishes.length > 0 && renderWishRows(rootStandaloneWishes, STANDALONE_WISH_ACCENT)}
-                    {foldersSorted.length === 0 && rootStandaloneWishes.length === 0 && (
+                    {rootStandaloneWishes.length > 0 && renderWishGroups(rootStandaloneWishes, STANDALONE_WISH_ACCENT)}
+                    {childFolders.length === 0 && rootStandaloneWishes.length === 0 && (
                       <DsEmptyState
                         icon="wishes"
                         message={t('wishes.empty')}
@@ -455,15 +468,15 @@ export function WishesView({
         </div>
       </BottomDockPortal>
 
-      <WishCreateSheet
-        open={createOpen}
+      {createOpen && <WishCreateSheet
+        projects={data.projects}
         db={db}
         folders={foldersSorted}
         initialFolderId={activeFolderId}
         nextWishOrder={nextWishOrder}
         nextFolderOrder={nextFolderOrder}
         onClose={() => setCreateOpen(false)}
-      />
+      />}
 
       {editWish && (
         <WishEditorOverlay
@@ -471,8 +484,7 @@ export function WishesView({
           db={db}
           wish={editWish}
           folders={foldersSorted}
-          initialFolderId={activeFolderId}
-          nextOrder={nextWishOrder}
+          projects={data.projects}
           close={() => setEditWish(null)}
         />
       )}
@@ -483,10 +495,10 @@ export function WishesView({
           db={db}
           folder={editFolder.folder}
           initialDelete={editFolder.initialDelete}
-          wishCount={snapshot.wishes.filter(w => w.wishFolderId === editFolder.folder.id).length}
-          nextOrder={nextFolderOrder}
+          folders={foldersSorted}
+          onError={setActionError}
           onDeleted={() => {
-            if (openFolderId === editFolder.folder.id) setOpenFolderId(null)
+            if (openFolderId === editFolder.folder.id) navigate(editFolder.folder.parentFolderId)
           }}
           close={() => setEditFolder(null)}
         />

@@ -143,6 +143,15 @@ export class HistoryStackController {
     }
   }
 
+  adoptLevels(entries: readonly HistoryEntry[]): boolean {
+    if (this.disposed || this.stack.length || this.queuedBacks || this.pendingProgrammaticPopstates || !entries.length) return false
+    const state = this.historyApi?.state as { __planuiHistoryId?: string; __planuiHistoryDepth?: number; __planuiHistoryKind?: string } | null
+    if (state?.__planuiHistoryId !== entries.at(-1)?.id ||
+        state?.__planuiHistoryDepth !== entries.length || state.__planuiHistoryKind !== 'level') return false
+    this.stack.push(...entries)
+    return true
+  }
+
   remove(id: string): void {
     const idx = this.stack.findIndex(entry => entry.id === id)
     if (idx === -1) return

@@ -1,5 +1,6 @@
 import type { Dataset, Measure, Project, Stage, Task } from '../domain/types'
-import { measureProgress } from '../domain/progress'
+import { financialAmountsLabel } from '../domain/money'
+import { measureProgress, projectProgressDetail } from '../domain/progress'
 import { formatProjectsCountUk, formatShortDateUk, isIsoDateOverdue, NBSP } from '../domain/ukrainian'
 import { formatCurrencyValue, formatMeasureUnit, formatNumber, isCurrencyMeasureUnit, t } from '../i18n'
 
@@ -48,30 +49,32 @@ export function buildProjectCardSummary(
   const folder = project.folderId ? data.folders.find(f => f.id === project.folderId) : null
   const color = folder?.color ?? DEFAULT_PROJECT_ACCENT
   const tasks = data.tasks.filter(t => t.projectId === project.id)
-  const totalTasks = tasks.length
-  const doneTasks = tasks.filter(t => t.completedAt !== null).length
-
+  const { total: totalTasks, done: doneTasks, measure, ratio } = projectProgressDetail(project, tasks)
   const prefixParts: string[] = []
-  let progress: number | null = null
-
-  if (project.progressMode === 'measure' && project.measure) {
-    prefixParts.push(formatMeasureCompact(project.measure))
-    const ratio = measureProgress(project.measure)
-    if (ratio !== null) progress = Math.round(ratio * 100)
-  } else if (totalTasks > 0) {
-    prefixParts.push(t('format.of', { done: doneTasks, total: totalTasks }))
-    progress = Math.round((doneTasks / totalTasks) * 100)
-  } else if (project.measure) {
-    prefixParts.push(formatMeasureCompact(project.measure))
-    const ratio = measureProgress(project.measure)
-    if (ratio !== null) progress = Math.round(ratio * 100)
-  }
+  const progress = ratio === null ? null : Math.round(ratio * 100)
+  if (measure) prefixParts.push(formatMeasureCompact(measure))
+  else if (totalTasks) prefixParts.push(t('format.of', { done: doneTasks, total: totalTasks }))
 
   const deadlineText = project.deadline ? formatDeadlineShort(project.deadline) : null
   const isCompleted = totalTasks > 0 && doneTasks === totalTasks
   const deadlineOverdue = Boolean(
-    today && !project.archivedAt && !isCompleted && isIsoDateOverdue(project.deadline, today),
+    today && project.status === 'active' && !isCompleted && isIsoDateOverdue(project.deadline, today),
   )
+
+  if (project.status !== 'active') prefixParts.push(t(`projects.status.${project.status}`))
+  if (project.startDate) prefixParts.push(t('projects.startDate') + ' ' + formatShortDateUk(project.startDate))
+  if (project.blocker) prefixParts.push(t('projects.blocker') + ' ' + project.blocker)
+  const linkedWishes = data.wishes.filter(wish => wish.unlocksProjectId === project.id)
+  const pendingWishes = linkedWishes.filter(wish => !wish.purchasedAt)
+  for (const wish of pendingWishes) prefixParts.push(t('projects.waitForWish', { title: wish.title }))
+  if (!pendingWishes.length && !project.blocker && (
+    (project.status === 'scheduled' && today && project.startDate && project.startDate <= today) ||
+    project.status === 'queued' ||
+    (project.status === 'inactive' && linkedWishes.length > 0)
+  )) prefixParts.push(t('projects.canStart'))
+
+  const budget = data.goals.find(goal => goal.id === project.budgetGoalId)?.finance
+  if (budget) prefixParts.push(t('projects.budget') + ' · ' + financialAmountsLabel(budget))
 
   const metaParts = [...prefixParts]
   if (deadlineText) metaParts.push(deadlineText)
@@ -145,6 +148,6 @@ export function buildStageSectionSummary(
 export function buildTaskRowMeta(task: Task): string {
   const parts: string[] = [`${task.defaultDurationMinutes}${NBSP}${t('unit.minutesShort')}`]
   if (task.deadline) parts.push(formatDeadlineShort(task.deadline))
-  if (task.isReady && !task.completedAt) parts.push(t('ready.tagLower'))
+  if (task.energy) parts.push(t(`task.energy.${task.energy}`))
   return parts.join(' · ')
 }

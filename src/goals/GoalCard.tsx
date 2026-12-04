@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { financialAmountsLabel, financialDeadlineLabel } from '../domain/money'
 import type { GoalView } from '../data/goals'
 import { formatMeasureSummary } from '../domain/measures'
 import { DsAnimatedNumber, DsIcon, DsProgress } from '../ds/components'
@@ -7,12 +8,14 @@ import { t, useLocale } from '../i18n'
 import { useCurrency } from '../settings/preferences'
 import { buildGoalCardMetaParts, goalPace } from '../time/goals'
 
-function formatGoalValueLabel(view: GoalView): string | null {
+export function formatGoalValueLabel(view: GoalView, today: string): string | null {
+  if (view.goal.finance) return [financialAmountsLabel(view.goal.finance), financialDeadlineLabel(view.goal.finance, view.goal.deadline, today)].filter(Boolean).join(' · ')
   const measureSummary = formatMeasureSummary(view.detail.measure)
   if (measureSummary) {
     return measureSummary
   }
-  if (view.folder && view.folderTaskStats && view.folderTaskStats.total > 0) {
+  if (view.goal.folderActiveOnly && !view.folderTaskStats?.total) return t('goals.noTasksForProgress')
+  if (view.folderTaskStats && view.folderTaskStats.total > 0) {
     return t('goals.folderTasksProgress', {
       done: view.folderTaskStats.done,
       total: view.folderTaskStats.total,
@@ -49,8 +52,9 @@ export function GoalCard({
   const goal = view.goal
   const isCompleted = Boolean(goal.completedAt)
   const metaParts = buildGoalCardMetaParts(goal, view.folder?.title ?? null, today, timeZone)
-  const hasMeta = Boolean(metaParts.deadlineText || metaParts.folderText)
-  const valueLabel = formatGoalValueLabel(view)
+  const dateLabel = metaParts.deadlineText ?? t('goals.noDate')
+  const sourceLabel = metaParts.folderText ?? view.project?.title
+  const valueLabel = formatGoalValueLabel(view, today)
   const progress = view.effectiveProgress
   const barPercent = progress !== null ? Math.round(progress * 100) : null
   const displayPercent =
@@ -120,18 +124,9 @@ export function GoalCard({
             }}
           >
             <span className="goal-card-title ds-t-card">{goal.title}</span>
-            {hasMeta && (
-              <span className="goal-card-meta ds-t-meta ds-num">
-                {metaParts.deadlineText &&
-                  (metaParts.overdue ? (
-                    <span className="ds-deadline-overdue">{metaParts.deadlineText}</span>
-                  ) : (
-                    metaParts.deadlineText
-                  ))}
-                {metaParts.deadlineText && metaParts.folderText && ' · '}
-                {metaParts.folderText}
-              </span>
-            )}
+            <span className="goal-card-meta ds-t-meta ds-num">
+              {dateLabel}{sourceLabel ? ' · ' + sourceLabel : ''}
+            </span>
 
             {(barPercent !== null || valueLabel !== null) && (
               <div className="goal-card-progress">

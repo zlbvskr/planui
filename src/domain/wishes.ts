@@ -1,6 +1,6 @@
 import type { Wish, WishFolder } from './types'
 import { formatCurrencyUnit, formatCurrencyValue, getIntlLocale, getLocale, t, type Locale } from '../i18n'
-import { getCurrencyPreference, isCurrencyCode, type CurrencyCode } from '../settings/preferences'
+import { getCurrencyPreference, isCurrencyCode } from '../settings/preferences'
 
 export const DEFAULT_WISH_CURRENCY = 'UAH'
 
@@ -59,12 +59,11 @@ export function formatWishCurrencyUnit(currency: string = getCurrencyPreference(
 export function formatWishPrice(
   price: Wish['price'],
   locale: Locale = getLocale(),
-  displayCurrency?: CurrencyCode,
 ): string | null {
   if (!price) return null
-  const activeCurrency = displayCurrency ?? (isCurrencyCode(price.currency) ? price.currency : getCurrencyPreference())
+  const activeCurrency = price.currency
   const numeric = Number(price.amount)
-  if (Number.isSafeInteger(Math.trunc(numeric)) && Math.abs(numeric) <= 1e13) {
+  if (isCurrencyCode(activeCurrency) && Number.isSafeInteger(Math.trunc(numeric)) && Math.abs(numeric) <= 1e13) {
     return formatCurrencyValue(numeric, activeCurrency, locale)
   }
   const [intPart = '0', fracPart] = price.amount.split('.')
@@ -80,12 +79,12 @@ export function wishPriceToInput(price: Wish['price']): string {
   return fracPart ? `${intPart}${decSep}${fracPart.padEnd(2, '0')}` : intPart
 }
 
-function toMinorUnits(amount: string): bigint {
+export function toMinorUnits(amount: string): bigint {
   const [intPart = '0', fracPart = ''] = amount.split('.')
   return BigInt(intPart) * 100n + BigInt(fracPart.padEnd(2, '0').slice(0, 2))
 }
 
-function fromMinorUnits(minor: bigint): string {
+export function fromMinorUnits(minor: bigint): string {
   const safe = minor < 0n ? 0n : minor
   const intPart = safe / 100n
   const fracPart = safe % 100n
@@ -128,6 +127,35 @@ export function wishSavingsProgress(price: Wish['price'], saved: Wish['saved']):
     remaining: { amount: fromMinorUnits(remainingMinor), currency: price.currency },
     reached,
   }
+}
+
+export function wishFolderPath(folders: ReadonlyMap<string, WishFolder>, id: string | null): WishFolder[] {
+  const path: WishFolder[] = []
+  const seen = new Set<string>()
+  while (id) {
+    if (seen.has(id)) throw new Error(t('wishes.folderCycle'))
+    const folder = folders.get(id)
+    if (!folder) break
+    path.push(folder)
+    seen.add(id)
+    id = folder.parentFolderId
+  }
+  return path.reverse()
+}
+
+export function wishFolderTotals(wishes: readonly Wish[], folders: ReadonlyMap<string, WishFolder>) {
+  const totals = new Map<string, Map<string, bigint>>()
+  for (const wish of wishes) {
+    if (wish.purchasedAt || !wish.price) continue
+    const { currency, amount } = wish.price
+    const value = toMinorUnits(amount)
+    for (const folder of wishFolderPath(folders, wish.wishFolderId)) {
+      const total = totals.get(folder.id) ?? new Map<string, bigint>()
+      total.set(currency, (total.get(currency) ?? 0n) + value)
+      totals.set(folder.id, total)
+    }
+  }
+  return totals
 }
 
 export function sortWishFolders(folders: readonly WishFolder[]): WishFolder[] {

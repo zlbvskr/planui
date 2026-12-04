@@ -2,39 +2,26 @@ import type { Wish } from '../domain/types'
 import { formatWishesCountUk } from '../domain/ukrainian'
 import { formatWishPrice, wishSavingsProgress } from '../domain/wishes'
 import { DS_ACCENTS } from '../ds/tokens'
-import { formatNumber, getLocale, t } from '../i18n'
-import { getCurrencyPreference } from '../settings/preferences'
+import { formatShortDateUk } from '../domain/ukrainian'
+import { t } from '../i18n'
 
 export function pluralWishes(count: number): string {
   return formatWishesCountUk(count)
 }
 
-function formatAmountOnly(amount: string): string {
-  const num = Number(amount)
-  if (!Number.isFinite(num)) return amount
-  const hasFrac = amount.includes('.')
-  return formatNumber(num, hasFrac ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : undefined)
-}
-
-export function formatWishMeta(wish: Wish): string | undefined {
-  const locale = getLocale()
-  const currency = getCurrencyPreference()
-  if (wish.saved && wish.price) {
-    const savedAmt = formatAmountOnly(wish.saved.amount)
-    const targetFormatted = formatWishPrice(wish.price, locale, currency)
-    if (targetFormatted) {
-      return t('wishes.savedOfTargetFormatted', { saved: savedAmt, target: targetFormatted }, locale)
-    }
-  }
-  if (wish.saved) {
-    const formatted = formatWishPrice(wish.saved, locale, currency)
-    return formatted ? t('wishes.savedAmount', { amount: formatted }, locale) : undefined
-  }
-  if (wish.price) {
-    const formatted = formatWishPrice(wish.price, locale, currency)
-    return formatted ?? undefined
-  }
-  return undefined
+export function formatWishMeta(wish: Wish, blockedTitle?: string): string {
+  const parts = [t(`wishes.urgency.${wish.urgency}`)]
+  const price = formatWishPrice(wish.price)
+  const saved = wish.kind !== 'leisure' ? formatWishPrice(wish.saved ?? { amount: '0', currency: wish.currency }) : null
+  const remaining = formatWishPrice(wishSavingsProgress(wish.price, wish.saved ?? { amount: '0', currency: wish.currency }).remaining)
+  if (price) parts.push(price)
+  if (saved) parts.push(t('wishes.savedAmount', { amount: saved }))
+  if (remaining && wish.kind !== 'leisure') parts.push(t('wishes.remaining', { amount: remaining }))
+  if (wish.deadline) parts.push(t('format.until', { date: formatShortDateUk(wish.deadline) }))
+  if (wish.tags.length) parts.push(wish.tags.join(', '))
+  if (wish.purchasedAt) parts.push(t(`wishes.done.${wish.kind}`))
+  if (blockedTitle && !wish.purchasedAt) parts.push(t('wishes.blockedBy', { title: blockedTitle }))
+  return parts.join(' · ')
 }
 
 export function wishProgressPercent(wish: Wish): number | null {

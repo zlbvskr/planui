@@ -7,6 +7,7 @@ import { readTaskBoard } from './data/task-board'
 import { usePlannerCommands } from './data/queries'
 import { readAppSettings } from './data/repository'
 import { readShiftsInDateRange } from './data/timeline'
+import { RoutinesPanel } from './routines/RoutinesPanel'
 import { ReadyPanel } from './ready/ReadyPanel'
 import { AddReady } from './ready/AddReady'
 import { ScheduleForm } from './ready/ScheduleForm'
@@ -336,6 +337,8 @@ export function DayView({
         aria-label={mode === 'day' ? t('nav.day', undefined, locale) : t('day.month', undefined, locale)}
       >
         {mode === 'day' ? (
+          <>
+          <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
           <ContinuousTimeline
             taskDrag={taskDrag}
             db={db}
@@ -355,6 +358,7 @@ export function DayView({
               setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
             }
           />
+          </>
         ) : (
           <MonthView
             db={db}
@@ -500,7 +504,10 @@ export function DayView({
           task={board?.ok ? board.value.all.find(v => v.task.id === planning.taskId) : undefined}
           settings={preferences}
           close={() => setPlanning(null)}
-          done={instant => go(instant)}
+          done={instant => {
+            setReadyCollapseRequest(count => count + 1)
+            go(instant)
+          }}
         />
       )}
       {jumpOpen && <TimeJump date={selected.toString()} zone={timeZone} close={() => setJumpOpen(false)} jump={go} />}

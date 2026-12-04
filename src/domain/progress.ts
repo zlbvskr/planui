@@ -1,4 +1,4 @@
-import type { Folder, Goal, Measure } from './types'
+import type { Folder, Goal, Measure, Project, Task } from './types'
 
 export function measureProgress(measure: Measure | null): number | null {
   if (!measure) return null
@@ -6,8 +6,16 @@ export function measureProgress(measure: Measure | null): number | null {
   if (measure.target === null) return null
   return Math.max(0, Math.min(1, measure.current / measure.target))
 }
+export function projectProgressDetail(project: Project, tasks: readonly Task[]) {
+  const total = tasks.length
+  const done = tasks.filter(task => task.completedAt !== null).length
+  const measure = (project.progressMode === 'measure' || total === 0) ? project.measure : null
+  const ratio = measure ? measureProgress(measure) : total ? done / total : null
+  return { total, done, measure, ratio }
+}
+
 export function goalMeasure(goal: Goal, folders: readonly Folder[]): Measure | null {
-  if (goal.folderId) return folders.find(f => f.id === goal.folderId)?.measure ?? null
+  if (goal.folderId) return goal.folderActiveOnly ? null : folders.find(f => f.id === goal.folderId)?.measure ?? null
   return goal.measure
 }
 export type GoalProgressDetail = {

@@ -1,5 +1,28 @@
 /* Wishes View — OLED Design System v2 */
 
+.wish-folder-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.wish-folder-header > .ds-btn {
+  flex: none;
+  width: auto;
+}
+
+.wish-folder-heading {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wish-settings {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  margin-inline: 0.25rem;
+}
+
 .wish-scroll {
   flex: 1;
   min-height: 0;

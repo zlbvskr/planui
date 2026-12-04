@@ -105,6 +105,36 @@
   will-change: transform;
 }
 
+.proj-stage-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.proj-stage-actions .proj-stage-swipe {
+  flex: 1;
+  min-width: 0;
+}
+
+.proj-ready-check {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2.75rem;
+  margin-inline: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--ds-meta);
+}
+
+.proj-card-btn[data-muted='true'] {
+  opacity: .72;
+}
+
+.proj-status-section > summary {
+  cursor: pointer;
+  padding-block: 10px;
+}
+
 .proj-card-btn[data-archived='true'] {
   opacity: 0.58;
 }

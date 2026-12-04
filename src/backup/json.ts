@@ -15,7 +15,7 @@ import {
 import { validateDataset } from '../domain/integrity'
 import { Instant, tableNames } from '../domain/schemas'
 import type { Dataset } from '../domain/types'
-import { MEASURE_TABLES, migrateMeasureCurrencyUnit } from '../data/migrations'
+import { MEASURE_TABLES, migrateMeasureCurrencyUnit, migrateProjectStatus, migrateWishFields } from '../data/migrations'
 import { now } from '../time/intervals'
 import { t } from '../i18n'
 
@@ -26,7 +26,7 @@ export const BACKUP_VERSION = 1 as const
 export const BACKUP_SCHEMA_VERSION = 1 as const
 export const APP_VERSION = '0.1.0'
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024
-export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, DATABASE_VERSION] as const
+export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, DATABASE_VERSION] as const
 
 const ACCEPTED_BACKUP_FORMATS: readonly BackupFormat[] = [BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]
 
@@ -193,6 +193,23 @@ export function migrateBackupData(databaseVersion: number, rawData: unknown): un
     }
   }
 
+  if (databaseVersion < 5 && Object.hasOwn(migrated, 'projects')) {
+    const projects = cloneRecordArray(migrated.projects, 'projects')
+    projects.forEach(migrateProjectStatus)
+    migrated.projects = projects
+  }
+
+  if (databaseVersion < 5 && Object.hasOwn(migrated, 'wishes')) {
+    const wishes = cloneRecordArray(migrated.wishes, 'wishes')
+    wishes.forEach(migrateWishFields)
+    migrated.wishes = wishes
+  }
+
+  if (databaseVersion < 5) {
+    migrated.routines ??= []
+    migrated.routineMarks ??= []
+  }
+
   return migrated
 }
 
@@ -249,7 +266,7 @@ export function summarizeDataset(data: Dataset): DatasetSummary {
     taskPlacements: data.taskPlacements.length,
     folders: data.folders.length,
     projects: data.projects.length,
-    archivedProjects: data.projects.filter(p => p.archivedAt !== null).length,
+    archivedProjects: data.projects.filter(p => p.status === 'completed').length,
     stages: data.stages.length,
     goals: data.goals.length,
     spheres: data.spheres.length,

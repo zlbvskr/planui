@@ -1,5 +1,13 @@
 /* Month Screen — OLED DS v2, continuous virtualized 84px weeks */
 
+.month-recovery-marker {
+  position: absolute;
+  left: 0.375rem;
+  bottom: 0.25rem;
+  line-height: 1;
+  color: var(--ds-text);
+}
+
 .month-shell {
   position: relative;
   display: flex;

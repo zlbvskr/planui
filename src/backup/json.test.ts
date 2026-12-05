@@ -294,9 +294,9 @@ test('backup reminder computes days elapsed and triggers overdue banner at >= 7 
   assert.equal(neverBackedUpAfter8Days.isOverdue, true)
 })
 
-test('normalizeBasePath defaults to relative ./ for preview and GitHub Pages portability', () => {
-  assert.equal(normalizeBasePath(undefined), './')
-  assert.equal(normalizeBasePath(''), './')
+test('normalizeBasePath defaults to site root / for Cloud Run and supports subpaths', () => {
+  assert.equal(normalizeBasePath(undefined), '/')
+  assert.equal(normalizeBasePath(''), '/')
   assert.equal(normalizeBasePath('./'), './')
   assert.equal(normalizeBasePath('/'), '/')
   assert.equal(normalizeBasePath('/planui'), '/planui/')

@@ -49,7 +49,7 @@ PlanUI is a browser-based personal planner built for mobile viewports and deskto
 
 - **Appearance**: language (**Ukrainian** / **English**) and **Theme** (**System**, **Light**, **Dark**).
 - **Date & time**: **First day of week** (**Monday**, **Sunday**, **Saturday**), **Time format** (**24h**, **12h (AM/PM)**), and **Currency** (`₴ UAH`, `$ USD`, `€ EUR`, `£ GBP`, `zł PLN`).
-- **Data**: JSON **Export** and **Import**, last-backup status, browser persistent storage indicator, and manual **Update app** prompt when a new PWA build is available.
+- **Settings → Data & Account and Sync**: JSON **Export** and **Import**, last-backup status, browser persistent storage indicator, manual **Update app** prompt when a new PWA build is available, and optional Google Sign-In for **Cloud Firestore** sync (`Sync now`, pending/conflict status, conflict discard, and cloud data deletion).
 
 ## Screenshots
 
@@ -81,58 +81,60 @@ See [docs/screenshots/README.md](docs/screenshots/README.md) for screenshot capt
 
 - **React** and **TypeScript** — UI and application logic
 - **Tailwind CSS** (`@tailwindcss/vite`) — styling and theme tokens
-- **Dexie** and **dexie-react-hooks** — IndexedDB storage and reactive queries
+- **Dexie** and **dexie-react-hooks** — primary local-first IndexedDB storage and reactive queries
+- **Firebase Auth & Cloud Firestore** — owner-only multi-device sync via Google Sign-In
+- **@google/genai** — optional client-side BYOK Gemini planning assistant with user-approved plans and memory
 - **@js-temporal/polyfill** — timezone-aware date and time calculations
-- **Zod** — domain and backup schema validation
-- **Vite** and **vite-plugin-pwa** (Workbox) — production bundle and offline caching
+- **Zod** — domain, sync, and backup schema validation
+- **Vite** and **vite-plugin-pwa** (Workbox) — static PWA bundle scoped for `/planui/` on GitHub Pages
 
 ## Getting started
 
-Requirements: **Node.js 22** (matches the GitHub Actions workflow) and **Bun** (matches `bun.lock`). The `build` script invokes `npm run typecheck`, so `npm` from Node.js 22 is also used during builds; CI in `.github/workflows/deploy.yml` runs with Node.js 22 and `npm`.
+Requirements: **Node.js 22**.
 
 ```bash
-git clone https://github.com/zlbvskr/planui.git
-cd planui
-bun install
-bun run dev
+npm install
+npm run dev
 ```
 
 Open `http://localhost:3000/`.
 
-To check types, build the production bundle, and preview it locally:
+To typecheck, run tests, build the static GitHub Pages bundle, and preview locally:
 
 ```bash
-bun run typecheck
-bun run build
-bun run preview
+npm run typecheck
+npm test
+npm run build
+npm run preview
 ```
 
-Service worker registration is disabled in `dev`. Use `bun run preview` to test offline behavior.
+### Changing the owner email
 
-### Environment variables
+PlanUI enforces single-owner access in depth:
 
-No API keys or external credentials are required. One optional build variable is defined in `.env.example`:
+1. `firestore.rules` — update `request.auth.token.email.lower() == "..."` inside `isOwnerAccount()`.
+2. `src/config/access.ts` — update `OWNER_EMAIL`.
 
-- `VITE_BASE` — fixed base path for static hosting under a subpath (defaults to `./`).
+### Firebase client config
 
-## Data and privacy
+Public Firebase web app config lives in `firebase-applet-config.json` (protected by `firestore.rules`), and can optionally be overridden with `VITE_FIREBASE_*` environment variables. Add `zlbvskr.github.io` (and `localhost`) under **Firebase Console → Authentication → Settings → Authorized domains**.
 
-- All planner records are stored locally in the browser in **IndexedDB** (`planui:db`), while interface preferences and navigation state are cached in **localStorage**.
-- PlanUI has no user accounts, no application server, and makes no external API requests.
-- In **Settings → Data**, you can **Export** all data (tasks, placements, routines, events, shifts, projects, stages, folders, goals, life areas, balance ratings, wishes, wish folders, and settings) to a `planui-backup-YYYY-MM-DD.json` file, or **Import** a JSON backup with schema and integrity checks (up to 20 MB), a record-count preview, and an option to save a copy of current data before replacing it.
-- **Settings → Data** also displays browser persistent storage status and estimated usage. As noted inside the app, the browser reduces the risk of eviction, but does not guarantee permanent storage—make JSON backups regularly and keep them outside browser storage.
+## Data, sync, and assistant privacy
+
+- **Local-first by default**: all planner records are stored locally in browser **IndexedDB** (`planui:db`), while UI state, `theme`, and your optional BYOK Gemini API key live strictly in **localStorage** (never synced to Firestore). PlanUI works completely offline without an account.
+- **Owner-only Firestore sync**: when signed in with the owner Google account, dirty domain records, deletion tombstones, and assistant threads/messages/memory sync to `users/{uid}/{table}/{id}` under `firestore.rules` (using memory cache only in Firestore SDK since Dexie is the offline store).
+- **BYOK Gemini assistant**: disabled by default. When enabled and you send a message, a compact planner profile, your "About me", saved memory notes, and the recent thread messages are sent directly from your browser to the Gemini API using your own API key. Proposed planner edits and memory updates are never applied silently — you review and approve them with **Apply** (with full atomic rollback and undo).
 
 ## Project structure
 
 ```text
 .
-├── .github/workflows/deploy.yml  # GitHub Pages build and deploy workflow
 ├── docs/screenshots/             # README screenshots and capture guide
-├── public/                       # Static icons and .nojekyll
+├── public/                       # Static PWA icons and favicon
 ├── src/
 │   ├── backup/                   # JSON backup validation, migration, and reminders
 │   ├── balance/                  # Balance wheel, life areas, and focus blocks
-│   ├── data/                     # Dexie IndexedDB schema, queries, commands, coordination
+│   ├── data/                     # Dexie IndexedDB schema, sync tracking hooks, commands, coordination
 │   ├── domain/                   # Types, Zod schemas, integrity rules, progress, money
 │   ├── drag/                     # Timeline drag scheduling and drag-to-reorder
 │   ├── ds/                       # Design system tokens, icons, sheets, rows, pickers
@@ -144,19 +146,26 @@ No API keys or external credentials are required. One optional build variable is
 │   ├── ready/                    # Ready drawer, energy filter, and task scheduling
 │   ├── routines/                 # Daily and flexible weekly routines panel and editor
 │   ├── settings/                 # Theme, week start, time format, and currency preferences
+│   ├── sync/                     # Firestore sync engine, repairDataset, first-sign-in reconciliation
 │   ├── time/                     # Temporal intervals, DST handling, events, and shifts
 │   ├── timeline/                 # Continuous daily timeline and date jump controls
-│   ├── ui/                       # Settings/data panel, navigation state, undo toast
+│   ├── ui/                       # Settings/data/sync panel, navigation state, undo toast
 │   └── wishes/                   # Wish folders, wish rows, savings progress, editors
+├── firebase-applet-config.json   # Firebase web app and Firestore database config
+├── firestore.rules               # Owner-only Firestore security rules
 ├── index.html                    # Entry document and initial theme bootstrap
 ├── package.json                  # Scripts and dependencies
-└── vite.config.ts                # Vite and Workbox PWA configuration
+├── server.ts                     # Express full-stack server (/healthz, Vite dev, dist SPA fallback)
+└── vite.config.ts                # Vite and root-scoped Workbox PWA configuration
 ```
 
-## Deployment
+## Deployment (GitHub Pages)
 
-- **GitHub Pages**: [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) runs on pushes to `main` and via manual `workflow_dispatch`. It installs dependencies on Node.js 22, runs `npm run build`, prepares `dist/.nojekyll` and `dist/404.html`, and deploys `dist/` with GitHub Pages Actions.
-- **Static hosting**: `bun run build` outputs static files to `dist/`. Serve `dist/` over HTTPS to enable PWA installation and service worker caching, and set `VITE_BASE` if deploying under a subpath.
+PlanUI is a static PWA deployed via `.github/workflows/deploy.yml` on push to `main`:
+
+1. **Build**: `npm run build` typechecks and outputs the `/planui/`-scoped PWA bundle to `dist/`.
+2. **Deploy**: GitHub Actions uploads `dist/` and publishes it to `https://zlbvskr.github.io/planui/`.
+3. **Firebase setup**: deploy `firestore.rules` to your Firebase project and add `zlbvskr.github.io` to **Firebase Authentication → Authorized domains**.
 
 ## License
 

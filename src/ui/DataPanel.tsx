@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
+import { AssistantSettingsSection } from '../assistant/AssistantSettingsSection'
+import { AccountSyncSection } from './AccountSyncSection'
 import { DsButton, DsCard, DsChip, DsIcon, DsSegmented } from '../ds/components'
 import { useAppSettings, useDatabase } from '../data/queries'
 import { attempt } from '../data/errors'
 import { canShareBackupFile, downloadBackup, shareBackup } from '../data/download'
 import { commands, database } from '../data/client'
-import { DATABASE_VERSION } from '../data/database'
+import { DOMAIN_DATABASE_VERSION } from '../data/database'
 import { subscribeDbLifecycle, subscribeRemoteRestores } from '../data/coordination'
 import type { DbLifecycleState } from '../data/coordination'
 import { applySafeAppUpdate, usePwaUpdateState } from '../pwa/sw'
@@ -60,7 +62,13 @@ const LANGUAGE_OPTIONS = [
   { value: 'en', label: 'English' },
 ] as const
 
-export function DataPanel({ onBackupExported }: { onBackupExported?: () => void } = {}) {
+export function DataPanel({
+  onBackupExported,
+  onOpenAssistant,
+}: {
+  onBackupExported?: () => void
+  onOpenAssistant?: () => void
+} = {}) {
   const locale = useLocale()
   const prefs = usePreferences()
   const status = useDatabase()
@@ -276,6 +284,13 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
 
   return (
     <div className="ds-stack-3">
+      <AccountSyncSection activeTimeZone={activeTimeZone} />
+
+      <AssistantSettingsSection
+        activeTimeZone={activeTimeZone}
+        onOpenAssistant={() => onOpenAssistant?.()}
+      />
+
       {/* Group 1: Вигляд / Appearance */}
       <section className="settings-group" aria-label={t('settings.groupAppearance', undefined, locale)}>
         <h3 className="settings-group-title">{t('settings.groupAppearance', undefined, locale)}</h3>
@@ -424,11 +439,11 @@ export function DataPanel({ onBackupExported }: { onBackupExported?: () => void 
                 <p className="ds-t-meta ds-num">
                   {formatInstantDateTime(staged.inspection.backup.exportedAt, activeTimeZone, locale, prefs.timeFormat)}
                 </p>
-                {staged.inspection.sourceDatabaseVersion !== DATABASE_VERSION && (
+                {staged.inspection.sourceDatabaseVersion !== DOMAIN_DATABASE_VERSION && (
                   <p className="ds-t-meta">
                     {t('data.schemaMigration', {
                       from: staged.inspection.sourceDatabaseVersion,
-                      to: DATABASE_VERSION,
+                      to: DOMAIN_DATABASE_VERSION,
                     }, locale)}
                   </p>
                 )}

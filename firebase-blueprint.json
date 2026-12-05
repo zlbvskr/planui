@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "SyncEnvelope": {
+      "title": "SyncEnvelope",
+      "description": "Per-record synchronization envelope storing a Zod-validated domain entity or soft tombstone with client timestamp, device identifier, and authoritative server timestamp.",
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "description": "Domain record matching the target table's Zod schema (with device-local theme omitted for settings), or null when deleted is true."
+        },
+        "deleted": {
+          "type": "boolean",
+          "description": "True when the record has been deleted and represents a sync tombstone."
+        },
+        "clientModifiedAt": {
+          "type": "number",
+          "description": "Client-side modification timestamp in epoch milliseconds, clamped to server time + 5 minutes."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Unique identifier of the device that produced this version, used as deterministic LWW tie-breaker.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Authoritative Firestore serverTimestamp() used as incremental pull cursor."
+        }
+      },
+      "required": [
+        "data",
+        "deleted",
+        "clientModifiedAt",
+        "deviceId",
+        "serverUpdatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/spheres/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Life areas (balance spheres) synced per user."
+    },
+    "/users/{userId}/balanceEntries/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Balance wheel assessments synced per user."
+    },
+    "/users/{userId}/goals/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Personal and financial goals synced per user."
+    },
+    "/users/{userId}/folders/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Project folders synced per user."
+    },
+    "/users/{userId}/projects/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Projects synced per user."
+    },
+    "/users/{userId}/stages/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Project stages synced per user."
+    },
+    "/users/{userId}/tasks/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Tasks synced per user."
+    },
+    "/users/{userId}/taskPlacements/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Scheduled timeline task placements synced per user."
+    },
+    "/users/{userId}/shiftTemplates/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Shift templates synced per user."
+    },
+    "/users/{userId}/shifts/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Scheduled calendar shifts synced per user."
+    },
+    "/users/{userId}/events/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Calendar events synced per user."
+    },
+    "/users/{userId}/wishFolders/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Wish list folders synced per user."
+    },
+    "/users/{userId}/wishes/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Wish list items synced per user."
+    },
+    "/users/{userId}/routines/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Daily and weekly routines synced per user."
+    },
+    "/users/{userId}/routineMarks/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Routine completion marks synced per user."
+    },
+    "/users/{userId}/settings/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "Singleton user settings document (recordId = singleton, device-local theme excluded)."
+    }
+  }
+}

@@ -16,5 +16,5 @@
     "noEmit": true,
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
-  "include": ["src", "*.config.ts"]
+  "include": ["src", "*.config.ts", "firestore.rules.test.ts"]
 }

@@ -20,6 +20,26 @@ export const storesV5 = {
   routineMarks: 'id,routineId,date,[routineId+date]',
 }
 
+export const LOCAL_SYNC_TABLE_NAMES = ['syncRows', 'syncMeta', 'syncConflicts'] as const
+
+export const storesV6 = {
+  ...storesV5,
+  syncRows: 'key,table,id,modifiedAt',
+  syncMeta: 'key',
+}
+
+export const storesV7 = {
+  ...storesV6,
+  syncConflicts: 'key,table,id,quarantinedAt',
+}
+
+export const storesV8 = {
+  ...storesV7,
+  assistantThreads: 'id,updatedAt',
+  assistantMessages: 'id,threadId,createdAt,[threadId+createdAt]',
+  assistantMemory: 'id,kind,updatedAt',
+}
+
 export function migrateProjectStatus(row: Record<string, unknown>) {
   row.status ??= row.archivedAt ? 'completed' : 'active'
   delete row.archivedAt

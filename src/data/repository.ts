@@ -22,5 +22,5 @@ export class PlannerRepository {
     ))
   }
   observeReady() { return liveQuery(() => this.ready()) }
-  snapshot() { return this.db.transaction('r', this.db.tables, () => readDataset(this.db)) }
+  snapshot() { return this.db.transaction('r', this.db.domainTables, () => readDataset(this.db)) }
 }

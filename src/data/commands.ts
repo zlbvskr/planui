@@ -38,6 +38,9 @@ export class PlannerCommands {
     const state = getDbSyncState(this.db.name)
     return state.epoch !== this.knownEpoch && state.lastRestoreClientId !== getDbClientId(this.db)
   }
+  runAtomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.write(fn)
+  }
   private async write<T>(fn: () => Promise<T>): Promise<T> {
     if (Dexie.currentTransaction) return fn()
     if (getDbLifecycleState(this.db).versionChange) {
@@ -95,7 +98,7 @@ export class PlannerCommands {
     return this.write(async () => {
       const existing = await this.db.entity('settings').toArray()
       if (existing.length) return existing[0]!
-      if ((await Promise.all(this.db.tables.map(t => t.count()))).some(count => count > 0)) throw new Error(t('cmd.dbMissingSettings'))
+      if ((await Promise.all(this.db.domainTables.map(t => t.count()))).some(count => count > 0)) throw new Error(t('cmd.dbMissingSettings'))
       const locale = getLocale()
       const prefs = getPreferences()
       const settings = await this.insert('settings', {

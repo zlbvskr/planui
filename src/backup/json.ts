@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { PlannerDatabase } from '../data/database'
-import { DATABASE_VERSION } from '../data/database'
+import { DOMAIN_DATABASE_VERSION } from '../data/database'
 import { readDataset } from '../data/repository'
 import { storageError, StorageError } from '../data/errors'
 import {
@@ -12,9 +12,10 @@ import {
   syncDbSessionEpoch,
   withDbWriteLock,
 } from '../data/coordination'
+import { makeSyncId, makeSyncKey, notifySyncDirty, runWithoutTracking, type SyncRow } from '../data/sync-tracking'
 import { validateDataset } from '../domain/integrity'
 import { Instant, tableNames } from '../domain/schemas'
-import type { Dataset } from '../domain/types'
+import type { Dataset, TableName } from '../domain/types'
 import { MEASURE_TABLES, migrateMeasureCurrencyUnit, migrateProjectStatus, migrateWishFields } from '../data/migrations'
 import { now } from '../time/intervals'
 import { t } from '../i18n'
@@ -26,7 +27,7 @@ export const BACKUP_VERSION = 1 as const
 export const BACKUP_SCHEMA_VERSION = 1 as const
 export const APP_VERSION = '0.1.0'
 export const MAX_BACKUP_BYTES = 20 * 1024 * 1024
-export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, DATABASE_VERSION] as const
+export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, DOMAIN_DATABASE_VERSION] as const
 
 const ACCEPTED_BACKUP_FORMATS: readonly BackupFormat[] = [BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]
 
@@ -44,7 +45,7 @@ export type ParsedBackup = {
   format: BackupFormat
   version: typeof BACKUP_VERSION
   schemaVersion: typeof BACKUP_SCHEMA_VERSION
-  databaseVersion: typeof DATABASE_VERSION
+  databaseVersion: typeof DOMAIN_DATABASE_VERSION
   appVersion?: string
   exportedAt: string
   data: Dataset
@@ -238,7 +239,7 @@ export function parseBackup(json: string): ParsedBackup {
       format: envelope.format,
       version: BACKUP_VERSION,
       schemaVersion: BACKUP_SCHEMA_VERSION,
-      databaseVersion: DATABASE_VERSION,
+      databaseVersion: DOMAIN_DATABASE_VERSION,
       ...(envelope.appVersion !== undefined ? { appVersion: envelope.appVersion } : {}),
       exportedAt: envelope.exportedAt,
       data: validated,
@@ -291,11 +292,11 @@ export function inspectBackup(json: string): BackupInspection {
 }
 
 export async function exportJSON(db: PlannerDatabase): Promise<string> {
-  const payload = await db.transaction('r', db.tables, async () => ({
+  const payload = await db.transaction('r', db.domainTables, async () => ({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     schemaVersion: BACKUP_SCHEMA_VERSION,
-    databaseVersion: DATABASE_VERSION,
+    databaseVersion: DOMAIN_DATABASE_VERSION,
     appVersion: APP_VERSION,
     exportedAt: now(),
     data: validateDataset(await readDataset(db)),
@@ -304,7 +305,7 @@ export async function exportJSON(db: PlannerDatabase): Promise<string> {
 }
 
 export async function readRestoreContext(db: PlannerDatabase): Promise<RestoreContext> {
-  return db.transaction('r', db.tables, async () => {
+  return db.transaction('r', db.domainTables, async () => {
     const dataset = validateDataset(await readDataset(db))
     return {
       expectedRevision: formatRestoreRevision(db.name, dataset),
@@ -337,17 +338,67 @@ export async function restoreJSON(
           const current = await readDataset(db)
           assertMatchingRevision(db.name, current, options.expectedRevision)
         }
+        const beforeKeys = new Map<string, { table: TableName; id: string }>()
         for (const name of tableNames) {
-          await db.entity(name).clear()
-          if (backup.data[name].length > 0) {
-            await db.entity(name).bulkAdd(backup.data[name])
+          const existingIds = await db.entity(name).toCollection().primaryKeys()
+          for (const rawId of existingIds) {
+            const key = makeSyncKey(name, rawId)
+            beforeKeys.set(key, { table: name, id: makeSyncId(name, rawId) })
           }
         }
+        const existingSyncByKey = new Map<string, SyncRow>(
+          (await db.syncRows.toArray()).map(row => [row.key, row]),
+        )
+
+        await runWithoutTracking(async () => {
+          for (const name of tableNames) {
+            await db.entity(name).clear()
+            if (backup.data[name].length > 0) {
+              await db.entity(name).bulkAdd(backup.data[name])
+            }
+          }
+        })
         validateDataset(await readDataset(db))
+
+        const syncTimestamp = Date.now()
+        const restoredKeys = new Set<string>()
+        const nextSyncRows: SyncRow[] = []
+        for (const name of tableNames) {
+          for (const row of backup.data[name]) {
+            const key = makeSyncKey(name, row.id)
+            const id = makeSyncId(name, row.id)
+            restoredKeys.add(key)
+            nextSyncRows.push({
+              key,
+              table: name,
+              id,
+              modifiedAt: syncTimestamp,
+              dirty: true,
+              deleted: false,
+              baseServerVersion: existingSyncByKey.get(key)?.baseServerVersion ?? null,
+            })
+          }
+        }
+        for (const [key, entry] of beforeKeys) {
+          if (restoredKeys.has(key)) continue
+          nextSyncRows.push({
+            key,
+            table: entry.table,
+            id: entry.id,
+            modifiedAt: syncTimestamp,
+            dirty: true,
+            deleted: true,
+            baseServerVersion: existingSyncByKey.get(key)?.baseServerVersion ?? null,
+          })
+        }
+        if (nextSyncRows.length > 0) {
+          await db.syncRows.bulkPut(nextSyncRows)
+        }
       })
       // Increment epoch only after IndexedDB transaction has committed.
       recordDbRestore(db.name, getDbClientId(db))
       syncDbSessionEpoch(db)
+      notifySyncDirty(db.name)
     })
     return backup
   } catch (error) {

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { AssistantScreen } from './assistant/AssistantScreen'
+import { useAuth } from './auth/AuthProvider'
+import { SignInGate } from './auth/SignInGate'
 import { DayView } from './DayView'
 import { headerDateLabel, Temporal } from './calendar'
 import { fullMonthName } from './month/monthScroll'
@@ -6,6 +9,8 @@ import { DsBottomSheet, DsButton, DsIcon, DsIconButton } from './ds/components'
 import type { DsIconName } from './ds/components'
 import { useLongPressAction } from './ds/useLongPressAction'
 import { DataPanel } from './ui/DataPanel'
+import { FirstSignInSheet } from './ui/FirstSignInSheet'
+import { SyncIndicator } from './ui/SyncIndicator'
 import { useAppSettings, useDatabase } from './data/queries'
 import { database } from './data/client'
 import { subscribeDbLifecycle } from './data/coordination'
@@ -53,7 +58,16 @@ function HeaderBackButton({ action }: { action: HeaderBackAction }) {
 
 export function App() {
   const locale = useLocale()
+  const auth = useAuth()
+  const [assistantOpen, setAssistantOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.location.hash === '#/assistant',
+  )
   const [activeId, setActiveId] = useState<TabId>(() => {
+    if (typeof window !== 'undefined') {
+      const hashTab = window.location.hash.replace(/^#\/?/, '')
+      const matched = tabs.find(tab => tab.id === hashTab)
+      if (matched) return matched.id
+    }
     const savedId = loadNavState().activeTab
     return tabs.find(tab => tab.id === savedId)?.id ?? 'day'
   })
@@ -245,6 +259,18 @@ export function App() {
     storage?.ok && !schemaConflictMessage && backupReminder.isOverdue && !backupBannerDismissed,
   )
 
+  if (auth.accessDenied || (!auth.loading && !auth.user && !auth.localMode)) {
+    return <SignInGate />
+  }
+
+  if (auth.loading && !auth.localMode) {
+    return (
+      <div className="auth-gate-screen" role="status" aria-label={t('common.loading', undefined, locale)}>
+        <p className="ds-t-meta">{t('common.loading', undefined, locale)}</p>
+      </div>
+    )
+  }
+
   return (
     <div ref={appShellRef} className="app-shell">
       <header className="app-header">
@@ -277,14 +303,27 @@ export function App() {
             </>
           )}
         </div>
-        <DsIconButton
-          variant="ghost"
-          aria-label={t('header.settingsAndData', undefined, locale)}
-          aria-haspopup="dialog"
-          onClick={() => setDataOpen(true)}
-        >
-          <DsIcon name="gear" size={20} />
-        </DsIconButton>
+        <div className="app-header-actions">
+          <SyncIndicator onOpenSettings={() => setDataOpen(true)} />
+          <DsIconButton
+            variant="ghost"
+            aria-label={t('header.openAssistant', undefined, locale)}
+            onClick={() => {
+              setAssistantOpen(true)
+              if (typeof window !== 'undefined') window.location.hash = '#/assistant'
+            }}
+          >
+            <DsIcon name="assistant" size={20} />
+          </DsIconButton>
+          <DsIconButton
+            variant="ghost"
+            aria-label={t('header.settingsAndData', undefined, locale)}
+            aria-haspopup="dialog"
+            onClick={() => setDataOpen(true)}
+          >
+            <DsIcon name="gear" size={20} />
+          </DsIconButton>
+        </div>
       </header>
       {showBackupBanner && (
         <aside className="backup-reminder-banner" aria-live="polite">
@@ -432,6 +471,7 @@ export function App() {
                 setMountedTabs(prev => (prev[tab.id] ? prev : { ...prev, [tab.id]: true }))
                 setActiveId(tab.id)
                 saveNavPatch({ activeTab: tab.id })
+                if (typeof window !== 'undefined') window.location.hash = `#/${tab.id}`
               }}
             >
               <DsIcon name={tab.id} />
@@ -441,8 +481,29 @@ export function App() {
         </nav>
       </div>
       <DsBottomSheet open={dataOpen} title={t('header.dataSheetTitle', undefined, locale)} onClose={() => setDataOpen(false)}>
-        <DataPanel onBackupExported={() => setBackupReminderTick(tick => tick + 1)} />
+        <DataPanel
+          onBackupExported={() => setBackupReminderTick(tick => tick + 1)}
+          onOpenAssistant={() => {
+            setDataOpen(false)
+            setAssistantOpen(true)
+            if (typeof window !== 'undefined') window.location.hash = '#/assistant'
+          }}
+        />
       </DsBottomSheet>
+      <AssistantScreen
+        open={assistantOpen}
+        timeZone={timeZone}
+        onClose={() => {
+          setAssistantOpen(false)
+          if (typeof window !== 'undefined') window.location.hash = `#/${active.id}`
+        }}
+        onOpenSettings={() => {
+          setAssistantOpen(false)
+          setDataOpen(true)
+          if (typeof window !== 'undefined') window.location.hash = `#/${active.id}`
+        }}
+      />
+      <FirstSignInSheet />
       {diagEnabled && <DiagOverlay activeViewKey={`${active.id}:${dayMode}`} />}
     </div>
   )

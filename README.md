@@ -90,7 +90,7 @@ See [docs/screenshots/README.md](docs/screenshots/README.md) for screenshot capt
 
 ## Getting started
 
-Requirements: **Node.js 22**.
+Requirements: **Node.js 24.12+** (tested on **Node.js 26 LTS**).
 
 ```bash
 npm install

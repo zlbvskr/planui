@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import {
@@ -9,6 +9,7 @@ import {
   listThreads,
   renameThread,
 } from '../data/assistant'
+import { listThreadAttachmentPreviews } from '../data/assistant-media'
 import { database } from '../data/client'
 import { usePlannerCommands } from '../data/queries'
 import {
@@ -19,7 +20,20 @@ import {
   DsIconButton,
 } from '../ds/components'
 import { t, useLocale } from '../i18n'
+import {
+  AttachmentLightbox,
+  ComposerAttachmentsTray,
+  MessageAttachmentsList,
+  type LightboxImageState,
+} from './AssistantAttachments'
+import {
+  ASSISTANT_FILE_INPUT_ACCEPT,
+  prepareFilesForAssistant,
+  toMessageAttachment,
+  type PreparedAttachment,
+} from './attachments'
 import { runAssistantTurn, scheduleIdleSummarization } from './gemini'
+import { MAX_ATTACHMENTS_PER_MESSAGE } from './limits'
 import { applyPendingPlan, type PendingPlan } from './plan-executor'
 import {
   getLastActiveThreadId,
@@ -51,6 +65,10 @@ export function AssistantScreen({
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [composerText, setComposerText] = useState('')
+  const [pendingAttachments, setPendingAttachments] = useState<PreparedAttachment[]>([])
+  const [lightboxImage, setLightboxImage] = useState<LightboxImageState | null>(null)
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+  const [previewRevision, setPreviewRevision] = useState(0)
   const [sending, setSending] = useState(false)
   const [applyingPlan, setApplyingPlan] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -60,6 +78,8 @@ export function AssistantScreen({
   )
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const dragDepthRef = useRef(0)
 
   useEffect(() => {
     const onOnline = () => setOnline(true)
@@ -95,26 +115,108 @@ export function AssistantScreen({
     [activeThreadId],
   ) ?? []
 
+  const [mediaPreviews, setMediaPreviews] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    if (!open || !activeThreadId) {
+      setMediaPreviews({})
+      return
+    }
+    let cancelled = false
+    void listThreadAttachmentPreviews(database.name, activeThreadId).then(map => {
+      if (!cancelled) setMediaPreviews(map)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open, activeThreadId, messages.length, previewRevision])
+
   useEffect(() => {
     if (!open) return
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [open, messages.length, pendingPlan])
+  }, [open, messages.length, pendingPlan, sending])
 
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || threadsSheetOpen) return
+      if (event.key !== 'Escape' || event.defaultPrevented || threadsSheetOpen || lightboxImage) return
       event.preventDefault()
       onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, threadsSheetOpen, onClose])
+  }, [open, threadsSheetOpen, lightboxImage, onClose])
 
   if (!open) return null
 
   const needsSetup = !settings.enabled || !settings.apiKey
-  const canSend = !needsSetup && online && !sending && composerText.trim().length > 0
+  const canAttach = !needsSetup && online && !sending && pendingAttachments.length < MAX_ATTACHMENTS_PER_MESSAGE
+  const canSend =
+    !needsSetup &&
+    online &&
+    !sending &&
+    (composerText.trim().length > 0 || pendingAttachments.length > 0)
+
+  async function handleAddFiles(fileList: FileList | readonly File[] | null) {
+    if (!fileList || fileList.length === 0 || needsSetup || sending || !online) return
+    const files = Array.from(fileList)
+    const { accepted, errors } = await prepareFilesForAssistant(files, pendingAttachments, locale)
+    if (accepted.length > 0) {
+      setPendingAttachments(prev => [...prev, ...accepted])
+    }
+    if (errors.length > 0) {
+      setErrorMsg(errors.join(' '))
+    } else if (accepted.length > 0) {
+      setErrorMsg(null)
+    }
+  }
+
+  function handleRemoveAttachment(id: string) {
+    setPendingAttachments(prev => prev.filter(item => item.id !== id))
+  }
+
+  function hasDraggedFiles(event: DragEvent): boolean {
+    const types = event.dataTransfer?.types
+    return Boolean(types && Array.from(types).includes('Files'))
+  }
+
+  function handleDragEnter(event: DragEvent) {
+    if (!hasDraggedFiles(event) || needsSetup || !online || sending) return
+    event.preventDefault()
+    dragDepthRef.current += 1
+    setIsDraggingFiles(true)
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!hasDraggedFiles(event) || needsSetup || !online || sending) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    if (!isDraggingFiles) return
+    event.preventDefault()
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFiles(false)
+    }
+  }
+
+  function handleDrop(event: DragEvent) {
+    if (!hasDraggedFiles(event)) return
+    event.preventDefault()
+    dragDepthRef.current = 0
+    setIsDraggingFiles(false)
+    if (needsSetup || !online || sending) return
+    void handleAddFiles(event.dataTransfer.files)
+  }
+
+  function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = event.clipboardData?.files
+    if (!files || files.length === 0) return
+    event.preventDefault()
+    void handleAddFiles(files)
+  }
 
   async function ensureThread(): Promise<string> {
     if (activeThreadId) return activeThreadId
@@ -127,6 +229,7 @@ export function AssistantScreen({
   async function handleNewThread() {
     setErrorMsg(null)
     setPendingPlan(null)
+    setPendingAttachments([])
     const created = await createThread(database)
     setActiveThreadId(created.id)
     setLastActiveThreadId(created.id)
@@ -149,7 +252,8 @@ export function AssistantScreen({
 
   async function handleSend() {
     const text = composerText.trim()
-    if (!text || sending || needsSetup || !online) return
+    const attachmentsToSend = pendingAttachments
+    if ((!text && attachmentsToSend.length === 0) || sending || needsSetup || !online) return
 
     setSending(true)
     setErrorMsg(null)
@@ -157,14 +261,42 @@ export function AssistantScreen({
 
     try {
       const threadId = await ensureThread()
-      await appendMessage(database, { threadId, role: 'user', text })
+      const attachmentMeta = attachmentsToSend.map(toMessageAttachment)
+      const attachmentPreviews = attachmentsToSend
+        .filter((item): item is PreparedAttachment & { previewDataUrl: string } => Boolean(item.previewDataUrl))
+        .map(item => ({
+          id: item.id,
+          mimeType: item.mimeType,
+          previewDataUrl: item.previewDataUrl,
+        }))
+
+      const savedUserMsg = await appendMessage(database, {
+        threadId,
+        role: 'user',
+        text,
+        ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}),
+        ...(attachmentPreviews.length > 0 ? { attachmentPreviews } : {}),
+      })
+      if (attachmentPreviews.length > 0) {
+        setMediaPreviews(prev => {
+          const next = { ...prev }
+          for (const entry of attachmentPreviews) {
+            next[entry.id] = entry.previewDataUrl
+          }
+          return next
+        })
+        setPreviewRevision(prev => prev + 1)
+      }
       setComposerText('')
+      setPendingAttachments([])
 
       const today = Temporal.Now.plainDateISO(timeZone).toString()
       const result = await runAssistantTurn({
         db: database,
         threadId,
         userText: text,
+        userMessageId: savedUserMsg.id,
+        attachments: attachmentsToSend,
         apiKey: settings.apiKey,
         model: settings.model,
         today,
@@ -233,6 +365,10 @@ export function AssistantScreen({
       role={docked ? 'region' : 'dialog'}
       aria-modal={docked ? undefined : true}
       aria-label={t('assistant.title', undefined, locale)}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
       <header className="assistant-header">
         <DsIconButton
@@ -299,19 +435,43 @@ export function AssistantScreen({
           />
         ) : (
           <div className="assistant-messages-list">
-            {messages.map(msg => (
-              <div
-                key={msg.id}
-                className={`assistant-bubble-row ${msg.role === 'user' ? 'assistant-bubble-row-user' : 'assistant-bubble-row-model'}`}
-              >
-                <div className={`assistant-bubble ${msg.role === 'user' ? 'assistant-bubble-user' : 'assistant-bubble-model'}`}>
-                  <p className="ds-t-body assistant-bubble-text">{msg.text}</p>
-                  {msg.planSummary && (
-                    <p className="ds-t-tertiary assistant-plan-summary-chip">{msg.planSummary}</p>
-                  )}
+            {messages.map(msg => {
+              const isUser = msg.role === 'user'
+              const hasAttachments = Boolean(msg.attachments && msg.attachments.length > 0)
+              return (
+                <div
+                  key={msg.id}
+                  className={`assistant-bubble-row ${isUser ? 'assistant-bubble-row-user' : 'assistant-bubble-row-model'}`}
+                >
+                  <div className={`assistant-bubble ${isUser ? 'assistant-bubble-user' : 'assistant-bubble-model'}`}>
+                    {hasAttachments && (
+                      <MessageAttachmentsList
+                        attachments={msg.attachments!}
+                        previewsById={mediaPreviews}
+                        isUser={isUser}
+                        locale={locale}
+                        onPreviewImage={setLightboxImage}
+                      />
+                    )}
+                    {msg.text.trim().length > 0 && (
+                      <p className={`ds-t-body assistant-bubble-text ${hasAttachments ? 'assistant-bubble-text-after-media' : ''}`}>
+                        {msg.text}
+                      </p>
+                    )}
+                    {msg.planSummary && (
+                      <p className="ds-t-tertiary assistant-plan-summary-chip">{msg.planSummary}</p>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+            {sending && (
+              <div className="assistant-bubble-row assistant-bubble-row-model" role="status" aria-live="polite">
+                <div className="assistant-bubble assistant-bubble-model assistant-bubble-thinking">
+                  <span className="ds-t-meta">{t('assistant.sending', undefined, locale)}</span>
                 </div>
               </div>
-            ))}
+            )}
           </div>
         )}
 
@@ -368,30 +528,81 @@ export function AssistantScreen({
           void handleSend()
         }}
       >
-        <textarea
-          className="ds-input assistant-composer-input"
-          rows={1}
-          value={composerText}
-          placeholder={t('assistant.composerPlaceholder', undefined, locale)}
-          disabled={needsSetup || sending || !online}
-          onChange={e => setComposerText(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              void handleSend()
-            }
-          }}
+        <ComposerAttachmentsTray
+          attachments={pendingAttachments}
+          disabled={sending}
+          locale={locale}
+          onRemove={handleRemoveAttachment}
+          onPreviewImage={setLightboxImage}
         />
-        <DsButton
-          type="submit"
-          variant="circle-primary"
-          className="assistant-send-btn"
-          aria-label={sending ? t('assistant.sending', undefined, locale) : t('assistant.send', undefined, locale)}
-          disabled={!canSend}
-        >
-          <DsIcon name="send" size={18} />
-        </DsButton>
+        <div className="assistant-composer-row">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept={ASSISTANT_FILE_INPUT_ACCEPT}
+            className="assistant-file-input"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={e => {
+              const files = e.target.files
+              void handleAddFiles(files)
+              e.target.value = ''
+            }}
+          />
+          <DsIconButton
+            variant="subtle"
+            className="assistant-attach-btn"
+            aria-label={t('assistant.attachFiles', undefined, locale)}
+            disabled={!canAttach}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <DsIcon name="paperclip" size={18} />
+          </DsIconButton>
+          <textarea
+            className="ds-input assistant-composer-input"
+            rows={1}
+            value={composerText}
+            placeholder={t('assistant.composerPlaceholder', undefined, locale)}
+            disabled={needsSetup || sending || !online}
+            onChange={e => setComposerText(e.target.value)}
+            onPaste={handleComposerPaste}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                void handleSend()
+              }
+            }}
+          />
+          <DsButton
+            type="submit"
+            variant="circle-primary"
+            className="assistant-send-btn"
+            aria-label={sending ? t('assistant.sending', undefined, locale) : t('assistant.send', undefined, locale)}
+            disabled={!canSend}
+          >
+            <DsIcon name="send" size={18} />
+          </DsButton>
+        </div>
       </form>
+
+      {isDraggingFiles && (
+        <div className="assistant-dropzone-overlay" role="status" aria-live="polite">
+          <div className="assistant-dropzone-card">
+            <DsIcon name="paperclip" size={26} />
+            <p className="ds-t-card">{t('assistant.dropHint', undefined, locale)}</p>
+            <p className="ds-t-tertiary">
+              {t('assistant.dropSubhint', { max: MAX_ATTACHMENTS_PER_MESSAGE }, locale)}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <AttachmentLightbox
+        image={lightboxImage}
+        locale={locale}
+        onClose={() => setLightboxImage(null)}
+      />
 
       <DsBottomSheet
         open={threadsSheetOpen}

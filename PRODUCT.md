@@ -8,7 +8,7 @@ Personal mission-driven daily, project, and strategic life planner designed as a
 web
 
 ## Target Users & Context
-- Single-owner personal productivity system synchronized across Android/iOS PWA (`390×844` portrait) and desktop browsers (`1440×900`+ widescreen).
+- Personal productivity system synchronized across Android/iOS PWA (`390×844` portrait) and desktop browsers (`1440×900`+ widescreen).
 - Bilingual interface supporting Ukrainian (`uk`, primary) and English (`en`), with offline-first Dexie storage and optional Google/Firestore cloud sync.
 - Used throughout the day in short tactical sessions (checking scheduled blocks, finishing ready tasks, moving shift schedules) and longer weekly/monthly strategic reviews (balancing life spheres, progressing project dependency graphs, curating wishlists).
 

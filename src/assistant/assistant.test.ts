@@ -1,22 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
-import type { GenerateContentResponse } from '@google/genai'
-import { evaluateAuthUser, isOwnerEmail, OWNER_EMAIL } from '../config/access'
+import type { Content, GenerateContentParameters, GenerateContentResponse } from '@google/genai'
+import { evaluateAuthUser } from '../config/access'
 import { PlannerCommands } from '../data/commands'
 import { PlannerDatabase } from '../data/database'
 import { readDataset } from '../data/repository'
 import {
   appendMessage,
   createThread,
+  deleteThread,
   getThread,
   listMemoryNotes,
   listThreadMessages,
 } from '../data/assistant'
+import { listThreadAttachmentPreviews } from '../data/assistant-media'
+import {
+  buildAttachmentParts,
+  formatAttachmentSize,
+  prepareFilesForAssistant,
+  resolveAttachmentType,
+  summarizeAttachmentsForTitle,
+  toMessageAttachment,
+} from './attachments'
 import { applyPendingPlan, buildPendingPlan } from './plan-executor'
 import { buildCachedProfile, buildProfile, resetProfileCacheForTests } from './profile'
-import { summarizeThreadIfNeeded } from './gemini'
-import { PROFILE_MAX_CHARS, THREAD_SUMMARY_MAX_CHARS } from './limits'
+import { runAssistantTurn, summarizeThreadIfNeeded } from './gemini'
+import { MAX_ATTACHMENTS_PER_MESSAGE, PROFILE_MAX_CHARS, THREAD_SUMMARY_MAX_CHARS } from './limits'
 
 let dbSeq = 0
 function createTestDb(): { db: PlannerDatabase; commands: PlannerCommands } {
@@ -30,16 +40,12 @@ async function destroyTestDb(db: PlannerDatabase): Promise<void> {
   await db.delete()
 }
 
-test('client owner-gate allows owner case-insensitively and rejects others', () => {
-  assert.equal(OWNER_EMAIL, 'rzaliubovskyi@ukr.net')
-  assert.equal(isOwnerEmail('rzaliubovskyi@ukr.net'), true)
-  assert.equal(isOwnerEmail('  RzAliubovskyi@UKR.NET '), true)
-  assert.equal(isOwnerEmail('other@gmail.com'), false)
-  assert.equal(isOwnerEmail(null), false)
-
+test('client auth gate allows any signed-in user regardless of email', () => {
   assert.equal(evaluateAuthUser(null), 'signed-out')
-  assert.equal(evaluateAuthUser({ email: 'RzAliubovskyi@ukr.net' }), 'owner')
-  assert.equal(evaluateAuthUser({ email: 'intruder@example.com' }), 'denied')
+  assert.equal(evaluateAuthUser(undefined), 'signed-out')
+  assert.equal(evaluateAuthUser({ uid: 'u1', email: 'alice@gmail.com' }), 'authenticated')
+  assert.equal(evaluateAuthUser({ uid: 'u2', email: 'bob@example.org' }), 'authenticated')
+  assert.equal(evaluateAuthUser({ uid: 'u3', email: null }), 'authenticated')
 })
 
 test('buildProfile is deterministic, omits archived/completed items, caches by hash, and respects size cap', async () => {
@@ -253,6 +259,160 @@ test('Mission Architect profile and atomic mission plan execution with $saveAs a
     assert.equal((await db.entity('stages').toArray()).length, 0)
     assert.equal((await db.entity('tasks').toArray()).length, 0)
     assert.equal((await db.entity('wishes').toArray()).length, 0)
+  } finally {
+    await destroyTestDb(db)
+  }
+})
+
+test('resolveAttachmentType and prepareFilesForAssistant handle images, PDF, text files, and validation errors', async () => {
+  assert.deepEqual(resolveAttachmentType('schedule.png', 'image/png'), {
+    mimeType: 'image/png',
+    kind: 'image',
+    delivery: 'inlineData',
+  })
+  assert.deepEqual(resolveAttachmentType('report.pdf', 'application/pdf'), {
+    mimeType: 'application/pdf',
+    kind: 'file',
+    delivery: 'inlineData',
+  })
+  // Extension inference when browser supplies empty MIME type
+  assert.deepEqual(resolveAttachmentType('tasks.csv', ''), {
+    mimeType: 'text/csv',
+    kind: 'file',
+    delivery: 'text',
+  })
+  assert.deepEqual(resolveAttachmentType('notes.md', 'application/octet-stream'), {
+    mimeType: 'text/markdown',
+    kind: 'file',
+    delivery: 'text',
+  })
+  assert.equal(resolveAttachmentType('archive.zip', 'application/zip'), null)
+  assert.equal(formatAttachmentSize(512), '512 B')
+  assert.equal(formatAttachmentSize(2048), '2.0 KB')
+  assert.equal(summarizeAttachmentsForTitle([{ name: 'receipt.png' }, { name: 'notes.txt' }]), 'receipt.png +1')
+
+  const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
+  const pngFile = new File([pngBytes], 'board.png', { type: 'image/png' })
+  const csvFile = new File(['task,minutes\nBuy filter,30'], 'todo.csv', { type: '' })
+  const emptyFile = new File([], 'empty.txt', { type: 'text/plain' })
+  const zipFile = new File(['PK'], 'archive.zip', { type: 'application/zip' })
+
+  const res = await prepareFilesForAssistant([pngFile, csvFile, emptyFile, zipFile], [], 'en')
+  assert.equal(res.accepted.length, 2)
+  assert.equal(res.errors.length, 2)
+  assert.equal(res.accepted[0]!.kind, 'image')
+  assert.equal(res.accepted[0]!.delivery, 'inlineData')
+  assert.ok(res.accepted[0]!.base64Data)
+  assert.ok(res.accepted[0]!.previewDataUrl?.startsWith('data:image/png;base64,'))
+  assert.equal(res.accepted[1]!.kind, 'file')
+  assert.equal(res.accepted[1]!.delivery, 'text')
+  assert.ok(res.accepted[1]!.textContent?.includes('Buy filter,30'))
+
+  const parts = buildAttachmentParts(res.accepted)
+  assert.equal(parts.length, 3)
+  assert.equal(parts[1]!.inlineData?.mimeType, 'image/png')
+  assert.ok(parts[2]!.text?.includes('todo.csv'))
+
+  // Enforces MAX_ATTACHMENTS_PER_MESSAGE cap
+  const extraFiles = Array.from({ length: MAX_ATTACHMENTS_PER_MESSAGE }, (_, idx) =>
+    new File([`item ${idx}`], `f${idx}.txt`, { type: 'text/plain' }),
+  )
+  const capped = await prepareFilesForAssistant(extraFiles, res.accepted, 'en')
+  assert.equal(capped.accepted.length, MAX_ATTACHMENTS_PER_MESSAGE - 2)
+  assert.equal(capped.errors.length, 1)
+})
+
+test('runAssistantTurn sends multimodal parts, stores metadata without blobs, and cleans previews on thread delete', async () => {
+  const { db, commands } = createTestDb()
+  try {
+    await db.open()
+    await commands.initialize('Europe/Kyiv')
+
+    const thread = await createThread(db)
+    const imgFile = new File([new Uint8Array([137, 80, 78, 71])], 'whiteboard.png', { type: 'image/png' })
+    const txtFile = new File(['1. Call dentist\n2. Pack bag'], 'list.txt', { type: 'text/plain' })
+    const { accepted } = await prepareFilesForAssistant([imgFile, txtFile], [], 'uk')
+    assert.equal(accepted.length, 2)
+
+    const savedMsg = await appendMessage(db, {
+      threadId: thread.id,
+      role: 'user',
+      text: '',
+      attachments: accepted.map(toMessageAttachment),
+      attachmentPreviews: accepted
+        .filter((a): a is typeof a & { previewDataUrl: string } => Boolean(a.previewDataUrl))
+        .map(a => ({ id: a.id, mimeType: a.mimeType, previewDataUrl: a.previewDataUrl })),
+    })
+
+    // Thread auto-titled from attachment name when message text is empty
+    const updatedThread = await getThread(db, thread.id)
+    assert.equal(updatedThread?.title, 'whiteboard.png +1')
+
+    // Message metadata stored cleanly without base64 blobs; preview stored in separate local media DB
+    const storedMsgs = await listThreadMessages(db, thread.id)
+    assert.equal(storedMsgs.length, 1)
+    assert.equal(storedMsgs[0]!.attachments?.length, 2)
+    assert.equal('base64Data' in (storedMsgs[0]!.attachments![0] as Record<string, unknown>), false)
+    const previews = await listThreadAttachmentPreviews(db.name, thread.id)
+    assert.ok(previews[accepted[0]!.id]?.startsWith('data:image/png;base64,'))
+
+    let capturedParams: GenerateContentParameters | null = null
+    const fakeGen = async (params: GenerateContentParameters) => {
+      capturedParams = params
+      return { text: 'Проаналізував фото та список.' } as unknown as GenerateContentResponse
+    }
+
+    const turn1 = await runAssistantTurn({
+      db,
+      threadId: thread.id,
+      userText: '',
+      userMessageId: savedMsg.id,
+      attachments: accepted,
+      apiKey: 'test-key',
+      today: '2026-12-06',
+      timeZone: 'Europe/Kyiv',
+      locale: 'uk',
+      generateContent: fakeGen,
+      isOnline: () => true,
+    })
+    assert.equal(turn1.text, 'Проаналізував фото та список.')
+    assert.ok(capturedParams)
+
+    const sentContents = (capturedParams as GenerateContentParameters).contents as Content[]
+    const userTurn = sentContents[sentContents.length - 1]!
+    assert.equal(userTurn.role, 'user')
+    const inlineParts = (userTurn.parts ?? []).filter(p => Boolean(p.inlineData))
+    const textParts = (userTurn.parts ?? []).filter(p => typeof p.text === 'string')
+    assert.equal(inlineParts.length, 1)
+    assert.equal(inlineParts[0]!.inlineData?.mimeType, 'image/png')
+    assert.ok(textParts.some(p => p.text?.includes('1. Call dentist')))
+    assert.ok(textParts.some(p => p.text?.includes('Проаналізуй прикріплені файли')))
+
+    // Follow-up text turn should summarize prior attachment compactly without re-sending inlineData
+    await appendMessage(db, { threadId: thread.id, role: 'assistant', text: turn1.text })
+    const followUp = await appendMessage(db, { threadId: thread.id, role: 'user', text: 'Додай перше завдання' })
+    capturedParams = null
+    await runAssistantTurn({
+      db,
+      threadId: thread.id,
+      userText: 'Додай перше завдання',
+      userMessageId: followUp.id,
+      apiKey: 'test-key',
+      today: '2026-12-06',
+      timeZone: 'Europe/Kyiv',
+      locale: 'uk',
+      generateContent: fakeGen,
+      isOnline: () => true,
+    })
+    const followUpContents = (capturedParams as unknown as GenerateContentParameters).contents as Content[]
+    const historicalUser = followUpContents[1]!
+    assert.equal((historicalUser.parts ?? []).some(p => Boolean(p.inlineData)), false)
+    assert.ok(historicalUser.parts?.[0]?.text?.includes('whiteboard.png'))
+
+    // Deleting the thread also cleans up its local media previews
+    await deleteThread(db, thread.id)
+    const afterDeletePreviews = await listThreadAttachmentPreviews(db.name, thread.id)
+    assert.deepEqual(afterDeletePreviews, {})
   } finally {
     await destroyTestDb(db)
   }

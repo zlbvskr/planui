@@ -28,12 +28,21 @@ export const AssistantThreadSchema = z.strictObject({
   summarizedUpTo: Stamp.nullable(),
 })
 
+export const AssistantMessageAttachmentSchema = z.strictObject({
+  id: AssistantId,
+  name: z.string().min(1).max(180),
+  mimeType: z.string().min(1).max(120),
+  size: z.number().int().nonnegative().max(100 * 1024 * 1024),
+  kind: z.enum(['image', 'file']),
+})
+
 export const AssistantMessageSchema = z.strictObject({
   ...base,
   threadId: AssistantId,
   role: z.enum(['user', 'assistant']),
   text: z.string().max(8000),
   planSummary: z.string().max(500).optional(),
+  attachments: z.array(AssistantMessageAttachmentSchema).max(5).optional(),
 })
 
 export const AssistantMemorySchema = z.strictObject({
@@ -50,6 +59,7 @@ export const assistantSchemas = {
 } as const
 
 export type AssistantThread = z.output<typeof AssistantThreadSchema>
+export type AssistantMessageAttachment = z.output<typeof AssistantMessageAttachmentSchema>
 export type AssistantMessage = z.output<typeof AssistantMessageSchema>
 export type AssistantMemoryRow = z.output<typeof AssistantMemorySchema>
 export type AssistantEntities = {

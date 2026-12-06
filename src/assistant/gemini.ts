@@ -16,6 +16,11 @@ import type { PlannerDatabase } from '../data/database'
 import { readDataset } from '../data/repository'
 import { getLocale, t, type Locale } from '../i18n'
 import {
+  buildAttachmentParts,
+  formatAttachmentHistoryNote,
+  type PreparedAttachment,
+} from './attachments'
+import {
   CONTEXT_RECENT_MESSAGES,
   MAX_MODEL_CALLS_PER_TURN,
   SUMMARIZE_THRESHOLD_MESSAGES,
@@ -202,6 +207,8 @@ export async function runAssistantTurn(options: {
   db: PlannerDatabase
   threadId: string
   userText: string
+  userMessageId?: string
+  attachments?: readonly PreparedAttachment[]
   apiKey: string
   model?: string
   today: string
@@ -212,9 +219,11 @@ export async function runAssistantTurn(options: {
   retryBackoffMs?: number
   isOnline?: () => boolean
 }): Promise<AssistantTurnResult> {
-  const { db, threadId, userText, apiKey, today, timeZone } = options
+  const { db, threadId, userText, userMessageId, apiKey, today, timeZone } = options
   const locale = options.locale ?? getLocale()
   const model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL
+  const attachments = options.attachments ?? []
+  const trimmedUserText = userText.trim()
 
   const [dataset, thread, aboutMe, notes, allMessages, snapshot] = await Promise.all([
     readDataset(db),
@@ -233,7 +242,47 @@ export async function runAssistantTurn(options: {
     threadSummary: thread?.summary ?? '',
   })
 
+  const buildCurrentUserParts = (): Part[] => {
+    const parts: Part[] = [...buildAttachmentParts(attachments)]
+    if (trimmedUserText) {
+      parts.push({ text: trimmedUserText })
+    } else if (attachments.length > 0) {
+      parts.push({ text: t('assistant.defaultAttachmentPrompt', undefined, locale) })
+    }
+    return parts.length > 0 ? parts : [{ text: '' }]
+  }
+
   const recent = allMessages.slice(-CONTEXT_RECENT_MESSAGES)
+  let currentTurnIncluded = false
+  const historyContents: Content[] = recent.map((m, idx) => {
+    const isLast = idx === recent.length - 1
+    const matchesCurrent =
+      m.role === 'user' &&
+      ((userMessageId && m.id === userMessageId) ||
+        (!userMessageId && isLast && m.text === trimmedUserText))
+
+    if (matchesCurrent) {
+      currentTurnIncluded = true
+      return {
+        role: 'user' as const,
+        parts: buildCurrentUserParts(),
+      }
+    }
+
+    const segments: string[] = []
+    if (m.text.trim()) segments.push(m.text)
+    if (m.attachments && m.attachments.length > 0) {
+      segments.push(formatAttachmentHistoryNote(m.attachments))
+    }
+    if (m.planSummary) {
+      segments.push(`[Applied plan: ${m.planSummary}]`)
+    }
+    return {
+      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+      parts: [{ text: segments.join('\n') || '…' }],
+    }
+  })
+
   const contents: Content[] = [
     {
       role: 'user',
@@ -247,16 +296,12 @@ export async function runAssistantTurn(options: {
         },
       ],
     },
-    ...recent.map(m => ({
-      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-      parts: [{ text: m.planSummary ? `${m.text}\n[Applied plan: ${m.planSummary}]` : m.text }],
-    })),
+    ...historyContents,
   ]
 
-  // Append current userText if not already persisted as the last message
-  const last = recent[recent.length - 1]
-  if (!last || last.role !== 'user' || last.text !== userText.trim()) {
-    contents.push({ role: 'user', parts: [{ text: userText.trim() }] })
+  // Append current user turn if not already persisted as part of `recent`
+  if (!currentTurnIncluded) {
+    contents.push({ role: 'user', parts: buildCurrentUserParts() })
   }
 
   const collectedWrites: ProposedWriteCall[] = []
@@ -403,7 +448,11 @@ export async function summarizeThreadIfNeeded(options: {
     'Збережи лише важливі рішення, контекст планів і вподобання. Без вступних фраз.',
     thread.summary ? `Попередній підсумок:\n${thread.summary}` : '',
     'Повідомлення:',
-    ...toCondense.map(m => `${m.role === 'user' ? 'Користувач' : 'Асистент'}: ${m.text}`),
+    ...toCondense.map(m => {
+      const note = m.attachments?.length ? ` ${formatAttachmentHistoryNote(m.attachments)}` : ''
+      const body = `${m.text}${note}`.trim()
+      return `${m.role === 'user' ? 'Користувач' : 'Асистент'}: ${body}`
+    }),
   ]
     .filter(Boolean)
     .join('\n\n')

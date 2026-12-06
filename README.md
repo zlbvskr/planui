@@ -53,7 +53,7 @@
 - **True OLED Dark + Monochrome Light Bento UI**: Built around a `#000000` pure black OLED canvas, `#0D0D10` floating surfaces, hairline borders, zero nested cards, zero decorative gradients, and bundled offline **Onest Variable** typography with `tabular-nums`.
 - **3-Column Desktop Workstation & Ergonomic Mobile PWA**: Desktop scales into a persistent navigation rail, live center canvas, contextual Right Inspector Rail, and `Ctrl/⌘ + K` instant Command Palette. Mobile adapts cleanly into bottom-sheet ergonomy and Workbox offline caching.
 - **Local-First Sovereignty**: All 16 domain tables persist locally in IndexedDB (`Dexie`) with atomic multi-step Undo, portable JSON backup export/import, and a one-click **Clear Local Database** control in Settings. Works 100% offline with no account required.
-- **Owner-Locked Cloud Sync & Opt-In BYOK Gemini AI**: Optional Google Sign-In syncs to single-owner `firestore.rules`, while the docked **Gemini Assistant** uses your own API key stored exclusively in `localStorage` and requires explicit **Apply** confirmation before mutating data.
+- **Per-User Cloud Sync & Opt-In BYOK Gemini AI**: Optional Google Sign-In lets any user register and sync their own isolated `users/{uid}` namespace guarded by `firestore.rules`, while the docked **Gemini Assistant** uses your own API key stored exclusively in `localStorage` and requires explicit **Apply** confirmation before mutating data.
 - **Bilingual & DST-Safe by Design**: Instant switching between **Ukrainian** (`uk`) and **English** (`en`), `@js-temporal/polyfill` timezone/DST arithmetic for overnight shifts, and multi-currency tracking (`₴ UAH`, `$ USD`, `€ EUR`, `£ GBP`, `zł PLN`).
 
 ---
@@ -167,7 +167,7 @@
 ## Privacy, Sync, and AI
 
 - **Local-First IndexedDB Storage**: All 16 domain tables live locally in browser **IndexedDB** (`planui:db`). UI state, active theme (`theme`), and your optional Gemini API key remain strictly in browser `localStorage` and never sync to Firestore.
-- **Owner-Locked Firestore Sync**: When you sign in with Google, incremental local mutations, deletion tombstones, and assistant history sync to `users/{uid}/{table}/{id}`. Access is enforced in depth at both the client UX layer (`src/config/access.ts`) and database level (`firestore.rules`).
+- **Per-User Isolated Firestore Sync**: When you sign in with Google, incremental local mutations, deletion tombstones, and assistant history sync to your own `users/{uid}/{table}/{id}` namespace. Strict per-user isolation (`request.auth.uid == userId`) is enforced at the database level in `firestore.rules`, with no email allowlist restrictions.
 - **Opt-In BYOK Gemini Assistant**: Disabled by default. When activated with your own API key, a compact planner digest, profile notes, saved memories, and recent dialog messages go directly from your browser to the Gemini API. Structured planner mutations (`Proposed changes`) never run silently—they preview clearly and execute only after explicit **Apply** confirmation with atomic Undo.
 
 ---
@@ -183,7 +183,7 @@
 | **Validation** | Zod | `4.6.7` | Domain schemas, sync payloads, JSON backup migration |
 | **Date & Time** | `@js-temporal/polyfill` | `0.5.1` | Timezone & DST-safe scheduling and overnight shifts |
 | **Build & PWA** | Vite & `vite-plugin-pwa` | `8.4.1` / `2.0.0` | Workbox offline precaching scoped for `/planui/` |
-| **Cloud Sync (Optional)** | Firebase Auth & Firestore | `13.4.0` | Owner-only cross-device synchronization |
+| **Cloud Sync (Optional)** | Firebase Auth & Firestore | `13.4.0` | Per-user isolated cross-device synchronization |
 | **AI Assistant (Optional)** | `@google/genai` | `3.7.0` | Client-side BYOK Gemini planning & mutation previews |
 
 ---
@@ -219,16 +219,9 @@ npm run build
 npm run preview
 ```
 
-### Changing the Owner Account
-
-Single-owner access is enforced in two places:
-
-1. `firestore.rules` — update `request.auth.token.email.lower() == "..."` inside `isOwnerAccount()`.
-2. `src/config/access.ts` — update `OWNER_EMAIL`.
-
 ### Firebase Client Configuration
 
-Public Firebase client settings reside in `firebase-applet-config.json` (guarded by `firestore.rules`) and can be overridden via `VITE_FIREBASE_*` environment variables. Be sure to whitelist `zlbvskr.github.io` and `localhost` under **Firebase Console → Authentication → Settings → Authorized domains**.
+Public Firebase client settings reside in `firebase-applet-config.json` (guarded by per-user `firestore.rules`) and can be overridden via `VITE_FIREBASE_*` environment variables. Be sure to whitelist your deployment domain and `localhost` under **Firebase Console → Authentication → Settings → Authorized domains**.
 
 ---
 
@@ -244,10 +237,10 @@ Public Firebase client settings reside in `firebase-applet-config.json` (guarded
 ├── scripts/                       # Verification & test runner (scripts/test.mjs)
 ├── src/
 │   ├── assistant/                 # Docked BYOK Gemini drawer, memory, action previews
-│   ├── auth/                      # Google Sign-In state & owner gate
+│   ├── auth/                      # Google Sign-In state & auth gate
 │   ├── backup/                    # JSON backup validation & migration
 │   ├── balance/                   # Wheel of Life SVG chart, spheres & focus panels
-│   ├── config/                    # Owner access & Firebase runtime configuration
+│   ├── config/                    # Client auth evaluation & runtime configuration
 │   ├── data/                      # Dexie database, reactive hooks, commands & local reset
 │   ├── dev/                       # Dev-only demo seed (?demo=1) excluded from prod builds
 │   ├── domain/                    # Mission dependency graph, Zod schemas, integrity, money
@@ -269,7 +262,7 @@ Public Firebase client settings reside in `firebase-applet-config.json` (guarded
 ├── DESIGN.md                      # OLED Monochrome Bento visual specification
 ├── PRODUCT.md                     # Product architecture & scope specification
 ├── firebase-applet-config.json    # Firebase web app & Firestore target configuration
-├── firestore.rules                # Owner-only Firestore security rules
+├── firestore.rules                # Per-user isolated Firestore security rules
 ├── firestore.rules.test.ts        # Security rules test suite
 ├── index.html                     # Root HTML shell & zero-flash theme initialization
 ├── package.json                   # Scripts & dependencies

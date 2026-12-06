@@ -876,9 +876,6 @@ export const en: Record<TranslationKey, string> = {
 
   // Auth Gate
   'auth.welcomeSubtitle': 'Personal offline-first planner. Sign in to sync across devices, or work locally.',
-  'auth.deniedTitle': 'Access closed',
-  'auth.deniedMessage': 'Access denied. This app is private.',
-  'auth.tryAnotherAccount': 'Try another account',
   'auth.workLocally': 'Work locally (without sync)',
 
   // Assistant
@@ -891,10 +888,22 @@ export const en: Record<TranslationKey, string> = {
   'assistant.deleteThread': 'Delete thread',
   'assistant.threadNamePlaceholder': 'Thread title',
   'assistant.emptyTitle': 'Ready to help with your plans',
-  'assistant.emptyHint': 'Ask about your schedule, free slots, tasks, projects, or plan your day.',
+  'assistant.emptyHint': 'Ask about your schedule, tasks, projects, or attach an image or file to analyze.',
   'assistant.composerPlaceholder': 'Message the assistant…',
   'assistant.send': 'Send',
   'assistant.sending': 'Thinking…',
+  'assistant.attachFiles': 'Attach image or file',
+  'assistant.removeAttachment': 'Remove {name}',
+  'assistant.previewAttachment': 'Preview {name}',
+  'assistant.dropHint': 'Drop images or files here',
+  'assistant.dropSubhint': 'PNG, JPG, WebP, PDF, TXT, CSV, JSON, code — up to {max} files',
+  'assistant.attachErrorTooMany': 'Maximum {max} attachments per message.',
+  'assistant.attachErrorTooLarge': 'File “{name}” exceeds the {limit} limit.',
+  'assistant.attachErrorTotalTooLarge': 'Total attachments size exceeds the {limit} limit.',
+  'assistant.attachErrorUnsupported': 'File format for “{name}” is not supported. Supported: images, PDF, text/code files, audio, and video.',
+  'assistant.attachErrorEmpty': 'File “{name}” is empty.',
+  'assistant.attachErrorReadFailed': 'Failed to read file “{name}”.',
+  'assistant.defaultAttachmentPrompt': 'Analyze the attached files in the context of my planner.',
   'assistant.offlineNotice': 'You are offline. History is readable, sending requires a network connection.',
   'assistant.setupRequiredTitle': 'Set up AI Assistant',
   'assistant.setupRequiredBody': 'Enable the AI Assistant and enter your own Gemini API Key in Settings. Your key stays strictly on this device.',

@@ -193,6 +193,22 @@ const DS_ICON_PATHS = {
     </>
   ),
   arrowRight: <path d="M5 12h14m-5-5 5 5-5 5" />,
+  paperclip: (
+    <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+  ),
+  file: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <circle cx="8.5" cy="9.5" r="1.5" />
+      <path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L6 19" />
+    </>
+  ),
 } as const
 
 export type DsIconName = keyof typeof DS_ICON_PATHS

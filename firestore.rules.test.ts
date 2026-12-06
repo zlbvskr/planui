@@ -11,8 +11,6 @@ const DEVICE_ID_1 = 'device-alpha-1'
 
 type RuleOperation = 'get' | 'list' | 'create' | 'update' | 'delete'
 
-const OWNER = 'rzaliubovskyi@ukr.net'
-
 interface SimulatedAuth {
   uid: string
   email?: string | null
@@ -20,8 +18,8 @@ interface SimulatedAuth {
   provider?: string
 }
 
-function ownerAuth(uid: string): SimulatedAuth {
-  return { uid, email: OWNER, provider: 'google.com' }
+function userAuth(uid: string, email = `${uid}@example.com`): SimulatedAuth {
+  return { uid, email, provider: 'google.com' }
 }
 
 interface SimulatedRequest {
@@ -44,14 +42,8 @@ function evaluatePlanUiRules(req: SimulatedRequest, serverTimeMs = SERVER_TIME_M
     return 'PERMISSION_DENIED'
   }
   const [, userId, tableName, recordId] = segments
-  // Mirrors isOwnerAccount(): case-insensitive owner email + google.com provider. email_verified is NOT required.
-  if (
-    !req.auth ||
-    typeof req.auth.email !== 'string' ||
-    req.auth.email.toLowerCase() !== OWNER ||
-    req.auth.provider !== 'google.com' ||
-    req.auth.uid !== userId
-  ) {
+  // Mirrors isOwner(userId): any authenticated user can access exclusively their own /users/{uid} namespace.
+  if (!req.auth || req.auth.uid !== userId) {
     return 'PERMISSION_DENIED'
   }
   if (!tableName || !ALLOWED_TABLES.has(tableName)) {
@@ -147,15 +139,15 @@ function validTaskPayload(overrides: Record<string, unknown> = {}, dataOverrides
 }
 
 describe('firestore.rules & Dirty Dozen security invariants', () => {
-  it('compiled firestore.rules file enforces default-deny, table allowlist, and owner-only access', () => {
+  it('compiled firestore.rules file enforces default-deny, table allowlist, and per-user isolation without email lock', () => {
     const rulesText = readFileSync(resolve('firestore.rules'), 'utf8')
+    const rulesWithoutComments = rulesText.replace(/\/\/.*$/gm, '')
     assert.ok(rulesText.includes('allow read, write: if false;'))
-    // Owner-only conditions must be present.
-    assert.ok(rulesText.includes('request.auth.token.email.lower() == "rzaliubovskyi@ukr.net"'))
-    assert.ok(rulesText.includes('request.auth.token.firebase.sign_in_provider == "google.com"'))
+    assert.ok(rulesText.includes('request.auth != null'))
     assert.ok(rulesText.includes('request.auth.uid == userId'))
-    // email_verified must NOT be required (non-Google-domain accounts can report false).
-    assert.ok(!/email_verified/.test(rulesText.replace(/\/\/.*$/gm, '')), 'rules must not require email_verified')
+    // Must not hardcode an email allowlist or require email_verified.
+    assert.ok(!/request\.auth\.token\.email/.test(rulesWithoutComments), 'rules must not restrict by email')
+    assert.ok(!/email_verified/.test(rulesWithoutComments), 'rules must not require email_verified')
     for (const table of [...tableNames, 'assistantThreads', 'assistantMessages', 'assistantMemory']) {
       assert.ok(rulesText.includes(`'${table}'`), `Missing ${table} in firestore.rules`)
     }
@@ -163,10 +155,10 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
     assert.ok(rulesText.includes('allow delete: if isOwner(userId) && isAllowedTable(tableName) && isValidId(recordId);'))
   })
 
-  it('allows valid owner task and settings envelopes', () => {
+  it('allows valid task and settings envelopes for any authenticated user in their own namespace', () => {
     assert.equal(
       evaluatePlanUiRules({
-        auth: ownerAuth('userA'),
+        auth: userAuth('userA'),
         operation: 'create',
         path: `users/userA/tasks/${VALID_UUID_1}`,
         payload: validTaskPayload(),
@@ -175,7 +167,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
     )
     assert.equal(
       evaluatePlanUiRules({
-        auth: ownerAuth('userA'),
+        auth: userAuth('userA'),
         operation: 'update',
         path: 'users/userA/settings/singleton',
         payload: {
@@ -197,7 +189,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
     )
     assert.equal(
       evaluatePlanUiRules({
-        auth: ownerAuth('userA'),
+        auth: userAuth('userA'),
         operation: 'delete',
         path: `users/userA/tasks/${VALID_UUID_1}`,
       }),
@@ -205,48 +197,47 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
     )
   })
 
-  it('owner email is compared case-insensitively and email_verified is not required', () => {
-    assert.equal(
-      evaluatePlanUiRules({
-        auth: { uid: 'userA', email: 'RzAliubovskyi@UKR.net', provider: 'google.com' },
-        operation: 'create',
-        path: `users/userA/tasks/${VALID_UUID_1}`,
-        payload: validTaskPayload(),
-      }),
-      'ALLOW',
-    )
-  })
-
-  it('denies non-owner emails, missing emails and non-Google providers', () => {
-    const denied: SimulatedAuth[] = [
-      { uid: 'userA', email: 'someone@example.com', provider: 'google.com' },
-      { uid: 'userA', email: null, provider: 'google.com' },
-      { uid: 'userA', provider: 'google.com' },
-      { uid: 'userA', email: OWNER, provider: 'password' },
-      { uid: 'userA', email: OWNER },
+  it('allows any authenticated user regardless of email domain while strictly isolating tenants', () => {
+    const accounts: SimulatedAuth[] = [
+      { uid: 'userA', email: 'alice@gmail.com', provider: 'google.com' },
+      { uid: 'userB', email: 'bob@custom-domain.org', provider: 'google.com' },
+      { uid: 'userC', email: null, provider: 'google.com' },
+      { uid: 'userD', email: 'dana@example.com', provider: 'password' },
     ]
-    for (const auth of denied) {
+    for (const auth of accounts) {
       assert.equal(
         evaluatePlanUiRules({
           auth,
           operation: 'create',
-          path: `users/userA/tasks/${VALID_UUID_1}`,
+          path: `users/${auth.uid}/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload(),
         }),
-        'PERMISSION_DENIED',
+        'ALLOW',
       )
       assert.equal(
-        evaluatePlanUiRules({ auth, operation: 'list', path: 'users/userA/tasks' }),
+        evaluatePlanUiRules({
+          auth,
+          operation: 'list',
+          path: `users/${auth.uid}/tasks`,
+        }),
+        'ALLOW',
+      )
+      assert.equal(
+        evaluatePlanUiRules({
+          auth,
+          operation: 'list',
+          path: 'users/otherUser/tasks',
+        }),
         'PERMISSION_DENIED',
       )
     }
   })
 
-  it('allows owner access to assistant tables under the same envelope rules', () => {
+  it('allows authenticated user access to assistant tables under the same envelope rules', () => {
     for (const table of ['assistantThreads', 'assistantMessages', 'assistantMemory']) {
       assert.equal(
         evaluatePlanUiRules({
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/${table}/${VALID_UUID_1}`,
           payload: validTaskPayload(),
@@ -262,25 +253,24 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '1. Cross-user write spoofing',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userB/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload(),
         },
       },
       {
-        name: '2. Unverified email bypass',
+        name: '2. Cross-user read/list snooping',
         req: {
-          auth: { uid: 'userA', email: 'intruder@example.com', provider: 'google.com' },
-          operation: 'create',
-          path: `users/userA/tasks/${VALID_UUID_1}`,
-          payload: validTaskPayload(),
+          auth: userAuth('userA'),
+          operation: 'list',
+          path: 'users/userB/tasks',
         },
       },
       {
         name: '3. Unallowed collection path',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/admins/${VALID_UUID_1}`,
           payload: validTaskPayload(),
@@ -289,7 +279,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '4. Shadow/ghost field injection',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload({ isAdmin: true }),
@@ -298,7 +288,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '5. Client-forged serverUpdatedAt',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload({ serverUpdatedAt: SERVER_TIME_MS }),
@@ -307,7 +297,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '6. Clock skew overflow (+1 hour > +5m cap)',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'update',
           path: `users/userA/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload({ clientModifiedAt: SERVER_TIME_MS + 3_600_000 }),
@@ -316,7 +306,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '7. Resource/ID poisoning (>128 chars or invalid chars)',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/tasks/${'x'.repeat(129)}`,
           payload: validTaskPayload({ deviceId: '../bad' }),
@@ -325,7 +315,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '8. Record ID mismatch between path and data.id',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload({}, { id: VALID_UUID_2 }),
@@ -334,7 +324,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '9. Settings singleton bypass / theme leakage',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'update',
           path: 'users/userA/settings/singleton',
           payload: {
@@ -357,7 +347,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '10. Settings singleton deletion attempt',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'update',
           path: 'users/userA/settings/singleton',
           payload: {
@@ -372,7 +362,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '11. Non-null data on tombstone',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'update',
           path: `users/userA/tasks/${VALID_UUID_1}`,
           payload: validTaskPayload({ deleted: true }),
@@ -381,7 +371,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       {
         name: '12. Cross-user hard delete attempt',
         req: {
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'delete',
           path: `users/userB/tasks/${VALID_UUID_1}`,
         },
@@ -538,7 +528,7 @@ describe('firestore.rules & Dirty Dozen security invariants', () => {
       assert.ok(Object.keys(item.data).length <= 32, `${item.table} exceeded 32 keys`)
       assert.equal(
         evaluatePlanUiRules({
-          auth: ownerAuth('userA'),
+          auth: userAuth('userA'),
           operation: 'create',
           path: `users/userA/${item.table}/${VALID_UUID_1}`,
           payload: validTaskPayload({}, item.data),

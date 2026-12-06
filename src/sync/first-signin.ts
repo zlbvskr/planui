@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
-import { onAuthStateChanged, signOut, type Auth, type User } from 'firebase/auth'
-import { isOwnerEmail } from '../config/access'
+import { onAuthStateChanged, type Auth, type User } from 'firebase/auth'
 import {
   assistantSchemas,
   ASSISTANT_TABLE_NAMES,
@@ -787,11 +786,6 @@ export function bindAuthSync(
   }
 
   const unsubAuth = onAuthStateChanged(auth, user => {
-    if (user && !isOwnerEmail(user.email)) {
-      void coordinator.onAuthUserChanged(null)
-      void signOut(auth).catch(() => undefined)
-      return
-    }
     void coordinator.onAuthUserChanged(user)
   })
 

@@ -524,7 +524,7 @@ export function App() {
     return { navItems, folderLinks, paletteEntries }
   }, [liveMeta, timeZone, locale, resolvedTheme, openTab, applyRoute, handleToggleTheme, openFolderInProjects, openTaskById])
 
-  if (auth.accessDenied || (!auth.loading && !auth.user && !auth.localMode)) {
+  if (!auth.loading && !auth.user && !auth.localMode) {
     return <SignInGate />
   }
 

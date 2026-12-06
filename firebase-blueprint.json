@@ -103,6 +103,18 @@
     "/users/{userId}/settings/{recordId}": {
       "schema": { "$ref": "#/entities/SyncEnvelope" },
       "description": "Singleton user settings document (recordId = singleton, device-local theme excluded)."
+    },
+    "/users/{userId}/assistantThreads/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "AI assistant conversation threads synced per user."
+    },
+    "/users/{userId}/assistantMessages/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "AI assistant messages synced per user."
+    },
+    "/users/{userId}/assistantMemory/{recordId}": {
+      "schema": { "$ref": "#/entities/SyncEnvelope" },
+      "description": "AI assistant memory notes synced per user."
     }
   }
 }

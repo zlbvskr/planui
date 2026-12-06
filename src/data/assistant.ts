@@ -1,13 +1,20 @@
 import {
   ABOUT_ME_MAX_CHARS,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MEMORY_NOTE_MAX_CHARS,
   MEMORY_NOTES_MAX,
   MESSAGE_MAX_CHARS,
   THREAD_SUMMARY_MAX_CHARS,
   THREAD_TITLE_MAX_CHARS,
 } from '../assistant/limits'
+import { summarizeAttachmentsForTitle } from '../assistant/attachments'
 import { setLastActiveThreadId } from '../assistant/settings'
 import { now } from '../time/intervals'
+import {
+  clearDbAttachmentPreviews,
+  deleteThreadAttachmentPreviews,
+  saveAttachmentPreviews,
+} from './assistant-media'
 import {
   ASSISTANT_ABOUT_ME_ID,
   ASSISTANT_TABLE_NAMES,
@@ -16,6 +23,7 @@ import {
   AssistantThreadSchema,
   type AssistantMemoryRow,
   type AssistantMessage,
+  type AssistantMessageAttachment,
   type AssistantThread,
 } from './assistant-schema'
 import type { PlannerDatabase } from './database'
@@ -71,6 +79,7 @@ export async function deleteThread(db: PlannerDatabase, id: string): Promise<voi
     }
     await db.assistantThreads.delete(id)
   })
+  await deleteThreadAttachmentPreviews(db.name, id)
 }
 
 export async function updateThreadSummary(
@@ -105,17 +114,24 @@ export async function appendMessage(
     role: 'user' | 'assistant'
     text: string
     planSummary?: string
+    attachments?: readonly AssistantMessageAttachment[]
+    attachmentPreviews?: readonly { id: string; mimeType: string; previewDataUrl: string }[]
   },
 ): Promise<AssistantMessage> {
   const stamp = now()
   const cleanText = input.text.trim().slice(0, MESSAGE_MAX_CHARS)
   const cleanPlanSummary = input.planSummary?.trim().slice(0, 500)
+  const cleanAttachments =
+    input.attachments && input.attachments.length > 0
+      ? input.attachments.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)
+      : undefined
   const message = AssistantMessageSchema.parse({
     id: crypto.randomUUID(),
     threadId: input.threadId,
     role: input.role,
     text: cleanText,
     ...(cleanPlanSummary ? { planSummary: cleanPlanSummary } : {}),
+    ...(cleanAttachments ? { attachments: cleanAttachments } : {}),
     createdAt: stamp,
     updatedAt: stamp,
     schemaVersion: 1,
@@ -125,9 +141,14 @@ export async function appendMessage(
     await db.assistantMessages.add(message)
     const thread = await db.assistantThreads.get(input.threadId)
     if (thread) {
+      const autoTitleSource = cleanText
+        ? cleanText.replace(/\s+/g, ' ').slice(0, 48)
+        : cleanAttachments
+          ? summarizeAttachmentsForTitle(cleanAttachments)
+          : ''
       const autoTitle =
-        !thread.title.trim() && input.role === 'user'
-          ? cleanText.replace(/\s+/g, ' ').slice(0, 48)
+        !thread.title.trim() && input.role === 'user' && autoTitleSource
+          ? autoTitleSource
           : thread.title
       const updatedThread = AssistantThreadSchema.parse({
         ...thread,
@@ -138,6 +159,10 @@ export async function appendMessage(
       await db.assistantThreads.put(updatedThread)
     }
   })
+
+  if (input.attachmentPreviews && input.attachmentPreviews.length > 0) {
+    await saveAttachmentPreviews(db.name, input.threadId, message.id, input.attachmentPreviews, stamp)
+  }
 
   return message
 }
@@ -319,5 +344,6 @@ export async function wipeAllAssistantData(
       }
     },
   )
+  await clearDbAttachmentPreviews(db.name)
   setLastActiveThreadId(null)
 }

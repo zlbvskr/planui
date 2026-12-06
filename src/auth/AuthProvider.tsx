@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -25,8 +24,6 @@ const LOCAL_MODE_KEY = 'planui:auth.localMode.v1'
 export interface AuthContextValue {
   user: User | null
   loading: boolean
-  accessDenied: boolean
-  deniedEmail: string | null
   localMode: boolean
   authError: string | null
   signIn: () => Promise<void>
@@ -41,14 +38,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const isDevDemo = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
   const [user, setUser] = useState<User | null>(() => {
     const current = firebaseAuth.currentUser
-    return evaluateAuthUser(current) === 'owner' ? current : null
+    return evaluateAuthUser(current) === 'authenticated' ? current : null
   })
   const [loading, setLoading] = useState<boolean>(() => !isDevDemo && firebaseAuth.currentUser === null)
-  const [accessDenied, setAccessDenied] = useState(false)
-  const [deniedEmail, setDeniedEmail] = useState<string | null>(null)
   const [localMode, setLocalMode] = useState<boolean>(() => isDevDemo || readLocalItem(LOCAL_MODE_KEY) === '1')
   const [authError, setAuthError] = useState<string | null>(null)
-  const rejectingNonOwnerRef = useRef(false)
 
   useEffect(() => {
     const coordinator = getFirstSignInCoordinator()
@@ -70,23 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubAuth = onAuthStateChanged(firebaseAuth, nextUser => {
       const decision = evaluateAuthUser(nextUser)
 
-      if (decision === 'denied' && nextUser) {
-        rejectingNonOwnerRef.current = true
-        setUser(null)
-        setAccessDenied(true)
-        setDeniedEmail(nextUser.email ?? null)
-        setAuthError(null)
-        setLoading(false)
-        void coordinator.onAuthUserChanged(null)
-        void firebaseSignOut(firebaseAuth).catch(() => undefined)
-        return
-      }
-
-      if (decision === 'owner' && nextUser) {
-        rejectingNonOwnerRef.current = false
+      if (decision === 'authenticated' && nextUser) {
         setUser(nextUser)
-        setAccessDenied(false)
-        setDeniedEmail(null)
         setAuthError(null)
         setLocalMode(false)
         removeLocalItem(LOCAL_MODE_KEY)
@@ -98,9 +77,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Signed out
       setUser(null)
       setLoading(false)
-      if (rejectingNonOwnerRef.current) {
-        rejectingNonOwnerRef.current = false
-      }
       void coordinator.onAuthUserChanged(null)
     })
 
@@ -127,8 +103,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null)
-    setAccessDenied(false)
-    setDeniedEmail(null)
     setLocalMode(true)
     writeLocalItem(LOCAL_MODE_KEY, '1')
     try {
@@ -139,8 +113,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const continueLocal = useCallback(() => {
-    setAccessDenied(false)
-    setDeniedEmail(null)
     setAuthError(null)
     setLocalMode(true)
     writeLocalItem(LOCAL_MODE_KEY, '1')
@@ -154,8 +126,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       loading,
-      accessDenied,
-      deniedEmail,
       localMode,
       authError,
       signIn,
@@ -163,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       continueLocal,
       clearAuthError,
     }),
-    [user, loading, accessDenied, deniedEmail, localMode, authError, signIn, signOut, continueLocal, clearAuthError],
+    [user, loading, localMode, authError, signIn, signOut, continueLocal, clearAuthError],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

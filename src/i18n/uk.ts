@@ -874,9 +874,6 @@ export const uk = {
 
   // Auth Gate
   'auth.welcomeSubtitle': 'Особистий offline-first планувальник. Увійдіть, щоб синхронізувати пристрої, або працюйте локально.',
-  'auth.deniedTitle': 'Доступ закрито',
-  'auth.deniedMessage': 'Доступ закрито. Цей застосунок приватний.',
-  'auth.tryAnotherAccount': 'Спробувати іншим акаунтом',
   'auth.workLocally': 'Працювати локально (без синхронізації)',
 
   // Assistant
@@ -889,10 +886,22 @@ export const uk = {
   'assistant.deleteThread': 'Видалити діалог',
   'assistant.threadNamePlaceholder': 'Назва діалогу',
   'assistant.emptyTitle': 'Готовий допомогти з планами',
-  'assistant.emptyHint': 'Запитайте про розклад, вільні вікна, задачі, проєкти або попросіть спланувати день.',
+  'assistant.emptyHint': 'Запитайте про розклад, задачі, проєкти або надішліть зображення чи файл для аналізу.',
   'assistant.composerPlaceholder': 'Напишіть запит асистенту…',
   'assistant.send': 'Надіслати',
   'assistant.sending': 'Думаю…',
+  'assistant.attachFiles': 'Додати зображення або файл',
+  'assistant.removeAttachment': 'Прибрати {name}',
+  'assistant.previewAttachment': 'Переглянути {name}',
+  'assistant.dropHint': 'Перетягніть зображення або файли сюди',
+  'assistant.dropSubhint': 'PNG, JPG, WebP, PDF, TXT, CSV, JSON, код — до {max} файлів',
+  'assistant.attachErrorTooMany': 'Максимум {max} вкладень в одному повідомленні.',
+  'assistant.attachErrorTooLarge': 'Файл «{name}» перевищує ліміт {limit}.',
+  'assistant.attachErrorTotalTooLarge': 'Загальний розмір вкладень перевищує ліміт {limit}.',
+  'assistant.attachErrorUnsupported': 'Формат файлу «{name}» не підтримується. Підтримуються зображення, PDF, текстові файли, код, аудіо та відео.',
+  'assistant.attachErrorEmpty': 'Файл «{name}» порожній.',
+  'assistant.attachErrorReadFailed': 'Не вдалося прочитати файл «{name}».',
+  'assistant.defaultAttachmentPrompt': 'Проаналізуй прикріплені файли в контексті мого планувальника.',
   'assistant.offlineNotice': 'Ви офлайн. Історію можна читати, а надсилання потребує мережі.',
   'assistant.setupRequiredTitle': 'Налаштуйте AI-асистента',
   'assistant.setupRequiredBody': 'Увімкніть AI-асистента та вкажіть власний Gemini API Key у Налаштуваннях. Ключ зберігається лише на цьому пристрої.',

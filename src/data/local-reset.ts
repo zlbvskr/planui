@@ -1,4 +1,5 @@
 import type { PlannerDatabase } from './database'
+import { clearDbAttachmentPreviews } from './assistant-media'
 import { getDbClientId, recordDbRestore, syncDbSessionEpoch, withDbWriteLock } from './coordination'
 import { runWithoutTracking } from './sync-tracking'
 import { removeLocalItem } from './web-storage'
@@ -39,6 +40,8 @@ export async function clearLocalDatabase(
     }
     await db.delete()
   })
+
+  await clearDbAttachmentPreviews(db.name)
 
   if (options?.clearLocalStorage !== false) {
     for (const key of LOCAL_RESET_STORAGE_KEYS) {

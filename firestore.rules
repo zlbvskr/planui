@@ -10,17 +10,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Single-owner access. To change the owner, also update AGENT_ALLOWED_EMAILS (server) and
-    // OWNER_EMAIL in src/config/access.ts. email_verified is intentionally NOT required: Firebase can
-    // report it as false for Google accounts on non-Google domains (e.g. ukr.net).
-    function isOwnerAccount() {
-      return request.auth.token.email != null
-        && request.auth.token.email.lower() == "rzaliubovskyi@ukr.net"
-        && request.auth.token.firebase.sign_in_provider == "google.com";
-    }
-
+    // Open multi-user registration with strict per-user tenant isolation.
+    // Every authenticated user can only read/write under their own /users/{uid} namespace.
+    // email_verified is intentionally not required because federated Google accounts on
+    // non-Google domains can report email_verified == false in Firebase Auth tokens.
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId && isOwnerAccount();
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function incoming() {

@@ -813,5 +813,7 @@ progress::-moz-progress-bar { background: var(--color-ink); }
   .sync-indicator-btn[data-sync-state='syncing'] { animation: none; }
   .week-days-track { transition: none; }
   .ready-closing .ready-list-scroll { transition: opacity var(--motion-reduced-fade) linear; }
+  .tab-pane,
+  .tab-pane-hidden { transform: none; transition: opacity var(--motion-reduced-fade) linear, visibility 0s linear var(--motion-reduced-fade); }
   button { transition: opacity var(--motion-reduced-fade) linear; }
 }

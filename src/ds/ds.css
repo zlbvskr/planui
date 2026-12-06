@@ -2177,11 +2177,11 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: ds-fade-in var(--motion-sheet-open) var(--motion-sheet-ease) both;
 }
 
 .ds-sheet-backdrop[data-state='opening'] {
   will-change: opacity;
+  animation: ds-fade-in var(--motion-sheet-open) var(--motion-sheet-ease) both;
 }
 
 .ds-sheet-backdrop[data-dragging='true'] {
@@ -2217,7 +2217,6 @@
   overflow: clip;
   padding: 0 0 calc(20px + env(safe-area-inset-bottom, 0px));
   transition: transform var(--motion-sheet-open) var(--motion-sheet-ease);
-  animation: ds-sheet-up var(--motion-sheet-open) var(--motion-sheet-ease) both;
 }
 
 .ds-sheet[data-has-footer='true'] {
@@ -2226,6 +2225,7 @@
 
 .ds-sheet[data-state='opening'] {
   will-change: transform;
+  animation: ds-sheet-up var(--motion-sheet-open) var(--motion-sheet-ease) both;
 }
 
 .ds-sheet[data-state='closing'] {
@@ -2635,7 +2635,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  animation: ds-undo-in var(--motion-small-open) var(--motion-small-ease) both;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity var(--dur-toast) var(--ease-out),
+    transform var(--dur-toast) var(--ease-out);
+}
+
+@starting-style {
+  .ds-undo-toast {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+  }
 }
 
 .ds-undo-toast-msg {
@@ -2644,17 +2655,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@keyframes ds-undo-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
 }
 
 /* Task Subtasks Editor (shared across Day/Ready & Projects sheets) */
@@ -2770,12 +2770,52 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
   [data-press-kind='control'][data-pressed='true'] {
     transform: none !important;
+  }
+  .ds-row-wrap[data-entering='true'],
+  .ds-filter-menu,
+  .ds-drawer-sheet[data-state='opening'],
+  .ds-sheet-backdrop[data-state='opening'],
+  .ds-sheet[data-state='opening'],
+  .ds-stack-enter-push,
+  .ds-stack-enter-pop {
+    animation-name: ds-fade-in;
+    animation-duration: var(--motion-reduced-fade);
+    animation-timing-function: linear;
+  }
+  .ds-sheet-backdrop[data-state='closing'],
+  .ds-sheet[data-state='closing'],
+  .ds-stack-exit-push,
+  .ds-stack-exit-pop {
+    animation-name: ds-fade-out;
+    animation-duration: var(--motion-reduced-fade);
+    animation-timing-function: linear;
+  }
+  .ds-row-wrap,
+  .ds-row-wrap[data-collapsing='true'],
+  .ds-row-surface,
+  .ds-row-surface[data-sliding-out='true'],
+  .ds-drawer-panel,
+  .ds-sheet,
+  .ds-undo-toast,
+  .ds-check-circle,
+  .ds-switch-thumb,
+  .ds-switch-track,
+  .ds-btn,
+  .ds-chip,
+  .ds-segment {
+    transition-duration: var(--motion-reduced-fade);
+    transition-timing-function: linear;
+  }
+  .ds-undo-toast {
+    transition-property: opacity;
+  }
+  @starting-style {
+    .ds-undo-toast {
+      transform: none;
+    }
   }
 }

@@ -265,7 +265,7 @@
   font-weight: 600;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-  transition: background-color var(--motion-score-color) var(--motion-sheet-ease), color var(--motion-score-color) var(--motion-sheet-ease);
+  transition: background-color 200ms ease, color 200ms ease;
 }
 
 .balance-score-pill-empty {

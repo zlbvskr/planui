@@ -690,6 +690,11 @@ export const en: Record<TranslationKey, string> = {
   'data.backupReminderText': 'No backup created for {ago}. Export your data to JSON.',
   'data.backupReminderExport': 'Export',
   'data.backupReminderDismiss': 'Dismiss reminder',
+  'data.clearLocalDb': 'Clear local database',
+  'data.clearLocalDbTitle': 'Clear local database?',
+  'data.clearLocalDbBody': 'All local tasks, projects, events, wishes, assistant threads, and sync cache on this device will be permanently removed. Cloud data is not deleted.',
+  'data.clearLocalDbConfirm': 'Clear database',
+  'data.clearingLocalDb': 'Clearing…',
 
   // Backup validation & errors
   'backup.tooLarge': 'Backup file is too large (maximum 20 MB).',

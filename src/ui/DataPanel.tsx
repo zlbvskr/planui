@@ -8,8 +8,10 @@ import { attempt } from '../data/errors'
 import { canShareBackupFile, downloadBackup, shareBackup } from '../data/download'
 import { commands, database } from '../data/client'
 import { DOMAIN_DATABASE_VERSION } from '../data/database'
+import { clearLocalDatabase } from '../data/local-reset'
 import { subscribeDbLifecycle, subscribeRemoteRestores } from '../data/coordination'
 import type { DbLifecycleState } from '../data/coordination'
+import { getSyncEngine } from '../sync'
 import { applySafeAppUpdate, usePwaUpdateState } from '../pwa/sw'
 import { formatStorageBytes, formatStorageHealthText, readStorageHealth } from '../pwa/storage-health'
 import type { StorageHealthStatus } from '../pwa/storage-health'
@@ -74,7 +76,8 @@ export function DataPanel({
   const status = useDatabase()
   const settings = useAppSettings(status?.ok === true)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [busyAction, setBusyAction] = useState<'export' | 'inspect' | 'restore' | null>(null)
+  const [busyAction, setBusyAction] = useState<'export' | 'inspect' | 'restore' | 'clearLocal' | null>(null)
+  const [confirmClearLocal, setConfirmClearLocal] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<LocalizedNotice | null>(null)
   const [staged, setStaged] = useState<StagedRestore | null>(null)
@@ -241,6 +244,30 @@ export function DataPanel({
     if (!result.ok) {
       setError(result.message)
     }
+  }
+
+  async function handleConfirmClearLocal() {
+    setBusyAction('clearLocal')
+    setError(null)
+    setNotice(null)
+
+    const result = await attempt(() =>
+      clearLocalDatabase(database, {
+        stopSync: async () => {
+          const engine = getSyncEngine()
+          engine.stop()
+          await engine.waitForIdle()
+        },
+      }),
+    )
+
+    if (!result.ok) {
+      setError(result.error.message)
+      setBusyAction(null)
+      return
+    }
+
+    window.location.reload()
   }
 
   const themeOptions = useMemo(
@@ -429,6 +456,52 @@ export function DataPanel({
                   </>
                 )}
               </div>
+
+              {!confirmClearLocal ? (
+                <DsButton
+                  variant="danger"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null)
+                    setNotice(null)
+                    setConfirmClearLocal(true)
+                  }}
+                >
+                  <DsIcon name="trash" size={18} />
+                  <span>{t('data.clearLocalDb', undefined, locale)}</span>
+                </DsButton>
+              ) : (
+                <DsCard
+                  className="ds-stack-2"
+                  role="alertdialog"
+                  aria-label={t('data.clearLocalDbTitle', undefined, locale)}
+                >
+                  <div className="ds-stack-1">
+                    <h4 className="ds-t-card">{t('data.clearLocalDbTitle', undefined, locale)}</h4>
+                    <p className="ds-t-meta">{t('data.clearLocalDbBody', undefined, locale)}</p>
+                  </div>
+                  <div className="ds-data-actions-grid">
+                    <DsButton
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => setConfirmClearLocal(false)}
+                    >
+                      <span>{t('common.cancel', undefined, locale)}</span>
+                    </DsButton>
+                    <DsButton
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => { void handleConfirmClearLocal() }}
+                    >
+                      <span>
+                        {busyAction === 'clearLocal'
+                          ? t('data.clearingLocalDb', undefined, locale)
+                          : t('data.clearLocalDbConfirm', undefined, locale)}
+                      </span>
+                    </DsButton>
+                  </div>
+                </DsCard>
+              )}
             </>
           )}
 

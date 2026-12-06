@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
 import { PlannerDatabase, DATABASE_VERSION, DOMAIN_DATABASE_VERSION } from './database'
 import { PlannerCommands } from './commands'
+import { clearLocalDatabase } from './local-reset'
+import { createThread, appendMessage, addMemoryNote } from './assistant'
 import {
   SETTINGS_SYNC_ID,
   SETTINGS_SYNC_KEY,
@@ -18,6 +20,7 @@ import {
   setLastPulledAtForDb,
   setSyncMetaForDb,
   stripDeviceLocalSettingsFields,
+  subscribeSyncDirty,
 } from './sync-tracking'
 import { exportJSON, inspectBackup, restoreJSON } from '../backup/json'
 
@@ -355,5 +358,61 @@ test('listDirty limit, markSynced, getTombstones and purgeTombstones behave cons
     assert.ok(await db.syncRows.get(k3))
   } finally {
     await cleanupDb(db)
+  }
+})
+
+test('clearLocalDatabase stops sync, wipes domain/assistant/sync tables without dirty notifications, and allows clean re-init', async () => {
+  const { db, commands } = createTestDb()
+  const dbName = db.name
+  let reopened: PlannerDatabase | null = null
+  try {
+    await commands.initialize('Europe/Kyiv')
+    const task = await commands.createTask({ title: 'Local secret' })
+    await markSyncedForDb(db, makeSyncKey('tasks', task.id), 'v1')
+
+    const thread = await createThread(db, 'Local chat')
+    await appendMessage(db, { threadId: thread.id, role: 'user', text: 'Hello' })
+    await addMemoryNote(db, 'Prefers mornings')
+    await setSyncMetaForDb(db, 'userId', 'owner-uid')
+
+    let stopCalls = 0
+    let dirtyNotifications = 0
+    const unsub = subscribeSyncDirty(dbName, () => {
+      dirtyNotifications += 1
+    })
+
+    await clearLocalDatabase(db, {
+      clearLocalStorage: false,
+      stopSync: () => {
+        stopCalls += 1
+      },
+    })
+    unsub()
+
+    assert.equal(stopCalls, 1)
+    assert.equal(dirtyNotifications, 0)
+
+    reopened = new PlannerDatabase(dbName)
+    const freshCommands = new PlannerCommands(reopened)
+    await reopened.open()
+
+    assert.equal((await reopened.entity('tasks').toArray()).length, 0)
+    assert.equal((await reopened.entity('settings').toArray()).length, 0)
+    assert.equal((await reopened.syncRows.toArray()).length, 0)
+    assert.equal((await reopened.syncMeta.toArray()).length, 0)
+    assert.equal((await reopened.assistantThreads.toArray()).length, 0)
+    assert.equal((await reopened.assistantMessages.toArray()).length, 0)
+    assert.equal((await reopened.assistantMemory.toArray()).length, 0)
+
+    const freshSettings = await freshCommands.initialize('UTC')
+    assert.ok(freshSettings.id)
+    assert.equal((await reopened.entity('settings').toArray()).length, 1)
+  } finally {
+    db.close()
+    if (reopened) {
+      await cleanupDb(reopened)
+    } else {
+      await db.delete()
+    }
   }
 })

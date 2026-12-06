@@ -688,6 +688,11 @@ export const uk = {
   'data.backupReminderText': 'Резервна копія не створювалась уже {ago}. Експортуйте дані в JSON.',
   'data.backupReminderExport': 'Експортувати',
   'data.backupReminderDismiss': 'Приховати нагадування',
+  'data.clearLocalDb': 'Очистити локальну базу даних',
+  'data.clearLocalDbTitle': 'Очистити локальну базу даних?',
+  'data.clearLocalDbBody': 'Усі локальні задачі, проєкти, події, бажання, чати асистента та кеш синхронізації на цьому пристрої буде видалено. Дані в хмарі не видаляються.',
+  'data.clearLocalDbConfirm': 'Очистити базу',
+  'data.clearingLocalDb': 'Очищення…',
 
   // Backup validation & errors
   'backup.tooLarge': 'Файл резервної копії завеликий (максимум 20 МБ).',

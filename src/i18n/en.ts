@@ -984,7 +984,7 @@ export const en: Record<TranslationKey, string> = {
   'shell.navSubtitleDay': 'Daily focus, routines, and continuous timeline',
   'shell.navSubtitleMonth': 'Calendar grid, work shifts, and upcoming schedule',
   'shell.navSubtitleProjects': 'Mission hierarchy and dependency graph',
-  'shell.navSubtitleStrategy': 'Dated milestones and 6-sphere life balance',
+  'shell.navSubtitleStrategy': 'Dated milestones and life balance wheel',
   'shell.navSubtitleWishes': 'Wish folders, priorities, and budget targets',
   'inspector.projectsHint': 'Select a task from the list to inspect and edit details here.',
   'inspector.goalsHint': 'Select a goal to inspect its progress and links.',

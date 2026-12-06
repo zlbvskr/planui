@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DsBadge } from './DsBadge'
+import { isTopmostDialog, trapDialogTab } from './DsBottomSheet'
 import { DsIcon, type DsIconName } from './DsIcon'
 import { t, useLocale } from '../i18n'
 
@@ -38,6 +39,7 @@ export function DsCommandPalette({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -47,8 +49,9 @@ export function DsCommandPalette({
       setActiveIndex(0)
       requestAnimationFrame(() => inputRef.current?.focus())
     } else if (previousFocusRef.current) {
-      previousFocusRef.current.focus()
+      const prev = previousFocusRef.current
       previousFocusRef.current = null
+      if (prev.isConnected) prev.focus({ preventScroll: true })
     }
   }, [open])
 
@@ -81,6 +84,11 @@ export function DsCommandPalette({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopmostDialog(dialogRef.current)) return
+      if (event.key === 'Tab' && dialogRef.current) {
+        trapDialogTab(event, dialogRef.current)
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         onClose()
@@ -125,7 +133,9 @@ export function DsCommandPalette({
       }}
     >
       <div
+        ref={dialogRef}
         className="bento-cmdk-dialog"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t('cmdPalette.title', undefined, locale)}

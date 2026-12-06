@@ -13,6 +13,53 @@ import { DsIconButton } from './DsPrimitives'
 import { historyStack } from '../ui/history-stack'
 import { t, useLocale } from '../i18n'
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+export function isTopmostDialog(el: HTMLElement | null): boolean {
+  if (!el || typeof document === 'undefined') return false
+  const openDialogs = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][aria-modal="true"]:not([data-state="closing"]):not([data-state="closed"])',
+  )
+  return openDialogs.length > 0 && openDialogs[openDialogs.length - 1] === el
+}
+
+export function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(el => {
+    if (el.tabIndex < 0) return false
+    if (el.classList.contains('sr-only')) return false
+    if (el.closest('[inert], [aria-hidden="true"]')) return false
+    if (el.getClientRects().length === 0) return false
+    const style = window.getComputedStyle(el)
+    return style.visibility !== 'hidden' && style.display !== 'none'
+  })
+}
+
+export function trapDialogTab(event: KeyboardEvent, container: HTMLElement): void {
+  if (event.key !== 'Tab') return
+  const focusables = getFocusableElements(container)
+  if (focusables.length === 0) {
+    event.preventDefault()
+    container.focus({ preventScroll: true })
+    return
+  }
+  const first = focusables[0]!
+  const last = focusables[focusables.length - 1]!
+  const active = document.activeElement
+  if (!container.contains(active)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+    return
+  }
+  if (event.shiftKey && (active === first || active === container)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+
 /* Unified Bottom Sheet — grab handle, title, close button, dirty discard guard, sticky footer, iOS visualViewport keyboard lift */
 export function DsBottomSheet({
   open,
@@ -52,6 +99,7 @@ export function DsBottomSheet({
   const sheetRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<HTMLDivElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
   const dragYRef = useRef(0)
   dragYRef.current = dragY
   const springCancelRef = useRef<(() => void) | null>(null)
@@ -154,17 +202,56 @@ export function DsBottomSheet({
     if (!dirty && confirmingDiscard) setConfirmingDiscard(false)
   }, [dirty, confirmingDiscard])
 
-  // Escape key closes the open dialog/sheet on desktop & keyboard workflows
+  // Topmost modal keyboard handling (Escape close + Tab focus trap)
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      requestClose(false)
+      if (!isTopmostDialog(sheetRef.current)) return
+      if (event.key === 'Escape') {
+        if (event.defaultPrevented) return
+        event.preventDefault()
+        requestClose(false)
+        return
+      }
+      if (event.key === 'Tab' && sheetRef.current) {
+        trapDialogTab(event, sheetRef.current)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open])
+
+  // Move initial focus inside open modal sheet and restore trigger focus on close
+  useEffect(() => {
+    if (open) {
+      if (!previousFocusRef.current && document.activeElement instanceof HTMLElement) {
+        previousFocusRef.current = document.activeElement
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        const sheet = sheetRef.current
+        if (sheet && !sheet.contains(document.activeElement)) {
+          sheet.focus({ preventScroll: true })
+        }
+      })
+      return () => window.cancelAnimationFrame(rafId)
+    }
+
+    const prev = previousFocusRef.current
+    if (prev) {
+      previousFocusRef.current = null
+      if (prev.isConnected) prev.focus({ preventScroll: true })
+    }
+  }, [open])
+
+  useEffect(() => {
+    return () => {
+      const prev = previousFocusRef.current
+      if (prev) {
+        previousFocusRef.current = null
+        if (prev.isConnected) prev.focus({ preventScroll: true })
+      }
+    }
+  }, [])
 
   // Track visualViewport so sheet lifts cleanly above iOS software keyboard
   useEffect(() => {
@@ -247,17 +334,6 @@ export function DsBottomSheet({
         window.clearTimeout(phaseTimerRef.current)
         phaseTimerRef.current = null
       }
-    }
-  }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
     }
   }, [open])
 
@@ -399,6 +475,7 @@ export function DsBottomSheet({
       <div
         ref={sheetRef}
         className="ds-sheet"
+        tabIndex={-1}
         data-variant={variant}
         role="dialog"
         aria-modal="true"

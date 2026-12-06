@@ -250,7 +250,18 @@ export function BalanceWheel({
             : t('balance.wheelAria', { count: spheres.length })
         }
       >
-        {/* Subtle solid guide circles at 5 and 10 */}
+        {/* Archival compass guide circles at 2.5, 5, 7.5, and 10 */}
+        <circle
+          cx={cx}
+          cy={cy}
+          r={scoreRadius(2.5, innerRadius, outerRadius)}
+          fill="none"
+          stroke="var(--ds-line)"
+          strokeOpacity={0.38}
+          strokeWidth={0.75}
+          strokeDasharray="2 4"
+          pointerEvents="none"
+        />
         <circle
           cx={cx}
           cy={cy}
@@ -261,7 +272,17 @@ export function BalanceWheel({
           strokeWidth={1}
           pointerEvents="none"
         />
-
+        <circle
+          cx={cx}
+          cy={cy}
+          r={scoreRadius(7.5, innerRadius, outerRadius)}
+          fill="none"
+          stroke="var(--ds-line)"
+          strokeOpacity={0.38}
+          strokeWidth={0.75}
+          strokeDasharray="2 4"
+          pointerEvents="none"
+        />
         <circle
           cx={cx}
           cy={cy}
@@ -353,9 +374,19 @@ export function BalanceWheel({
           cx={cx}
           cy={cy}
           r={innerRadius}
-          fill="var(--ds-bg)"
-          stroke="var(--ds-line)"
+          fill="var(--ds-card)"
+          stroke="var(--ds-line-strong)"
           strokeWidth={1}
+          pointerEvents="none"
+        />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={innerRadius - 3}
+          fill="none"
+          stroke="var(--ds-line)"
+          strokeOpacity={0.55}
+          strokeWidth={0.75}
           pointerEvents="none"
         />
         {prevAverageLabel !== null && (
@@ -366,9 +397,10 @@ export function BalanceWheel({
             textAnchor="middle"
             dominantBaseline="central"
             fill="var(--ds-text)"
-            fontSize="17"
-            fontWeight="600"
-            className="ds-num balance-wheel-avg-out"
+            fontSize="20"
+            fontWeight="500"
+            style={{ fontFamily: 'var(--ds-font-display)' }}
+            className="ds-num ds-t-editorial balance-wheel-avg-out"
             pointerEvents="none"
             aria-hidden="true"
           >
@@ -382,9 +414,10 @@ export function BalanceWheel({
           textAnchor="middle"
           dominantBaseline="central"
           fill="var(--ds-text)"
-          fontSize="17"
-          fontWeight="600"
-          className={`ds-num ${prevAverageLabel !== null ? 'balance-wheel-avg-in' : ''}`.trim()}
+          fontSize="20"
+          fontWeight="500"
+          style={{ fontFamily: 'var(--ds-font-display)' }}
+          className={`ds-num ds-t-editorial ${prevAverageLabel !== null ? 'balance-wheel-avg-in' : ''}`.trim()}
           pointerEvents="none"
         >
           {averageLabel}

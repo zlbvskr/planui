@@ -912,7 +912,7 @@ export function ProjectsView({
           <section className="proj-view" aria-label={t('nav.projects')}>
             {isDesktopLayout && (
               <div className="bento-inline-toolbar">
-                <span className="ds-t-meta">{activeProject?.title ?? activeFolder?.title ?? ''}</span>
+                <span className="ds-t-meta">{activeProject ? activeProject.title : activeFolder ? t('nav.projects') : ''}</span>
                 <DsChip active onClick={() => setCreateOpen(true)}>
                   <DsIcon name="plus" size={14} />
                   <span>{t('common.add')}</span>

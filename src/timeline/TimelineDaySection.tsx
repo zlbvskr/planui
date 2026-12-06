@@ -333,7 +333,10 @@ export function TimelineDaySection({
             <div className="timeline-now-gutter">
               <span className="timeline-now-badge">{nowMarker.label}</span>
             </div>
-            <span className="timeline-now-dot" />
+            <span className="timeline-now-dot-wrap">
+              <span className="timeline-now-halo" />
+              <span className="timeline-now-dot" />
+            </span>
             <div className="timeline-now-line" />
           </div>
         )}

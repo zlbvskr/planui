@@ -574,7 +574,7 @@
   border-top: 1px solid var(--ds-line);
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .proj-move-row:hover:not(:disabled) {
     background: var(--ds-hover);
   }
@@ -690,8 +690,7 @@
   line-height: 1.2;
   font-weight: 600;
   color: var(--ds-meta);
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  letter-spacing: 0.01em;
 }
 
 .proj-blocker-selected-title {
@@ -908,7 +907,8 @@
 }
 
 .mission-map-viewport:focus-visible {
-  box-shadow: 0 0 0 2px var(--ds-focus-ring);
+  outline: 2px solid var(--ds-focus-ring);
+  outline-offset: 2px;
 }
 
 .mission-map-viewport svg {
@@ -1112,6 +1112,18 @@
   min-height: 40px;
   padding: 0 14px;
   font-size: 0.875rem;
+}
+
+@media (min-width: 900px) {
+  .proj-view-switch {
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .proj-view-switch .ds-segmented {
+    width: 100%;
+    max-width: 15.5rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

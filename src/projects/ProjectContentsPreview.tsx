@@ -9,7 +9,9 @@ function PreviewTasks({ tasks }: { tasks: readonly Task[] }) {
     <ul className="inline-preview-list">
       {tasks.map(task => (
         <li key={task.id} className="inline-preview-task">
-          {task.completedAt && <DsIcon name="check" size={14} />}
+          {task.completedAt
+            ? <DsIcon name="check" size={14} />
+            : <span className="inline-preview-bullet" aria-hidden="true" />}
           <span className={task.completedAt ? 'ds-row-title-done' : undefined}>{task.title}</span>
         </li>
       ))}

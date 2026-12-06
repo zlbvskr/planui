@@ -311,13 +311,6 @@ export function DataPanel({
 
   return (
     <div className="ds-stack-3">
-      <AccountSyncSection activeTimeZone={activeTimeZone} />
-
-      <AssistantSettingsSection
-        activeTimeZone={activeTimeZone}
-        onOpenAssistant={() => onOpenAssistant?.()}
-      />
-
       {/* Group 1: Вигляд / Appearance */}
       <section className="settings-group" aria-label={t('settings.groupAppearance', undefined, locale)}>
         <h3 className="settings-group-title">{t('settings.groupAppearance', undefined, locale)}</h3>
@@ -384,6 +377,13 @@ export function DataPanel({
           </div>
         </div>
       </section>
+
+      <AccountSyncSection activeTimeZone={activeTimeZone} />
+
+      <AssistantSettingsSection
+        activeTimeZone={activeTimeZone}
+        onOpenAssistant={() => onOpenAssistant?.()}
+      />
 
       {/* Group 3: Дані / Data */}
       <section className="settings-group" aria-label={t('settings.groupData', undefined, locale)}>

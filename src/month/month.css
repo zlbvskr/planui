@@ -155,11 +155,11 @@
 }
 
 .month-day[data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 26%, var(--ds-bg));
+  background: color-mix(in srgb, var(--ds-shift-color) 18%, var(--ds-bg));
 }
 
 :root[data-theme='light'] .month-day[data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 24%, var(--ds-card));
+  background: color-mix(in srgb, var(--ds-shift-color) 18%, var(--ds-card));
 }
 
 .month-day[data-past='true'] .month-number,
@@ -168,7 +168,7 @@
 }
 
 .month-day[data-past='true'][data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 14%, var(--ds-bg));
+  background: color-mix(in srgb, var(--ds-shift-color) 10%, var(--ds-bg));
 }
 
 .month-day.selected:not(.is-today) {
@@ -210,7 +210,10 @@
 }
 
 .month-number[data-today='true'] {
-  border-color: var(--ds-text);
+  border-color: var(--accent-ink);
+  background: var(--accent-solid-bg);
+  color: var(--accent-solid-fg);
+  font-weight: 600;
 }
 
 .month-first-short {
@@ -356,7 +359,7 @@
 }
 
 .month-day[data-paint-target='true'] {
-  outline: 1.5px solid var(--ds-text);
+  outline: 1.5px solid var(--accent-ink);
   outline-offset: -1.5px;
 }
 

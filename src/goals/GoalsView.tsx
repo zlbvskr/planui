@@ -7,7 +7,6 @@ import { attempt } from '../data/errors'
 import { readGoalsSnapshot } from '../data/goals'
 import { GoalContents } from './GoalContents'
 import type { GoalView } from '../data/goals'
-import { scoreColor, scoreInkColor } from '../domain/balance'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
 import { DsAnimatedNumber, DsBadge, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
@@ -265,8 +264,9 @@ export function GoalsView({
                       <span
                         className="goals-sphere-score ds-num"
                         style={{
-                          background: scoreColor(group.latestBalance.score),
-                          color: scoreInkColor(group.latestBalance.score),
+                          background: `color-mix(in srgb, ${group.color} 18%, var(--ds-surface-2))`,
+                          borderColor: `color-mix(in srgb, ${group.color} 36%, transparent)`,
+                          color: 'var(--ds-text)',
                         }}
                         aria-label={t('goals.balanceScoreAria', { score: group.latestBalance.score })}
                       >

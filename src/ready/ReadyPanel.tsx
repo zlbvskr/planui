@@ -135,7 +135,12 @@ export function ReadyPanel({
             {t('ready.showLimited', undefined, locale)}
           </DsChip>
           <details className="ready-filters">
-            <summary className="ds-t-meta">{t('ready.filters', undefined, locale)}{(selectedContext || stepSize) && ' ·'}</summary>
+            <summary className="ds-t-meta ds-disclosure-summary">
+              <span className="ds-disclosure-chevron" aria-hidden="true">
+                <DsIcon name="chevronRight" size={14} />
+              </span>
+              <span>{t('ready.filters', undefined, locale)}{(selectedContext || stepSize) && ' ·'}</span>
+            </summary>
             <div className="ready-filter-fields">
               <DsSelect
                 label={t('mission.context', undefined, locale)}
@@ -213,7 +218,12 @@ export function ReadyPanel({
       )}
       {waiting.length > 0 && (
         <details className="ready-waiting">
-          <summary className="ds-t-meta">{t('ready.waiting', { count: waiting.length }, locale)}</summary>
+          <summary className="ds-t-meta ds-disclosure-summary">
+            <span className="ds-disclosure-chevron" aria-hidden="true">
+              <DsIcon name="chevronRight" size={14} />
+            </span>
+            <span>{t('ready.waiting', { count: waiting.length }, locale)}</span>
+          </summary>
           <ul className="ds-row-list">
             {waiting.map(view => {
               const { task } = view

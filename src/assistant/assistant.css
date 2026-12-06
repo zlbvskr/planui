@@ -58,7 +58,7 @@
   font-weight: 600;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .assistant-thread-trigger:hover {
     background: var(--ds-hover);
   }
@@ -383,10 +383,11 @@
   min-width: 22px;
   min-height: 22px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--ds-line-strong);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.78);
-  color: #ffffff;
+  background: var(--ds-elevated);
+  color: var(--ds-text);
+  box-shadow: var(--ds-shadow-toast);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -450,7 +451,7 @@
   flex-shrink: 0;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .assistant-draft-file-remove:hover {
     background: var(--ds-hover);
     color: var(--ds-text);
@@ -569,7 +570,7 @@
   object-fit: contain;
   border-radius: 12px;
   border: 1px solid var(--ds-line);
-  background: #000000;
+  background: var(--ds-bg);
 }
 
 .assistant-thread-row {

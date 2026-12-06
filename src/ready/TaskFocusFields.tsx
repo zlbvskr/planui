@@ -1,6 +1,6 @@
 import type { Task } from '../domain/types'
 import { TASK_STEP_SIZES } from '../domain/schemas'
-import { DsChip, DsField, DsSelect } from '../ds/components'
+import { DsChip, DsField, DsIcon, DsSelect } from '../ds/components'
 import { t, useLocale, type Locale } from '../i18n'
 
 const contexts = ['pc', 'phone', 'outside', 'people'] as const
@@ -22,7 +22,12 @@ export function TaskFocusFields({ value, onChange, disabled }: {
   const locale = useLocale()
   return (
     <details className="planning-settings">
-      <summary className="ds-t-meta">{t('ready.focusFields', undefined, locale)}</summary>
+      <summary className="ds-t-meta ds-disclosure-summary">
+        <span className="ds-disclosure-chevron" aria-hidden="true">
+          <DsIcon name="chevronRight" size={14} />
+        </span>
+        <span>{t('ready.focusFields', undefined, locale)}</span>
+      </summary>
       <div className="ds-stack-2">
         <DsField
           label={t('mission.context', undefined, locale)}

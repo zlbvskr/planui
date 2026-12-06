@@ -433,15 +433,17 @@ export function ProjectsFolderLevel({
         </DsIconButton>
       </div>
 
-      <DsSegmented<ProjectViewMode>
-        ariaLabel={t('projects.mission.view', undefined, locale)}
-        value={viewMode}
-        onChange={onViewModeChange}
-        options={[
-          { value: 'list', label: t('projects.mission.list', undefined, locale) },
-          { value: 'map', label: t('projects.mission.map', undefined, locale) },
-        ]}
-      />
+      <div className="proj-view-switch">
+        <DsSegmented<ProjectViewMode>
+          ariaLabel={t('projects.mission.view', undefined, locale)}
+          value={viewMode}
+          onChange={onViewModeChange}
+          options={[
+            { value: 'list', label: t('projects.mission.list', undefined, locale) },
+            { value: 'map', label: t('projects.mission.map', undefined, locale) },
+          ]}
+        />
+      </div>
 
       {viewMode === 'map' ? (
         <MissionMap
@@ -759,15 +761,17 @@ export function ProjectsProjectLevel({
         <QueuedProjectNotice onActivate={() => onActivateProject(activeProject)} busy={busy} />
       )}
 
-      <DsSegmented<ProjectViewMode>
-        ariaLabel={t('projects.mission.view', undefined, locale)}
-        value={viewMode}
-        onChange={onViewModeChange}
-        options={[
-          { value: 'list', label: t('projects.mission.list', undefined, locale) },
-          { value: 'map', label: t('projects.mission.map', undefined, locale) },
-        ]}
-      />
+      <div className="proj-view-switch">
+        <DsSegmented<ProjectViewMode>
+          ariaLabel={t('projects.mission.view', undefined, locale)}
+          value={viewMode}
+          onChange={onViewModeChange}
+          options={[
+            { value: 'list', label: t('projects.mission.list', undefined, locale) },
+            { value: 'map', label: t('projects.mission.map', undefined, locale) },
+          ]}
+        />
+      </div>
 
       {viewMode === 'map' ? (
         <MissionMap

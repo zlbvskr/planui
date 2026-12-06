@@ -58,7 +58,7 @@ export async function shareBackup(): Promise<'shared' | 'cancelled'> {
     throw new Error(t('data.shareUnsupported'))
   }
   try {
-    await navigator.share({ files: [file], title: t('data.shareTitle') })
+    await navigator.share({ files: [file] })
     recordLastBackupAt()
     return 'shared'
   } catch (error) {

@@ -383,6 +383,22 @@ export async function applyRemoteChanges(
         })
         repairedCount = repairResult.log.length
 
+        const quarantinedKeys = new Set(preQuarantined.map(row => row.key))
+        for (const entry of repairResult.log) {
+          if (entry.code !== 'integrity.missionCycle' || !entry.id) continue
+          const key = makeSyncKey(entry.table, entry.id)
+          if (quarantinedKeys.has(key)) continue
+          quarantinedKeys.add(key)
+          preQuarantined.push({
+            key,
+            table: entry.table,
+            id: entry.id,
+            remoteDoc: repairResult.dataset[entry.table].find(row => row.id === entry.id) ?? null,
+            reason: entry.detail,
+            quarantinedAt: nowMs,
+          })
+        }
+
         const validatedDataset = validateDataset(repairResult.dataset)
 
         // Apply diff against currentDataset with tracking suppressed

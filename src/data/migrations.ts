@@ -40,6 +40,13 @@ export const storesV8 = {
   assistantMemory: 'id,kind,updatedAt',
 }
 
+export const storesV9 = {
+  ...storesV8,
+  projects: 'id,folderId,order,status,lifecycle,[folderId+order]',
+  tasks: `${storesV8.tasks},context,stepSize,blockedByWishId`,
+  wishes: `${storesV8.wishes},blockedByStageId,seasonTag`,
+}
+
 export function migrateProjectStatus(row: Record<string, unknown>) {
   row.status ??= row.archivedAt ? 'completed' : 'active'
   delete row.archivedAt

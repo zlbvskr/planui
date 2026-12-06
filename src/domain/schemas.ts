@@ -14,6 +14,10 @@ const Title = z.string().trim().min(1).max(1000)
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/)
 const nullableId = UUID.nullable().default(null)
 const nullableInstant = Instant.nullable().default(null)
+const dependencyIds = z.array(UUID).optional()
+const missionDate = DateOnly.nullable().optional()
+const missionCondition = z.string().trim().min(1).max(280).nullable().optional()
+const missionGate = { unlockAt: missionDate, waitingOn: missionCondition }
 export const MeasureSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('numeric'), unit: Title, current: z.number().finite(), target: z.number().finite().positive().nullable() }),
   z.strictObject({ kind: z.literal('boolean'), current: z.boolean() }),
@@ -33,11 +37,13 @@ const FinanceSchema = z.strictObject({
   targetAmount: MinorAmount.min(1),
   currency: z.enum(GOAL_CURRENCIES),
 })
-export const GoalSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, sphereId: UUID, folderId: nullableId, projectId: nullableId, folderActiveOnly: z.boolean().default(false), finance: FinanceSchema.nullable().default(null), startDate: DateOnly, completedAt: nullableInstant, archivedAt: nullableInstant })
+export const GOAL_HORIZONS = ['operational', 'vector'] as const
+export const GoalSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, sphereId: UUID, folderId: nullableId, projectId: nullableId, folderActiveOnly: z.boolean().default(false), finance: FinanceSchema.nullable().default(null), startDate: DateOnly, completedAt: nullableInstant, archivedAt: nullableInstant, horizon: z.enum(GOAL_HORIZONS).optional() })
   .refine(v => !v.deadline || v.deadline >= v.startDate, { error: () => t('schema.deadlineBeforeStart') })
   .refine(v => [v.folderId, v.projectId, v.finance, v.measure].filter(Boolean).length <= 1 && (!v.folderActiveOnly || !!v.folderId), { error: () => t('goals.invalidSource') })
 export const FolderSchema = z.strictObject({ ...base, ...content, ...deadline, title: Title, color: Color })
 export const PROJECT_STATUSES = ['active', 'scheduled', 'queued', 'inactive', 'completed'] as const
+export const PROJECT_LIFECYCLES = ['active', 'limited', 'queued', 'frozen', 'completed', 'archived'] as const
 export const BLOCKER_ENTITY_KINDS = ['goals', 'projects', 'tasks'] as const
 export const ProjectBlockerRefSchema = z.strictObject({
   kind: z.enum(BLOCKER_ENTITY_KINDS),
@@ -51,18 +57,34 @@ export const ProjectSchema = z.strictObject({
   priority: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(2),
   blocker: z.string().trim().max(280).nullable().default(null),
   blockerRef: ProjectBlockerRefSchema.nullable().default(null),
+  lifecycle: z.enum(PROJECT_LIFECYCLES).optional(),
+  dependsOnProjectIds: dependencyIds,
+  dependsOnStageIds: dependencyIds,
+  ...missionGate,
+  gateLabel: missionCondition,
 })
   .refine(p => p.status !== 'scheduled' || p.startDate !== null, { error: () => t('projects.futureStartRequired') })
   .refine(p => !(p.blockerRef?.kind === 'projects' && p.blockerRef.id === p.id), { error: () => t('projects.blockerSelfError') })
-export const StageSchema = z.strictObject({ ...base, ...content, ...deadline, ...progress, title: Title, projectId: UUID, number: z.number().int().positive().nullable().default(null) })
+export const STAGE_EXECUTION_MODES = ['parallel', 'sequential'] as const
+export const StageSchema = z.strictObject({
+  ...base, ...content, ...deadline, ...progress, title: Title, projectId: UUID,
+  number: z.number().int().positive().nullable().default(null),
+  executionMode: z.enum(STAGE_EXECUTION_MODES).optional(),
+  completedAt: Instant.nullable().optional(), dependsOnStageIds: dependencyIds, ...missionGate,
+})
 export const TASK_ENERGIES = ['low', 'medium', 'high'] as const
+export const TASK_STEP_SIZES = ['quick', 'normal', 'deep'] as const
 export const TaskSubtaskSchema = z.strictObject({
   id: UUID,
   title: Title,
   done: z.boolean().default(false),
 })
 export const TaskSchema = z.strictObject({
-  ...base, ...content, ...deadline, title: Title, projectId: nullableId, stageId: nullableId, isReady: z.boolean().default(false), energy: z.enum(TASK_ENERGIES).nullable().default(null),
+  ...base, ...content, ...deadline, title: Title, projectId: nullableId, stageId: nullableId, isReady: z.boolean().default(false), energy: z.enum(TASK_ENERGIES).nullable().optional(),
+  dependsOnTaskIds: dependencyIds, ...missionGate, followUpAt: missionDate,
+  blockedByWishId: UUID.nullable().optional(),
+  context: z.string().trim().min(1).max(64).nullable().optional(),
+  stepSize: z.enum(TASK_STEP_SIZES).nullable().optional(),
   subtasks: z.array(TaskSubtaskSchema).default([]),
   state: z.enum(['open', 'completed']).default('open'), readyState: z.enum(['ready', 'waiting', 'completed']).default('waiting'),
   defaultDurationMinutes: z.number().int().positive().default(30), completedAt: nullableInstant,
@@ -105,6 +127,7 @@ const WishMoneySchema = z.strictObject({ amount: z.string().regex(/^(0|[1-9]\d*)
 export const WishFolderSchema = z.strictObject({ ...base, ...content, title: Title, parentFolderId: nullableId })
 export const WISH_KINDS = ['purchase', 'obligation', 'leisure'] as const
 export const WISH_URGENCIES = ['timely', 'seasonal', 'flexible', 'longTerm'] as const
+export const WISH_SEASONS = ['winter', 'warm', 'any'] as const
 export const WishSchema = z.strictObject({
   ...base, ...content, title: Title, wishFolderId: nullableId,
   kind: z.enum(WISH_KINDS).default('purchase'), urgency: z.enum(WISH_URGENCIES).default('flexible'),
@@ -112,6 +135,7 @@ export const WishSchema = z.strictObject({
   price: WishMoneySchema.nullable().default(null), saved: WishMoneySchema.nullable().default(null),
   ...deadline, tags: z.array(Title.max(40)).max(20).default([]),
   blockedByProjectId: nullableId, unlocksProjectId: nullableId, purchasedAt: nullableInstant,
+  blockedByStageId: UUID.nullable().optional(), unlockAt: missionDate, seasonTag: z.enum(WISH_SEASONS).nullable().optional(),
 }).refine(wish => !wish.blockedByProjectId || wish.blockedByProjectId !== wish.unlocksProjectId, { error: () => t('wishes.cyclicLink') })
   .refine(wish => !wish.price || wish.price.currency === wish.currency, { error: () => t('wishes.errorInvalidCurrency') })
   .refine(wish => (wish.kind === 'obligation' ? wish.price !== null : wish.deadline === null) &&

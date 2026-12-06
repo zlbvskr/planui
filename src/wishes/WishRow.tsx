@@ -1,29 +1,33 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Wish } from '../domain/types'
+import type { MissionState } from '../domain/mission-graph'
 import { formatWishPrice, wishSavingsProgress } from '../domain/wishes'
 import { formatShortDateUk } from '../domain/ukrainian'
 import { DsCheckCircle, DsIcon, DsIconButton, DsProgress } from '../ds/components'
 import { haptic } from '../ds/haptic'
 import { useSwipeRow } from '../ds/useSwipeRow'
-import { t, useLocale } from '../i18n'
+import { formatShortDate, t, useLocale } from '../i18n'
+import type { WishReorderRow } from './WishPriorityList'
 
 export function WishRow({
   wish,
   accentColor,
-  blockerTitle,
+  mission,
   busy,
   entering,
   collapseOnComplete,
+  reorder,
   onToggleCheck,
   onEdit,
   onDelete,
 }: {
   wish: Wish
   accentColor: string
-  blockerTitle?: string
+  mission: MissionState
   busy: boolean
   entering: boolean
   collapseOnComplete: boolean
+  reorder?: WishReorderRow
   onToggleCheck: () => void
   onEdit: () => void
   onDelete: () => void
@@ -50,7 +54,7 @@ export function WishRow({
   })
 
   const visualDone = optimisticDone ?? done
-  const checkDisabled = busy || Boolean(blockerTitle && !done)
+  const checkDisabled = busy || (!done && mission.state !== 'available')
 
   const priceLabel = formatWishPrice(wish.price)
   const hasSavings = Boolean(wish.price) && wish.kind !== 'leisure'
@@ -67,7 +71,17 @@ export function WishRow({
   if (wish.deadline) extraParts.push(t('format.until', { date: formatShortDateUk(wish.deadline) }, locale))
   if (wish.tags.length) extraParts.push(wish.tags.join(', '))
   if (done) extraParts.push(t(`wishes.done.${wish.kind}`, undefined, locale))
-  if (blockerTitle && !done) extraParts.push(t('wishes.blockedBy', { title: blockerTitle }, locale))
+  if (!done) {
+    const blocker = mission.blockedBy[0]
+    if (!blocker) extraParts.push(t(`mission.state.${mission.state}`, undefined, locale))
+    else if (blocker.kind === 'date' && blocker.date) {
+      extraParts.push(t('mission.availableAfter', { date: formatShortDate(blocker.date, locale) }, locale))
+    } else if (blocker.kind === 'season') {
+      extraParts.push(t('mission.waitingForSeason', undefined, locale))
+    } else {
+      extraParts.push(t(mission.state === 'waiting' ? 'mission.waitingFor' : 'mission.blockedBy', { title: blocker.title }, locale))
+    }
+  }
   const extraMeta = extraParts.join(' · ')
 
   const handleToggleCheck = () => {
@@ -92,7 +106,13 @@ export function WishRow({
 
   return (
     <li
+      ref={reorder?.registerEl}
       className="ds-row-wrap wish-row-wrap"
+      data-wish-id={wish.id}
+      data-mission-state={mission.state}
+      data-reordering={reorder?.offset !== undefined ? 'true' : undefined}
+      data-settling={reorder?.settling ? 'true' : undefined}
+      style={reorder?.offset !== undefined ? { transform: `translateY(${reorder.offset}px)` } : undefined}
       data-swipe={swipe.swipeState}
       data-entering={entering ? 'true' : undefined}
       data-collapsing={swipe.collapsing ? 'true' : undefined}
@@ -161,7 +181,8 @@ export function WishRow({
               {priceLabel && <span className="wish-row-price ds-num">{priceLabel}</span>}
             </button>
 
-            <div className="ds-row-trailing">
+            <div className="ds-row-trailing wish-row-actions" onPointerDown={event => event.stopPropagation()}>
+              {reorder?.handle}
               <DsIconButton
                 variant="ghost"
                 className="wish-settings"

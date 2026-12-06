@@ -213,6 +213,8 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
 .app-tab-stage { flex: 1; min-height: 0; min-width: 0; width: 100%; max-width: 100%; position: relative; overflow-y: auto; overflow-x: hidden; overflow-x: clip; overscroll-behavior-y: contain; }
 .tab-pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; overflow: clip; opacity: 1; visibility: visible; z-index: 1; transition: opacity var(--motion-tab-fade) var(--motion-small-ease), visibility 0s linear 0s; }
 .tab-pane-hidden { opacity: 0; visibility: hidden; pointer-events: none; z-index: 0; transition: opacity var(--motion-tab-fade) var(--motion-small-ease), visibility 0s linear var(--motion-tab-fade); }
+.strategy-segments { flex-shrink: 0; padding: 0 var(--page-pr) var(--ds-s-2) var(--page-pl); }
+.strategy-content { position: relative; flex: 1; min-height: 0; }
 .app-bottom-zone { flex: none; position: relative; z-index: 30; width: 100%; max-width: 100%; overflow-x: clip; background: var(--ds-dock); padding-bottom: env(safe-area-inset-bottom, 0px); }
 .app-bottom-dock-slot { min-width: 0; }
 .app-bottom-dock-pane { min-width: 0; }
@@ -404,11 +406,16 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
   }
 }
 
-.ready-energy-filter {
-  padding: 8px var(--page-pr) 8px var(--page-pl);
-}
-
 .day-content { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; overflow: clip; }
+
+.action-queue { flex-shrink: 0; min-width: 0; padding: var(--ds-s-1) var(--page-pr) var(--ds-s-2) var(--page-pl); }
+.action-queue ul { display: flex; gap: var(--ds-s-1); margin: 0; padding: 0; list-style: none; overflow-x: auto; }
+.action-queue-item { display: flex; flex: 1 0 8.5rem; min-width: 0; max-width: 14rem; align-items: center; border: 1px solid var(--ds-line); border-radius: var(--ds-r-control); background: var(--ds-card); }
+.action-queue-item[data-current] { border-color: var(--ds-focus-ring); }
+.action-queue-item .action-queue-check { flex-shrink: 0; }
+.action-queue-task { min-width: 0; flex: 1; display: grid; min-height: 44px; align-content: center; padding: 4px 2px 4px 9px; color: var(--ds-text); text-align: start; }
+.action-queue-task span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-queue-task span:last-child { font-size: 0.8125rem; }
 
 /* Day Timeline — 1 hour = 4rem, TIME_GUTTER = 3.75rem, 3 layers */
 .timeline { position: relative; overflow-y: auto; overflow-x: hidden; overflow-x: clip; overscroll-behavior-y: contain; min-height: 0; flex: 1; border-top: 0; box-shadow: inset 0 0.5px 0 0 var(--ds-line); background: var(--ds-bg); }
@@ -493,6 +500,16 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
 .ready-closing .ready-list-scroll { opacity: .35; transition: opacity var(--motion-small-close) var(--motion-small-ease); }
 .ready-list-scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; flex: 1; overscroll-behavior-y: contain; touch-action: pan-y; }
 .ready-status-copy { padding: 16px var(--page-pr) 16px var(--page-pl); }
+.ready-tools { display: flex; flex-wrap: wrap; align-items: start; gap: var(--ds-s-1); padding: var(--ds-s-1) var(--page-pr) var(--ds-s-1) var(--page-pl); }
+.ready-filters { flex: 1 1 5rem; min-width: 0; }
+.ready-filters[open] { flex-basis: 100%; }
+.ready-filters summary, .ready-waiting summary { display: list-item; min-height: 44px; align-content: center; cursor: pointer; }
+.ready-filter-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--ds-s-2); }
+.ready-waiting { border-top: 1px solid var(--ds-line); }
+.ready-waiting summary { padding-inline: var(--page-pl) var(--page-pr); }
+.ready-waiting .ds-row-trailing { max-width: 10rem; }
+.ready-unlock-note { max-width: 7rem; border-radius: var(--ds-r-control); background: var(--ds-elevated); padding: 4px 7px; text-align: center; }
+.ds-undo-toast-msg.ds-undo-toast-msg-multiline { white-space: normal; overflow-wrap: anywhere; max-height: 9rem; overflow-y: auto; }
 .planning-settings { margin-top: 8px; border-top: 0; box-shadow: inset 0 0.5px 0 0 var(--ds-line); padding-top: 8px; }
 .planning-settings summary { min-height: 44px; align-content: center; cursor: pointer; border-radius: 10px; }
 .schedule-task-title { overflow-wrap: anywhere; }

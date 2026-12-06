@@ -2,10 +2,9 @@ import { useId, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectItem } from '../domain/project-tree'
-import { TaskEnergyField } from '../ready/TaskEnergyField'
 import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
 import { subtasksEqual } from '../domain/subtasks'
-import type { Dataset, Measure, Task, TaskSubtask } from '../domain/types'
+import type { Dataset, Measure, TaskSubtask } from '../domain/types'
 import { formatProjectsCountUk, formatStagesCountUk, formatTasksCountUk } from '../domain/ukrainian'
 import {
   DsBottomSheet,
@@ -25,6 +24,7 @@ import { CURRENCY_META, useCurrency } from '../settings/preferences'
 
 import { MoveDestinationPicker } from './MoveDestinationPicker'
 import { defaultProjectStatusFields, ProjectStatusFields } from './ProjectStatusFields'
+import { ProjectMissionFields, projectMissionValues, StageMissionFields, stageMissionValues, TaskMissionFields, taskMissionValues } from './MissionFields'
 
 type MeasureChipKey = 'none' | 'currency' | 'pcs' | '%' | 'boolean' | 'custom'
 
@@ -47,6 +47,7 @@ export function ProjectEditSheet({
   const row = data[item.kind].find(r => r.id === item.id)
   const task = item.kind === 'tasks' ? data.tasks.find(t => t.id === item.id) ?? null : null
   const projectRow = item.kind === 'projects' ? data.projects.find(p => p.id === item.id) ?? null : null
+  const stageRow = item.kind === 'stages' ? data.stages.find(stage => stage.id === item.id) : undefined
 
   const initialTitle = row?.title ?? item.title
   const initialDeadline = row?.deadline ?? ''
@@ -81,7 +82,6 @@ export function ProjectEditSheet({
   const initialMeasureBool = Boolean(initialMeasure?.kind === 'boolean' && initialMeasure.current)
 
   const initialStatusFields = projectRow ? {
-    status: projectRow.status,
     startDate: projectRow.startDate,
     priority: projectRow.priority,
     blocker: projectRow.blocker,
@@ -90,8 +90,9 @@ export function ProjectEditSheet({
   const initialSubtasks: TaskSubtask[] = task?.subtasks ?? []
   const [statusFields, setStatusFields] = useState(initialStatusFields)
   const [budgetGoalId, setBudgetGoalId] = useState(projectRow?.budgetGoalId ?? '')
-  const [isReady, setReady] = useState(task?.isReady ?? false)
-  const [energy, setEnergy] = useState<Task['energy']>(task?.energy ?? null)
+  const [projectMission, setProjectMission] = useState(() => projectMissionValues(projectRow ?? undefined))
+  const [stageMission, setStageMission] = useState(() => stageMissionValues(stageRow))
+  const [taskMission, setTaskMission] = useState(() => taskMissionValues(task ?? undefined))
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>(initialSubtasks)
   const [action, setAction] = useState<'edit' | 'move' | 'delete'>(initialAction)
   const [title, setTitle] = useState(initialTitle)
@@ -114,7 +115,6 @@ export function ProjectEditSheet({
   if (!row) return null
 
   const statusChanged =
-    statusFields.status !== initialStatusFields.status ||
     statusFields.startDate !== initialStatusFields.startDate ||
     statusFields.priority !== initialStatusFields.priority ||
     statusFields.blocker !== initialStatusFields.blocker ||
@@ -125,8 +125,9 @@ export function ProjectEditSheet({
     action === 'edit' &&
     (title !== initialTitle ||
       deadline !== initialDeadline ||
-      isReady !== (task?.isReady ?? false) ||
-      energy !== (task?.energy ?? null) ||
+      JSON.stringify(projectMission) !== JSON.stringify(projectMissionValues(projectRow ?? undefined)) ||
+      JSON.stringify(stageMission) !== JSON.stringify(stageMissionValues(stageRow)) ||
+      JSON.stringify(taskMission) !== JSON.stringify(taskMissionValues(task ?? undefined)) ||
       (task ? !subtasksEqual(subtasks, initialSubtasks) : false) ||
       number !== initialNumber ||
       color !== initialColor ||
@@ -181,9 +182,8 @@ export function ProjectEditSheet({
           title,
           deadline: deadline || null,
           measure: nextMeasure,
-          energy,
+          ...taskMission,
           subtasks: cleanedSubtasks,
-          isReady: task?.completedAt ? undefined : isReady,
         })
       }
       if (item.kind === 'folders') {
@@ -192,6 +192,7 @@ export function ProjectEditSheet({
       if (item.kind === 'projects') {
         return commands.edit('projects', item.id, {
           ...statusFields,
+          ...projectMission,
           budgetGoalId: budgetGoalId || null,
           title,
           progressMode: nextProgressMode,
@@ -200,6 +201,7 @@ export function ProjectEditSheet({
         })
       }
       return commands.edit('stages', item.id, {
+        ...stageMission,
         title,
         number: number.trim() === '' ? null : Number(number),
         progressMode: nextProgressMode,
@@ -322,9 +324,9 @@ export function ProjectEditSheet({
                 onChange={setStatusFields}
                 data={data}
                 currentProjectId={projectRow.id}
-                includeStartDate={false}
                 disabled={busy}
               />
+              <ProjectMissionFields data={data} projectId={projectRow.id} value={projectMission} onChange={setProjectMission} disabled={busy} />
               <DsSelect
                 label={t('projects.budget', undefined, locale)}
                 value={budgetGoalId}
@@ -413,19 +415,8 @@ export function ProjectEditSheet({
           )}
 
           {task && <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />}
-          {task && <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />}
-          {task && !task.completedAt && (
-            <DsFormGroup>
-              <DsFormRow label={t('ready.inReady', undefined, locale)}>
-                <DsSwitch
-                  checked={isReady}
-                  disabled={busy}
-                  ariaLabel={t('ready.inReady', undefined, locale)}
-                  onChange={setReady}
-                />
-              </DsFormRow>
-            </DsFormGroup>
-          )}
+          {stageRow && <StageMissionFields data={data} stageId={stageRow.id} value={stageMission} onChange={setStageMission} disabled={busy} />}
+          {task && <TaskMissionFields data={data} taskId={task.id} value={taskMission} onChange={setTaskMission} disabled={busy} />}
 
           {error && (
             <p role="alert" className="ds-field-error">

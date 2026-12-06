@@ -2,16 +2,17 @@ import { useId, useState } from 'react'
 import type { PlannerDatabase } from '../data/database'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
-import type { Project, WishFolder } from '../domain/types'
+import type { WishFolder } from '../domain/types'
+import { saveWishAndTaskLinks } from '../data/wishes'
 import { DsBottomSheet, DsPrimaryButton, DsSegmented } from '../ds/components'
 import { t, useLocale } from '../i18n'
 import { useCurrency } from '../settings/preferences'
-import { wishDraft, WishFields, wishInput } from './WishFields'
+import { wishDraft, WishFields, wishInput, type WishLinks } from './WishFields'
 
-export function WishCreateSheet({ db, folders, projects, initialFolderId, nextWishOrder, nextFolderOrder, onClose }: {
+export function WishCreateSheet({ db, folders, links, initialFolderId, nextWishOrder, nextFolderOrder, onClose }: {
   db: PlannerDatabase
   folders: readonly WishFolder[]
-  projects: readonly Project[]
+  links: WishLinks
   initialFolderId: string | null
   nextWishOrder: number
   nextFolderOrder: number
@@ -33,7 +34,7 @@ export function WishCreateSheet({ db, folders, projects, initialFolderId, nextWi
     setError('')
     const result = await attempt(async () => {
       if (kind === 'folder') return commands.create('wishFolders', { title, order: nextFolderOrder, parentFolderId: initialFolderId })
-      return commands.create('wishes', { ...wishInput(title, draft), order: nextWishOrder })
+      return saveWishAndTaskLinks(commands, { ...wishInput(title, draft), order: nextWishOrder }, draft.taskIds)
     })
     setBusy(false)
     if (result.ok) onClose()
@@ -81,7 +82,7 @@ export function WishCreateSheet({ db, folders, projects, initialFolderId, nextWi
         />
 
         {kind === 'wish' && (
-          <WishFields draft={draft} onChange={setDraft} projects={projects} folders={folders} busy={busy} />
+          <WishFields draft={draft} onChange={setDraft} links={links} folders={folders} busy={busy} />
         )}
 
         {error && <p className="ds-field-error" role="alert">{error}</p>}

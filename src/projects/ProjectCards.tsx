@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { countSubtasks } from '../domain/subtasks'
+import { getProjectLifecycle } from '../domain/mission-graph'
+import type { MissionState } from '../domain/mission-graph'
 import type { Dataset, Folder, Project, Task } from '../domain/types'
-import { DsCard, DsCheckCircle, DsIcon, DsIconButton, DsProgress } from '../ds/components'
+import { DsButton, DsCard, DsCheckCircle, DsIcon, DsIconButton, DsProgress } from '../ds/components'
+import { InlineContentsButton } from '../ds/InlineContentsButton'
 import { DRAG_LONG_PRESS_MS, LONG_PRESS_MS, trySetPointerCapture } from '../ds/gestures'
 import { haptic } from '../ds/haptic'
 import { useLongPressAction } from '../ds/useLongPressAction'
@@ -9,6 +12,7 @@ import { useSwipeRow } from '../ds/useSwipeRow'
 import { t, useLocale } from '../i18n'
 import { useCurrency } from '../settings/preferences'
 import { buildProjectCardSummary, buildTaskRowMeta, pluralProjects } from './projectHelpers'
+import { ProjectContentsPreview } from './ProjectContentsPreview'
 
 export function ProjectHeaderBlock({
   title,
@@ -75,6 +79,7 @@ export function ProjectHeaderBlock({
 export function FolderDraggableRow({
   folder,
   count,
+  contents,
   isEmptyFolder,
   entering = false,
   canReorder = false,
@@ -93,6 +98,7 @@ export function FolderDraggableRow({
 }: {
   folder: Folder
   count: number
+  contents: ReactNode
   isEmptyFolder: boolean
   entering?: boolean
   canReorder?: boolean
@@ -110,6 +116,8 @@ export function FolderDraggableRow({
   onCancelReorder?: (pointerId: number) => void
 }) {
   const locale = useLocale()
+  const contentsId = useId()
+  const [expanded, setExpanded] = useState(false)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const reorderPointerRef = useRef<number | null>(null)
 
@@ -153,86 +161,90 @@ export function FolderDraggableRow({
       }
     >
       <div className="ds-row-collapse-inner">
-        <div className="ds-row-actions-bg" aria-hidden="true">
-          <span
-            className="ds-row-action-right"
-            data-threshold={swipe.thresholdSide === 'left' ? 'true' : undefined}
-          >
-            <span>{t('common.delete', undefined, locale)}</span>
-            <span className="ds-row-action-icon">
-              <DsIcon name="trash" />
+        <div className="ds-row-swipe-header">
+          <div className="ds-row-actions-bg" aria-hidden="true">
+            <span
+              className="ds-row-action-right"
+              data-threshold={swipe.thresholdSide === 'left' ? 'true' : undefined}
+            >
+              <span>{t('common.delete', undefined, locale)}</span>
+              <span className="ds-row-action-icon">
+                <DsIcon name="trash" />
+              </span>
             </span>
-          </span>
-        </div>
+          </div>
 
-        <div
-          ref={surfaceRef}
-          className="ds-row-surface"
-          data-dragging={swipe.dragging ? 'true' : undefined}
-          data-sliding-out={swipe.slidingOut ? 'true' : undefined}
-          style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
-          onPointerDown={e => {
-            reorderPointerRef.current = null
-            swipe.surfaceProps.onPointerDown(e)
-          }}
-          onPointerMove={e => {
-            if (reorderPointerRef.current !== null && reorderPointerRef.current === e.pointerId) {
-              e.preventDefault()
-              onMoveReorder?.(e.pointerId, e.clientY)
-              return
-            }
-            swipe.surfaceProps.onPointerMove(e)
-          }}
-          onPointerUp={e => {
-            if (reorderPointerRef.current !== null && reorderPointerRef.current === e.pointerId) {
+          <div
+            ref={surfaceRef}
+            className="ds-row-surface"
+            data-dragging={swipe.dragging ? 'true' : undefined}
+            data-sliding-out={swipe.slidingOut ? 'true' : undefined}
+            style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
+            onPointerDown={e => {
               reorderPointerRef.current = null
-              onEndReorder?.(e.pointerId)
-            }
-            swipe.surfaceProps.onPointerUp(e)
-          }}
-          onPointerCancel={e => {
-            if (reorderPointerRef.current !== null) {
-              reorderPointerRef.current = null
-              onCancelReorder?.(e.pointerId)
-            }
-            swipe.surfaceProps.onPointerCancel()
-          }}
-          onContextMenu={e => e.preventDefault()}
-        >
-          <span
-            className="ds-row-dot"
-            aria-hidden="true"
-            style={{ background: folder.color }}
-          />
-          <button
-            type="button"
-            className="ds-row-hit"
-            onClick={() => {
-              if (swipe.suppressClickRef.current) {
-                swipe.suppressClickRef.current = false
+              swipe.surfaceProps.onPointerDown(e)
+            }}
+            onPointerMove={e => {
+              if (reorderPointerRef.current !== null && reorderPointerRef.current === e.pointerId) {
+                e.preventDefault()
+                onMoveReorder?.(e.pointerId, e.clientY)
                 return
               }
-              onTap()
+              swipe.surfaceProps.onPointerMove(e)
             }}
+            onPointerUp={e => {
+              if (reorderPointerRef.current !== null && reorderPointerRef.current === e.pointerId) {
+                reorderPointerRef.current = null
+                onEndReorder?.(e.pointerId)
+              }
+              swipe.surfaceProps.onPointerUp(e)
+            }}
+            onPointerCancel={e => {
+              if (reorderPointerRef.current !== null) {
+                reorderPointerRef.current = null
+                onCancelReorder?.(e.pointerId)
+              }
+              swipe.surfaceProps.onPointerCancel()
+            }}
+            onContextMenu={e => e.preventDefault()}
           >
-            <span className="ds-row-title">{folder.title}</span>
-            <span className="ds-row-meta">
-              {isDropTarget
-                ? t('projects.dropIntoFolder', undefined, locale)
-                : pluralProjects(count)}
-            </span>
-          </button>
-          <div className="ds-row-trailing">
-            <DsIconButton
-              variant="ghost"
-              className="proj-more-btn"
-              aria-label={t('common.moreActions', { title: folder.title }, locale)}
-              onClick={onEdit}
+            <span
+              className="ds-row-dot"
+              aria-hidden="true"
+              style={{ background: folder.color }}
+            />
+            <button
+              type="button"
+              className="ds-row-hit"
+              onClick={() => {
+                if (swipe.suppressClickRef.current) {
+                  swipe.suppressClickRef.current = false
+                  return
+                }
+                onTap()
+              }}
             >
-              <DsIcon name="more" size={20} />
-            </DsIconButton>
+              <span className="ds-row-title">{folder.title}</span>
+              <span className="ds-row-meta">
+                {isDropTarget
+                  ? t('projects.dropIntoFolder', undefined, locale)
+                  : pluralProjects(count)}
+              </span>
+            </button>
+            <div className="ds-row-trailing">
+              <InlineContentsButton title={folder.title} expanded={expanded} controls={contentsId} onToggle={() => setExpanded(open => !open)} />
+              <DsIconButton
+                variant="ghost"
+                className="proj-more-btn"
+                aria-label={t('common.moreActions', { title: folder.title }, locale)}
+                onClick={onEdit}
+              >
+                <DsIcon name="more" size={20} />
+              </DsIconButton>
+            </div>
           </div>
         </div>
+        <div id={contentsId} className="inline-contents" hidden={!expanded}>{expanded && contents}</div>
       </div>
     </li>
   )
@@ -242,6 +254,9 @@ export function ProjectSwipeCard({
   data,
   project,
   today,
+  mission,
+  onActivate,
+  busy = false,
   entering = false,
   canDrag = false,
   isReordering = false,
@@ -259,6 +274,9 @@ export function ProjectSwipeCard({
   data: Dataset
   project: Project
   today: string
+  mission: MissionState
+  onActivate: () => void
+  busy?: boolean
   entering?: boolean
   canDrag?: boolean
   isReordering?: boolean
@@ -275,9 +293,13 @@ export function ProjectSwipeCard({
 }) {
   useLocale()
   useCurrency()
+  const contentsId = useId()
+  const [expanded, setExpanded] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const reorderPointerRef = useRef<number | null>(null)
-  const summary = buildProjectCardSummary(data, project, today)
+  const summary = buildProjectCardSummary(data, project, today, mission)
+  const mode = getProjectLifecycle(project)
+  const archived = mode === 'completed' || mode === 'archived'
   const swipe = useSwipeRow({
     allowLeft: true,
     allowRight: false,
@@ -333,8 +355,8 @@ export function ProjectSwipeCard({
           className="ds-card proj-card-btn"
           data-dragging={swipe.dragging ? 'true' : undefined}
           data-sliding-out={swipe.slidingOut ? 'true' : undefined}
-          data-archived={project.status === 'completed' ? 'true' : undefined}
-          data-muted={project.status !== 'active' && project.status !== 'completed' ? 'true' : undefined}
+          data-archived={archived ? 'true' : undefined}
+          data-muted={mode === 'queued' || mode === 'frozen' ? 'true' : undefined}
           style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
           onPointerDown={e => {
             reorderPointerRef.current = null
@@ -371,7 +393,7 @@ export function ProjectSwipeCard({
             onOpen()
           }}
         >
-          <span className={`ds-t-card proj-card-title ${project.status === 'completed' ? 'ds-row-title-done' : ''}`.trim()}>
+          <span className={`ds-t-card proj-card-title ${archived ? 'ds-row-title-done' : ''}`.trim()}>
             {project.title}
           </span>
           {(summary.metaPrefix || summary.deadlineText) && (
@@ -392,7 +414,28 @@ export function ProjectSwipeCard({
             </span>
           )}
         </button>
+        <InlineContentsButton
+          title={project.title}
+          expanded={expanded}
+          controls={contentsId}
+          onToggle={() => setExpanded(open => !open)}
+          className="card-contents-toggle"
+        />
       </div>
+      {mode === 'queued' && mission.state === 'available' && <QueuedProjectNotice onActivate={onActivate} busy={busy} />}
+      <div id={contentsId} className="inline-contents" hidden={!expanded}>
+        {expanded && <ProjectContentsPreview data={data} project={project} />}
+      </div>
+    </div>
+  )
+}
+
+export function QueuedProjectNotice({ onActivate, busy }: { onActivate: () => void; busy: boolean }) {
+  const locale = useLocale()
+  return (
+    <div className="mission-queued-ready">
+      <p className="ds-t-meta">{t('projects.mission.readyToThaw', undefined, locale)}</p>
+      <DsButton variant="secondary" disabled={busy} onClick={onActivate}>{t('projects.mission.activate', undefined, locale)}</DsButton>
     </div>
   )
 }
@@ -515,6 +558,7 @@ export function StageHeaderRow({
 
 function ProjectTaskItem({
   task,
+  state,
   entering,
   canDrag,
   isReordering,
@@ -524,14 +568,16 @@ function ProjectTaskItem({
   onToggleCheck,
   onToggleSubtask,
   onEdit,
+  onMore,
   onDelete,
-  onToggleReady,
+  onPlan,
   onStartDrag,
   onMoveDrag,
   onEndDrag,
   onCancelDrag,
 }: {
   task: Task
+  state: MissionState['state']
   entering: boolean
   canDrag: boolean
   isReordering: boolean
@@ -541,8 +587,9 @@ function ProjectTaskItem({
   onToggleCheck: () => void
   onToggleSubtask?: (subtaskId: string) => void
   onEdit: () => void
+  onMore: () => void
   onDelete: () => void
-  onToggleReady: () => void
+  onPlan?: () => void
   onStartDrag?: (pointerId: number, clientX: number, clientY: number) => void
   onMoveDrag?: (pointerId: number, clientX: number, clientY: number) => void
   onEndDrag?: (pointerId: number) => void
@@ -577,13 +624,13 @@ function ProjectTaskItem({
 
   const swipe = useSwipeRow({
     allowLeft: true,
-    allowRight: !done,
+    allowRight: Boolean(onPlan),
     collapseOnLeft: !hasHistory,
     rightHaptic: 'tick',
     longPressMs: canDrag ? DRAG_LONG_PRESS_MS : LONG_PRESS_MS,
     ignoreTargetSelector: '.ds-row-check, .ds-row-trailing, .proj-task-subtasks, .proj-task-subtasks-toggle',
     onSwipeLeft: onDelete,
-    onSwipeRight: !done ? onToggleReady : undefined,
+    onSwipeRight: onPlan,
     onLongPress: nativeEvent => {
       if (canDrag && onStartDrag) {
         reorderPointerRef.current = nativeEvent.pointerId
@@ -604,6 +651,7 @@ function ProjectTaskItem({
       ref={registerEl}
       className="ds-row-wrap proj-task-item"
       data-task-id={task.id}
+      data-mission-state={state}
       data-swipe={swipe.swipeState}
       data-entering={entering ? 'true' : undefined}
       data-collapsing={swipe.collapsing ? 'true' : undefined}
@@ -617,15 +665,15 @@ function ProjectTaskItem({
     >
       <div className="ds-row-collapse-inner">
         <div className="ds-row-actions-bg" aria-hidden="true">
-          {!done && (
+          {onPlan && (
             <span
               className="ds-row-action-left"
               data-threshold={swipe.thresholdSide === 'right' ? 'true' : undefined}
             >
               <span className="ds-row-action-icon">
-                <DsIcon name="check" />
+                <DsIcon name="calendar" />
               </span>
-              <span>{task.isReady ? t('ready.removeFromReadyShort', undefined, locale) : t('ready.title', undefined, locale)}</span>
+              <span>{t('schedule.plan', undefined, locale)}</span>
             </span>
           )}
           <span
@@ -685,7 +733,7 @@ function ProjectTaskItem({
             aria-pressed={done}
             onClick={e => {
               e.stopPropagation()
-              haptic(done ? 'tick' : 'success')
+              haptic(state === 'available' ? 'success' : 'tick')
               onToggleCheck()
             }}
           >
@@ -704,17 +752,12 @@ function ProjectTaskItem({
             }}
           >
             <span className={`ds-row-title ${done ? 'ds-row-title-done' : ''}`.trim()}>{task.title}</span>
-            {meta && <span className="ds-row-meta">{meta}</span>}
+            {meta && <span className="ds-row-meta">{state === 'locked' || state === 'waiting' ? `${t(`mission.state.${state}`, undefined, locale)} · ${meta}` : meta}</span>}
           </button>
 
-          {!done && (
-            <div className="ds-row-trailing">
-              <label className="proj-ready-check">
-                <input type="checkbox" checked={task.isReady} onChange={onToggleReady} />
-                <span>{t('ready.inReady', undefined, locale)}</span>
-              </label>
-            </div>
-          )}
+          <div className="ds-row-trailing">
+            <DsIconButton aria-label={t('common.moreActions', { title: task.title }, locale)} onClick={onMore}><DsIcon name="more" size={20} /></DsIconButton>
+          </div>
         </div>
 
         {subTotal > 0 && (
@@ -771,6 +814,7 @@ function ProjectTaskItem({
 
 export function ProjectTaskRows({
   tasks,
+  resolveState,
   newTaskIds,
   canDrag = false,
   taskDrag = null,
@@ -778,14 +822,16 @@ export function ProjectTaskRows({
   onToggleCheck,
   onToggleSubtask,
   onEdit,
+  onMore,
   onDelete,
-  onToggleReady,
+  onPlan,
   onStartTaskDrag,
   onMoveTaskDrag,
   onEndTaskDrag,
   onCancelTaskDrag,
 }: {
   tasks: readonly Task[]
+  resolveState: (id: string) => MissionState
   newTaskIds: ReadonlySet<string>
   canDrag?: boolean
   taskDrag?: { taskId: string; offsetY: number; settling: boolean } | null
@@ -793,8 +839,9 @@ export function ProjectTaskRows({
   onToggleCheck: (task: Task) => void
   onToggleSubtask?: (task: Task, subtaskId: string) => void
   onEdit: (task: Task) => void
+  onMore: (task: Task) => void
   onDelete: (task: Task) => void
-  onToggleReady: (task: Task) => void
+  onPlan?: (task: Task) => void
   onStartTaskDrag?: (task: Task, pointerId: number, clientX: number, clientY: number) => void
   onMoveTaskDrag?: (pointerId: number, clientX: number, clientY: number) => void
   onEndTaskDrag?: (pointerId: number) => void
@@ -808,10 +855,12 @@ export function ProjectTaskRows({
       <ul className="ds-row-list">
         {tasks.map(task => {
           const isReordering = taskDrag?.taskId === task.id
+          const { state } = resolveState(task.id)
           return (
             <ProjectTaskItem
               key={task.id}
               task={task}
+              state={state}
               entering={newTaskIds.has(task.id)}
               canDrag={canDrag}
               isReordering={isReordering}
@@ -823,8 +872,9 @@ export function ProjectTaskRows({
                 onToggleSubtask ? subtaskId => onToggleSubtask(task, subtaskId) : undefined
               }
               onEdit={() => onEdit(task)}
+              onMore={() => onMore(task)}
               onDelete={() => onDelete(task)}
-              onToggleReady={() => onToggleReady(task)}
+              onPlan={onPlan && state === 'available' ? () => onPlan(task) : undefined}
               onStartDrag={
                 onStartTaskDrag
                   ? (pointerId, clientX, clientY) => onStartTaskDrag(task, pointerId, clientX, clientY)

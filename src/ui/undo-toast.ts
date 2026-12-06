@@ -4,7 +4,8 @@ export interface UndoToastItem {
   id: number
   message: string
   actionLabel: string
-  onUndo: () => Promise<void> | void
+  onUndo?: () => Promise<void> | void
+  multiline?: boolean
 }
 
 type Listener = (item: UndoToastItem | null) => void
@@ -51,7 +52,8 @@ export function showUndoToast(options: {
   message: string
   actionLabel?: string
   durationMs?: number
-  onUndo: () => Promise<void> | void
+  onUndo?: () => Promise<void> | void
+  multiline?: boolean
 }): number {
   clearTimer()
   const id = nextToastId++
@@ -60,6 +62,7 @@ export function showUndoToast(options: {
     message: options.message,
     actionLabel: options.actionLabel ?? t('common.cancel'),
     onUndo: options.onUndo,
+    multiline: options.multiline,
   }
   notify()
   const duration = options.durationMs ?? UNDO_TOAST_DURATION_MS

@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { commands, repository } from './data/client'
+import { commands, database, repository } from './data/client'
 import { attempt } from './data/errors'
+import { buildMissionGraph, getProjectLifecycle, type MissionRef } from './domain/mission-graph'
 import { projectParent } from './domain/project-tree'
 import type { ProjectLocation } from './domain/project-tree'
-import type { Folder, Project, Stage, Task } from './domain/types'
+import type { Folder, Project, ProjectLifecycle, Stage, StageExecutionMode, Task } from './domain/types'
 import {
+  DsBottomSheet,
   DsButton,
   DsChip,
   DsIcon,
+  DsPrimaryButton,
   DsStackTransition,
 } from './ds/components'
 import { haptic } from './ds/haptic'
@@ -23,44 +26,51 @@ import {
   DEFAULT_PROJECT_ACCENT,
 } from './projects/projectHelpers'
 import {
+  countProjectsByLifecycle,
+  LIFECYCLE_FILTER_OPTIONS,
+  matchesProjectFilter,
   ProjectsFolderLevel,
   ProjectsProjectLevel,
   ProjectsRootLevel,
   type ProjectEditorTarget,
   type ProjectFilter,
+  type ProjectViewMode,
 } from './projects/ProjectsLevels'
+import { TaskDetails } from './ready/TaskDetails'
+import { showMissionUnlocks } from './ready/mission-feedback'
 import { BottomDockPortal } from './ui/BottomDockContext'
 import { historyStack } from './ui/history-stack'
 import { loadNavState, saveNavPatch, saveTabScroll, usePersistedTabScroll, type HeaderBackAction } from './ui/navigation-state'
 import { showUndoToast } from './ui/undo-toast'
 import { useToday } from './useToday'
-import { t, useLocale, type TranslationKey } from './i18n'
+import { t, useLocale } from './i18n'
 import { useCurrency } from './settings/preferences'
 import './projects.css'
-
-const FILTER_OPTIONS: readonly { value: ProjectFilter; labelKey: TranslationKey }[] = [
-  { value: 'active', labelKey: 'filter.active' },
-  { value: 'completed', labelKey: 'filter.completed' },
-  { value: 'all', labelKey: 'filter.all' },
-]
 
 export function ProjectsView({
   onHeaderBackChange,
   isActive = true,
   resetRequest = 0,
+  onScheduleTask,
+  timeZone,
 }: {
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
   isActive?: boolean
   resetRequest?: number
+  onScheduleTask?: (id: string) => void
+  timeZone?: string
 } = {}) {
   const locale = useLocale()
   useCurrency()
   const result = useLiveQuery(() => attempt(() => repository.snapshot()), [])
   const [location, setLocation] = useState<ProjectLocation>(() => loadNavState().projectsLocation)
   const [filter, setFilter] = useState<ProjectFilter>('active')
+  const [viewMode, setViewMode] = useState<ProjectViewMode>('list')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState<boolean | string>(false)
   const [editor, setEditor] = useState<ProjectEditorTarget | null>(null)
+  const [taskDetailsId, setTaskDetailsId] = useState<string | null>(null)
+  const [confirmEarlyStage, setConfirmEarlyStage] = useState<Stage | null>(null)
   const [stageOpenOverrides, setStageOpenOverrides] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -154,7 +164,7 @@ export function ProjectsView({
     reset: resetProjectDrag,
   } = useDragReorder<{
     projectId: string
-    status: Project['status']
+    lifecycle: ProjectLifecycle
     folderId: string | null
     projectTitle: string
   }>({
@@ -238,6 +248,9 @@ export function ProjectsView({
       setFilterMenuOpen(false)
       setCreateOpen(false)
       setEditor(null)
+      setTaskDetailsId(null)
+      setConfirmEarlyStage(null)
+      setViewMode('list')
       resetAllDrags()
       setSuppressNavAnim(false)
       setLocation({ kind: 'root' })
@@ -252,8 +265,9 @@ export function ProjectsView({
 
   const data = result?.ok ? result.value : null
   const plannerZone =
-    data?.settings[0]?.plannerTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+    timeZone ?? data?.settings[0]?.plannerTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   const todayIso = useToday(plannerZone).toString()
+  const graph = useMemo(() => (data ? buildMissionGraph(data, todayIso) : null), [data, todayIso])
   const current = useMemo(() => {
     if (!data || location.kind === 'root') return null
     if (location.kind === 'stages') {
@@ -271,6 +285,7 @@ export function ProjectsView({
 
   const navigateTo = useCallback((next: ProjectLocation, suppress = false) => {
     setSuppressNavAnim(suppress)
+    if (next.kind === 'root') setViewMode('list')
     setLocation(next)
   }, [])
 
@@ -380,9 +395,9 @@ export function ProjectsView({
   const allFolderIds = data ? data.folders.map(f => f.id) : []
   const allProjectIds = data ? data.projects.map(p => p.id) : []
   const allTaskIds = data ? data.tasks.map(t => t.id) : []
-  const newFolderIds = useNewItemIds(allFolderIds, `${navKey}:${filter}`)
-  const newProjectIds = useNewItemIds(allProjectIds, `${navKey}:${filter}`)
-  const newTaskIds = useNewItemIds(allTaskIds, `${navKey}:${filter}`)
+  const newFolderIds = useNewItemIds(allFolderIds, `${navKey}:${filter}:${viewMode}`)
+  const newProjectIds = useNewItemIds(allProjectIds, `${navKey}:${filter}:${viewMode}`)
+  const newTaskIds = useNewItemIds(allTaskIds, `${navKey}:${filter}:${viewMode}`)
 
   if (!result) {
     return (
@@ -403,6 +418,7 @@ export function ProjectsView({
   if (!result.ok) return <p className="ds-field-error proj-status" role="alert">{result.error.message}</p>
 
   const snapshot = result.value
+  if (!graph) return null
 
   async function run(operation: () => Promise<unknown>) {
     setBusy(true)
@@ -498,9 +514,22 @@ export function ProjectsView({
   const editTaskItem = (task: Task) =>
     setEditor({ item: { kind: 'tasks', id: task.id, title: task.title }, initialAction: 'edit' })
 
+  const openTaskDetails = (task: Task) => setTaskDetailsId(task.id)
+
   const toggleTaskCheck = (task: Task) => {
     if (busy) return
-    void run(() => (task.completedAt ? commands.restoreTask(task.id) : commands.completeTask(task.id)))
+    if (task.completedAt) {
+      void run(() => commands.restoreTask(task.id))
+      return
+    }
+    if (graph.task(task.id).state !== 'available') {
+      setTaskDetailsId(task.id)
+      return
+    }
+    void run(async () => {
+      const completed = await commands.completeTask(task.id)
+      showMissionUnlocks(completed.newlyUnlocked, onScheduleTask)
+    })
   }
 
   const toggleTaskSubtask = (task: Task, subtaskId: string) => {
@@ -508,13 +537,70 @@ export function ProjectsView({
     void run(() => commands.toggleSubtask(task.id, subtaskId))
   }
 
-  const toggleTaskReady = (task: Task) => {
+  const handleActivateProject = (project: Project) => {
     if (busy) return
-    void run(() => commands.markReady(task.id, !task.isReady))
+    void run(() => commands.activateProject(project.id))
   }
 
-  const filterOption = FILTER_OPTIONS.find(o => o.value === filter)
-  const filterLabel = t(filterOption?.labelKey ?? 'filter.active')
+  const handleChangeStageMode = (stage: Stage, executionMode: StageExecutionMode) => {
+    if (busy) return
+    void run(() => commands.edit('stages', stage.id, { executionMode }))
+  }
+
+  const handleToggleStageComplete = (stage: Stage) => {
+    if (busy) return
+    if (stage.completedAt) {
+      void run(() => commands.restoreStage(stage.id))
+      return
+    }
+    const state = graph.stage(stage.id).state
+    if (state === 'locked' || state === 'waiting') {
+      setConfirmEarlyStage(stage)
+      return
+    }
+    void run(async () => {
+      const completed = await commands.completeStage(stage.id)
+      showMissionUnlocks(completed.newlyUnlocked, onScheduleTask)
+    })
+  }
+
+  const handleConfirmEarlyStage = () => {
+    if (!confirmEarlyStage || busy) return
+    const target = confirmEarlyStage
+    setConfirmEarlyStage(null)
+    void run(async () => {
+      const completed = await commands.completeStage(target.id, true)
+      showMissionUnlocks(completed.newlyUnlocked, onScheduleTask)
+    })
+  }
+
+  const handleOpenMissionRef = (ref: MissionRef) => {
+    if (ref.kind === 'projects') {
+      setTaskDetailsId(null)
+      setViewMode('list')
+      navigateTo({ kind: 'projects', id: ref.id })
+      return true
+    }
+    if (ref.kind === 'stages') {
+      const stage = snapshot.stages.find(s => s.id === ref.id)
+      if (!stage) return false
+      setTaskDetailsId(null)
+      setViewMode('list')
+      if (!activeProject || activeProject.id !== stage.projectId) {
+        navigateTo({ kind: 'projects', id: stage.projectId })
+      }
+      setEditor({ item: { kind: 'stages', id: stage.id, title: stage.title }, initialAction: 'edit' })
+      return true
+    }
+    if (ref.kind === 'tasks') {
+      setTaskDetailsId(ref.id)
+      return true
+    }
+    return false
+  }
+
+  const filterOption = LIFECYCLE_FILTER_OPTIONS.find(o => o.value === filter)
+  const filterLabel = t(filterOption?.labelKey ?? 'mission.lifecycle.active')
 
   const rawFoldersSorted = [...snapshot.folders].sort((a, b) => a.order - b.order)
   const foldersSorted = folderDrag
@@ -528,7 +614,7 @@ export function ProjectsView({
     .sort((a, b) => a.priority - b.priority || a.order - b.order)
 
   const archivedAllProjects = snapshot.projects
-    .filter(p => p.status === 'completed')
+    .filter(p => matchesProjectFilter(p, 'completed'))
     .sort((a, b) => a.priority - b.priority || a.order - b.order)
 
   const completedStandaloneTasks = snapshot.tasks
@@ -546,6 +632,10 @@ export function ProjectsView({
         .sort((a, b) => a.priority - b.priority || a.order - b.order)
     : []
 
+  const rootLifecycleCounts = countProjectsByLifecycle(snapshot.projects)
+  const folderLifecycleCounts = countProjectsByLifecycle(folderProjects)
+  const dockLifecycleCounts = activeFolder ? folderLifecycleCounts : rootLifecycleCounts
+
   const activeProject: Project | null =
     effectiveLocation.kind === 'projects'
       ? snapshot.projects.find(p => p.id === effectiveLocation.id) ?? null
@@ -556,7 +646,9 @@ export function ProjectsView({
     : null
 
   const activeProjectColor = activeProjectFolder?.color ?? DEFAULT_PROJECT_ACCENT
-  const activeProjectSummary = activeProject ? buildProjectCardSummary(snapshot, activeProject, todayIso) : null
+  const activeProjectSummary = activeProject
+    ? buildProjectCardSummary(snapshot, activeProject, todayIso, graph.project(activeProject.id))
+    : null
 
   const projectDirectTasks = activeProject
     ? snapshot.tasks
@@ -627,7 +719,7 @@ export function ProjectsView({
       initialIds: sectionProjectIds,
       meta: {
         projectId: project.id,
-        status: project.status,
+        lifecycle: getProjectLifecycle(project),
         folderId: project.folderId,
         projectTitle: project.title,
       },
@@ -772,7 +864,7 @@ export function ProjectsView({
     projectDrag: projectDrag
       ? {
           id: projectDrag.id,
-          status: projectDrag.meta.status,
+          lifecycle: projectDrag.meta.lifecycle,
           orderIds: projectDrag.orderIds,
           offsetY: projectDrag.offset,
           settling: projectDrag.settling,
@@ -804,7 +896,10 @@ export function ProjectsView({
             {effectiveLocation.kind === 'root' && (
               <ProjectsRootLevel
                 snapshot={snapshot}
+                graph={graph}
                 filter={filter}
+                lifecycleCounts={rootLifecycleCounts}
+                busy={busy}
                 foldersSorted={foldersSorted}
                 archivedAllProjects={archivedAllProjects}
                 completedStandaloneTasks={completedStandaloneTasks}
@@ -819,6 +914,8 @@ export function ProjectsView({
                 }
                 hoveredFolderId={hoveredFolderId}
                 registerFolderEl={registerFolderEl}
+                onSelectFilter={setFilter}
+                onActivateProject={handleActivateProject}
                 onStartFolderReorder={handleStartFolderReorder}
                 onMoveFolderReorder={handleMoveFolderReorder}
                 onEndFolderReorder={handleEndFolderReorder}
@@ -831,7 +928,7 @@ export function ProjectsView({
                 onRestoreTask={task => {
                   if (!busy) void run(() => commands.restoreTask(task.id))
                 }}
-                onEditTask={editTaskItem}
+                onEditTask={openTaskDetails}
                 onSwipeDeleteTask={handleSwipeDeleteTask}
                 onCreate={() => setCreateOpen(true)}
               />
@@ -841,13 +938,22 @@ export function ProjectsView({
             {activeFolder && (
               <ProjectsFolderLevel
                 snapshot={snapshot}
+                graph={graph}
                 activeFolder={activeFolder}
                 folderProjects={folderProjects}
                 filter={filter}
+                lifecycleCounts={folderLifecycleCounts}
+                viewMode={viewMode}
+                busy={busy}
                 todayIso={todayIso}
                 hasHeaderBack={Boolean(onHeaderBackChange)}
                 newProjectIds={newProjectIds}
                 projectDragProps={projectDragProps}
+                onSelectFilter={setFilter}
+                onViewModeChange={setViewMode}
+                onActivateProject={handleActivateProject}
+                onOpenMapNode={ref => { void handleOpenMissionRef(ref) }}
+                onScheduleTask={onScheduleTask}
                 onBack={goBack}
                 onNavigate={loc => navigateTo(loc)}
                 onOpenEditor={setEditor}
@@ -860,6 +966,7 @@ export function ProjectsView({
             {activeProject && activeProjectSummary && (
               <ProjectsProjectLevel
                 snapshot={snapshot}
+                graph={graph}
                 activeProject={activeProject}
                 activeProjectFolder={activeProjectFolder}
                 activeProjectColor={activeProjectColor}
@@ -868,6 +975,8 @@ export function ProjectsView({
                 projectStages={projectStages}
                 orderedProjectStages={orderedProjectStages}
                 filter={filter}
+                viewMode={viewMode}
+                busy={busy}
                 hasHeaderBack={Boolean(onHeaderBackChange)}
                 newTaskIds={newTaskIds}
                 stageOpenOverrides={stageOpenOverrides}
@@ -888,17 +997,23 @@ export function ProjectsView({
                 registerTaskEl={registerTaskEl}
                 registerTaskDropZone={registerTaskDropZone}
                 onBack={goBack}
+                onViewModeChange={setViewMode}
+                onActivateProject={handleActivateProject}
+                onOpenMapNode={ref => { void handleOpenMissionRef(ref) }}
+                onScheduleTask={onScheduleTask}
                 onOpenEditor={setEditor}
+                onOpenTaskDetails={openTaskDetails}
+                onMoreTask={editTaskItem}
                 onToggleTaskCheck={toggleTaskCheck}
                 onToggleSubtask={toggleTaskSubtask}
-                onEditTask={editTaskItem}
                 onDeleteTask={handleSwipeDeleteTask}
-                onToggleTaskReady={toggleTaskReady}
                 onStartTaskDrag={handleStartTaskDrag}
                 onMoveTaskDrag={handleMoveTaskDrag}
                 onEndTaskDrag={handleEndTaskDrag}
                 onCancelTaskDrag={handleCancelTaskDrag}
                 onToggleStage={toggleStage}
+                onChangeStageMode={handleChangeStageMode}
+                onToggleStageComplete={handleToggleStageComplete}
                 onStartStageReorder={handleStartStageReorder}
                 onMoveStageReorder={handleMoveStageReorder}
                 onEndStageReorder={handleEndStageReorder}
@@ -928,7 +1043,7 @@ export function ProjectsView({
               </DsChip>
               {filterMenuOpen && (
                 <div className="ds-filter-menu" role="menu" aria-label={t('projects.filterAria')}>
-                  {FILTER_OPTIONS.map(option => (
+                  {LIFECYCLE_FILTER_OPTIONS.map(option => (
                     <button
                       key={option.value}
                       type="button"
@@ -940,7 +1055,7 @@ export function ProjectsView({
                         setFilterMenuOpen(false)
                       }}
                     >
-                      <span>{t(option.labelKey)}</span>
+                      <span>{t(option.labelKey)} · {dockLifecycleCounts[option.value]}</span>
                       {filter === option.value && <DsIcon name="check" size={16} />}
                     </button>
                   ))}
@@ -982,6 +1097,45 @@ export function ProjectsView({
           }}
           onClose={() => setEditor(null)}
         />
+      )}
+
+      {taskDetailsId && (
+        <TaskDetails
+          key={taskDetailsId}
+          db={database}
+          id={taskDetailsId}
+          zone={plannerZone}
+          close={() => setTaskDetailsId(null)}
+          schedule={id => {
+            setTaskDetailsId(null)
+            onScheduleTask?.(id)
+          }}
+          openMissionRef={handleOpenMissionRef}
+        />
+      )}
+
+      {confirmEarlyStage && (
+        <DsBottomSheet
+          open
+          title={t('projects.mission.confirmStage', undefined, locale)}
+          onClose={() => {
+            if (!busy) setConfirmEarlyStage(null)
+          }}
+        >
+          <div className="ds-stack-3">
+            <p className="ds-t-body">
+              {t('projects.mission.confirmStageBody', { title: confirmEarlyStage.title }, locale)}
+            </p>
+            <div className="ds-stack-1">
+              <DsPrimaryButton disabled={busy} onClick={handleConfirmEarlyStage}>
+                {t('projects.mission.completeEarly', undefined, locale)}
+              </DsPrimaryButton>
+              <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmEarlyStage(null)}>
+                {t('common.cancel', undefined, locale)}
+              </DsButton>
+            </div>
+          </div>
+        </DsBottomSheet>
       )}
     </>
   )

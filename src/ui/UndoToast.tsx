@@ -23,14 +23,14 @@ export function UndoToast() {
   if (!item && !errorMsg) return null
 
   const handleUndo = async () => {
-    if (!item || busy) return
+    if (!item?.onUndo || busy) return
     setBusy(true)
     setErrorMsg(null)
     haptic('tick')
     const current = item
     dismissUndoToast(current.id)
     try {
-      await current.onUndo()
+      await current.onUndo?.()
     } catch (err) {
       setErrorMsg(storageError(err).message)
     } finally {
@@ -54,8 +54,8 @@ export function UndoToast() {
   return (
     <div className="ds-undo-toast-layer" role="status" aria-live="polite">
       <div className="ds-undo-toast">
-        <span className="ds-undo-toast-msg ds-t-body">{item.message}</span>
-        <DsChip
+        <span className={`ds-undo-toast-msg ds-t-body${item.multiline ? ' ds-undo-toast-msg-multiline' : ''}`}>{item.message}</span>
+        {item.onUndo && <DsChip
           active
           disabled={busy}
           onClick={() => {
@@ -63,7 +63,7 @@ export function UndoToast() {
           }}
         >
           {item.actionLabel}
-        </DsChip>
+        </DsChip>}
       </div>
     </div>
   )

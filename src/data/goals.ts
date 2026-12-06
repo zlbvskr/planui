@@ -1,5 +1,5 @@
 import type { PlannerDatabase } from './database'
-import type { BalanceAssessment, Folder, Goal, LifeArea, Project } from '../domain/types'
+import type { BalanceAssessment, Folder, Goal, LifeArea, Project, Stage, Task } from '../domain/types'
 import { latestAssessmentsBySphere } from '../domain/balance'
 import { goalProgressDetail, projectProgressDetail } from '../domain/progress'
 import type { GoalProgressDetail } from '../domain/progress'
@@ -27,6 +27,8 @@ export type GoalsSnapshot = {
   activeSpheres: LifeArea[]
   folders: Folder[]
   projects: Project[]
+  stages: Stage[]
+  tasks: Task[]
   latestBalanceBySphere: Map<string, BalanceAssessment>
 }
 
@@ -39,15 +41,17 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
       db.entity('spheres'),
       db.entity('balanceEntries'),
       db.entity('projects'),
+      db.entity('stages'),
       db.entity('tasks'),
     ],
     async () => {
-      const [goals, folders, spheres, balanceEntries, projects, tasks] = await Promise.all([
+      const [goals, folders, spheres, balanceEntries, projects, stages, tasks] = await Promise.all([
         db.entity('goals').toArray(),
         db.entity('folders').toArray(),
         db.entity('spheres').toArray(),
         db.entity('balanceEntries').toArray(),
         db.entity('projects').toArray(),
+        db.entity('stages').toArray(),
         db.entity('tasks').toArray(),
       ])
       const sortedSpheres = [...spheres].sort(
@@ -120,6 +124,8 @@ export async function readGoalsSnapshot(db: PlannerDatabase): Promise<GoalsSnaps
         activeSpheres: sortedSpheres.filter(s => !s.archivedAt),
         folders: sortedFolders,
         projects,
+        stages,
+        tasks,
         latestBalanceBySphere,
       }
     },

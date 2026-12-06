@@ -1,0 +1,61 @@
+import type { Dataset, Project, Task } from '../domain/types'
+import { DsIcon } from '../ds/DsIcon'
+import { t, useLocale } from '../i18n'
+
+type ProjectContents = Pick<Dataset, 'tasks' | 'stages'>
+
+function PreviewTasks({ tasks }: { tasks: readonly Task[] }) {
+  return (
+    <ul className="inline-preview-list">
+      {tasks.map(task => (
+        <li key={task.id} className="inline-preview-task">
+          {task.completedAt && <DsIcon name="check" size={14} />}
+          <span className={task.completedAt ? 'ds-row-title-done' : undefined}>{task.title}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function ProjectContentsPreview({ data, project }: { data: ProjectContents; project: Project }) {
+  const locale = useLocale()
+  const tasks = data.tasks.filter(task => task.projectId === project.id).sort((a, b) =>
+    Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt)) || a.order - b.order,
+  )
+  const direct = tasks.filter(task => !task.stageId)
+  const stages = data.stages.filter(stage => stage.projectId === project.id).sort((a, b) =>
+    (a.number ?? Number.MAX_SAFE_INTEGER) - (b.number ?? Number.MAX_SAFE_INTEGER) || a.order - b.order,
+  )
+  if (!direct.length && !stages.length) {
+    return <p className="ds-t-meta">{t('projects.noPreviewItems', undefined, locale)}</p>
+  }
+  return (
+    <div className="inline-preview-groups">
+      {direct.length > 0 && <PreviewTasks tasks={direct} />}
+      {stages.map(stage => {
+        const stageTasks = tasks.filter(task => task.stageId === stage.id)
+        return (
+          <div className="inline-preview-stage" key={stage.id}>
+            <p className="ds-t-meta">{stage.title}</p>
+            {stageTasks.length > 0 && <PreviewTasks tasks={stageTasks} />}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export function FolderContentsPreview({ data, projects }: { data: ProjectContents; projects: readonly Project[] }) {
+  const locale = useLocale()
+  if (!projects.length) return <p className="ds-t-meta">{t('projects.noPreviewProjects', undefined, locale)}</p>
+  return (
+    <div className="inline-preview-groups">
+      {projects.map(project => (
+        <details className="inline-preview-project" key={project.id}>
+          <summary className={project.status === 'completed' ? 'ds-row-title-done' : undefined}>{project.title}</summary>
+          <div className="inline-preview-project-body"><ProjectContentsPreview data={data} project={project} /></div>
+        </details>
+      ))}
+    </div>
+  )
+}

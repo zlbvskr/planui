@@ -1,5 +1,7 @@
 import { hasProjectBlockerCycle } from '../domain/blockers'
 import { validateDataset } from '../domain/integrity'
+import type { MissionKind } from '../domain/mission-graph'
+import { detachMissionLinks, repairMissionCycles } from '../domain/mission-links'
 import { AppSettingsSchema, schemas, tableNames } from '../domain/schemas'
 import type {
   AppSettings,
@@ -655,6 +657,35 @@ export function repairDataset(input: unknown, options?: RepairOptions): RepairRe
     }
   }
 
+  const wishIds = new Set(data.wishes.map(w => w.id))
+  const idSets: Record<MissionKind, ReadonlySet<string>> = {
+    projects: projectIds,
+    stages: new Set(stageById.keys()),
+    tasks: taskIds,
+    wishes: wishIds,
+    goals: goalIds,
+  }
+  const rowMaps: Record<MissionKind, ReadonlyMap<string, Record<string, unknown>>> = {
+    projects: new Map(data.projects.map(r => [r.id, r as unknown as Record<string, unknown>])),
+    stages: stageById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+    tasks: taskById as unknown as ReadonlyMap<string, Record<string, unknown>>,
+    wishes: new Map(data.wishes.map(r => [r.id, r as unknown as Record<string, unknown>])),
+    goals: new Map(data.goals.map(r => [r.id, r as unknown as Record<string, unknown>])),
+  }
+  for (const change of detachMissionLinks(data, (target, id) => !idSets[target].has(id))) {
+    const targetRow = rowMaps[change.table].get(change.id)
+    if (targetRow) {
+      Object.assign(targetRow, change.detached)
+    }
+    log.push({
+      table: change.table,
+      id: change.id,
+      code: 'integrity.missingRef',
+      action: 'detached',
+      detail: t('integrity.missingRef', { table: change.target }),
+    })
+  }
+
   // 5. Uniqueness constraints (earliest createdAt, tie -> smaller id keeps the slot)
   // 5a. goals.folderId
   const goalsByFolder = new Map<string, Goal[]>()
@@ -811,6 +842,17 @@ export function repairDataset(input: unknown, options?: RepairOptions): RepairRe
       }
     }
     acceptedWishFolders.set(folder.id, folder)
+  }
+
+  // 6c. Acyclic mission dependency graph (newest updatedAt / deterministic ID loses)
+  for (const change of repairMissionCycles(data)) {
+    log.push({
+      table: change.table,
+      id: change.id,
+      code: 'integrity.missionCycle',
+      action: 'detached',
+      detail: t('integrity.missionCycle'),
+    })
   }
 
   // Final verification guard — never throw

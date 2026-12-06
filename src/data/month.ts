@@ -3,6 +3,7 @@ import { eventsInRange, nextEventOccurrence, type EventOccurrence } from '../tim
 import type { Event } from '../domain/types'
 import { Temporal } from '@js-temporal/polyfill'
 import { dayBounds } from '../time/intervals'
+import { buildMissionGraph, type MissionDataset } from '../domain/mission-graph'
 
 export type MonthTimedItem = {
   id: string
@@ -16,6 +17,45 @@ export type MonthTimedItem = {
   preview?: boolean
 }
 export type MonthData = { allDay: Event[]; timed: MonthTimedItem[] }
+
+export type MissionCalendarMarker = { id: string; title: string; kind: 'unlock' | 'followUp' }
+
+export function buildMissionCalendarMarkers(dataset: MissionDataset, today: string) {
+  const graph = buildMissionGraph(dataset, today)
+  const markers = new Map<string, MissionCalendarMarker[]>()
+  const add = (date: string | null | undefined, kind: MissionCalendarMarker['kind'], item: { id: string; title: string }) => {
+    if (!date) return
+    const entries = markers.get(date) ?? []
+    entries.push({ id: item.id, title: item.title, kind })
+    markers.set(date, entries)
+  }
+  for (const task of dataset.tasks) {
+    if (graph.task(task.id).state !== 'waiting') continue
+    add(task.unlockAt, 'unlock', task)
+    add(task.followUpAt, 'followUp', task)
+  }
+  for (const project of dataset.projects) {
+    if (graph.project(project.id).state === 'waiting') add(project.unlockAt, 'unlock', project)
+  }
+  for (const stage of dataset.stages) {
+    if (graph.stage(stage.id).state === 'waiting') add(stage.unlockAt, 'unlock', stage)
+  }
+  for (const wish of dataset.wishes) {
+    if (graph.wish(wish.id).state === 'waiting') add(wish.unlockAt, 'unlock', wish)
+  }
+  for (const entries of markers.values()) entries.sort((a, b) => a.kind.localeCompare(b.kind) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
+  return markers
+}
+
+export function readMissionCalendar(db: PlannerDatabase, today: string) {
+  return db.transaction('r', ['projects', 'stages', 'tasks', 'wishes', 'goals'], async () => {
+    const [projects, stages, tasks, wishes, goals] = await Promise.all([
+      db.entity('projects').toArray(), db.entity('stages').toArray(), db.entity('tasks').toArray(),
+      db.entity('wishes').toArray(), db.entity('goals').toArray(),
+    ])
+    return buildMissionCalendarMarkers({ projects, stages, tasks, wishes, goals }, today)
+  })
+}
 
 export async function readMonth(db:PlannerDatabase,first:string,last:string,zone:string): Promise<MonthData> {
   const start=Temporal.Instant.from(dayBounds(first,zone).startInstant).toString({fractionalSecondDigits:9})

@@ -5,7 +5,7 @@ import { Temporal } from '../calendar'
 import type { PlannerDatabase } from '../data/database'
 import type { ShiftTemplate } from '../domain/types'
 import { usePlannerCommands } from '../data/queries'
-import { readMonth, readShiftTemplates, readUpcoming } from '../data/month'
+import { readMissionCalendar, readMonth, readShiftTemplates, readUpcoming } from '../data/month'
 import { attempt } from '../data/errors'
 import { inspectShiftBatch, previewMonthData } from '../time/shifts'
 import type { AmbiguousShiftDate, PaintTool } from '../time/shifts'
@@ -106,6 +106,7 @@ export function MonthView({
   const data = useLiveQuery(() => attempt(() => readMonth(db, first, last, zone)), [db, first, last, zone])
   const templatesResult = useLiveQuery(() => attempt(() => readShiftTemplates(db)), [db])
   const upcoming = useLiveQuery(() => attempt(() => readUpcoming(db, today, zone)), [db, today, zone])
+  const missionCalendar = useLiveQuery(() => attempt(() => readMissionCalendar(db, today)), [db, today])
 
   const lastDataRef = useRef<typeof data>(undefined)
   if (data?.ok) lastDataRef.current = data
@@ -446,6 +447,7 @@ export function MonthView({
       <div className="month-sticky-chrome">
         {data && !data.ok && <p className="ds-field-error" role="alert">{data.error.message}</p>}
         {templatesResult && !templatesResult.ok && <p className="ds-field-error" role="alert">{templatesResult.error.message}</p>}
+        {missionCalendar && !missionCalendar.ok && <p className="ds-field-error" role="alert">{missionCalendar.error.message}</p>}
 
         <div className="month-weekdays" aria-hidden="true">
           {weekdayLabels.map((letter, index) => (
@@ -473,6 +475,7 @@ export function MonthView({
         previewSet={previewSet}
         entriesByDate={entriesByDate}
         visualsByDate={visualsByDate}
+        missionMarkers={missionCalendar?.ok ? missionCalendar.value : undefined}
         chooseDate={chooseDate}
         onCommitSingleDate={iso => {
           void commitDates([iso]).catch((err: unknown) =>

@@ -39,7 +39,7 @@ test('Dexie v6 schema includes syncRows and syncMeta and PlannerCommands capture
   try {
     await db.open()
     assert.equal(db.verno, DATABASE_VERSION)
-    assert.equal(DATABASE_VERSION, 8)
+    assert.equal(DATABASE_VERSION, 9)
     assert.equal(DOMAIN_DATABASE_VERSION, 5)
 
     // Write syncMeta before initialize() to verify initialize() skips syncMeta/syncRows count checks

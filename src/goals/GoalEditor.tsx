@@ -86,6 +86,7 @@ export function GoalEditor({
   const initialTitle = goal?.title ?? ''
   const initialSphereId = goal?.sphereId ?? activeSpheres[0]?.id ?? ''
   const initialDeadline = goal?.deadline ?? ''
+  const initialHorizon = goal?.horizon ?? 'operational'
   const initialSource: ProgressSource = goal?.finance ? 'finance' : goal?.folderId ? 'folder' : goal?.projectId ? 'project' : 'manual'
   const initialFolderId = goal?.folderId ?? folders[0]?.id ?? ''
   const initialMeasureKey = detectMeasureKey(goal?.measure ?? null)
@@ -98,6 +99,7 @@ export function GoalEditor({
   const [title, setTitle] = useState(initialTitle)
   const [sphereId, setSphereId] = useState(initialSphereId)
   const [deadline, setDeadline] = useState(initialDeadline)
+  const [horizon, setHorizon] = useState<'operational' | 'vector'>(initialHorizon)
   const [source, setSource] = useState<ProgressSource>(initialSource)
   const [folderId, setFolderId] = useState(initialFolderId)
   const [projectId, setProjectId] = useState(goal?.projectId ?? projects[0]?.id ?? '')
@@ -130,6 +132,7 @@ export function GoalEditor({
     (title !== initialTitle ||
       sphereId !== initialSphereId ||
       deadline !== initialDeadline ||
+      horizon !== initialHorizon ||
       source !== initialSource ||
       (source === 'folder' && (folderId !== initialFolderId || folderActiveOnly !== (goal?.folderActiveOnly ?? false))) ||
       (source === 'project' && projectId !== goal?.projectId) ||
@@ -230,6 +233,7 @@ export function GoalEditor({
           title,
           sphereId,
           startDate: effectiveStartDate,
+          horizon,
           deadline: deadline || null,
           folderId: source === 'folder' ? folderId : null,
           folderActiveOnly: source === 'folder' && folderActiveOnly,
@@ -246,6 +250,7 @@ export function GoalEditor({
           {
             title,
             sphereId,
+            horizon,
             deadline: deadline || null,
             folderActiveOnly,
             projectId: null,
@@ -264,6 +269,7 @@ export function GoalEditor({
           {
             title,
             sphereId,
+            horizon,
             deadline: deadline || null,
             measure: nextMeasure,
             projectId: source === 'project' ? projectId : null,
@@ -385,6 +391,17 @@ export function GoalEditor({
                 ))}
               </DsChipScroll>
             )}
+          </div>
+
+          <div className="ds-field">
+            <span className="ds-field-label">{t('goals.horizon', undefined, locale)}</span>
+            <DsSegmented
+              ariaLabel={t('goals.horizon', undefined, locale)}
+              options={(['operational', 'vector'] as const).map(value => ({ value, label: t(`goals.horizon.${value}`, undefined, locale) }))}
+              value={horizon}
+              disabled={busy}
+              onChange={setHorizon}
+            />
           </div>
 
           <DsFormGroup>
@@ -512,7 +529,7 @@ export function GoalEditor({
                 <p className="ds-t-meta ds-num">
                   {financialAmountsLabel(finance)}
                   <br />
-                  {financialDeadlineLabel(finance, deadline || null, today)}
+                  {horizon === 'operational' && financialDeadlineLabel(finance, deadline || null, today)}
                 </p>
               )}
             </div>

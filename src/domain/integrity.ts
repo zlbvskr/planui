@@ -2,11 +2,12 @@ import { schemas, tableNames } from './schemas'
 import type { Dataset, Entities, TableName } from './types'
 import { wishFolderPath } from './wishes'
 import { hasProjectBlockerCycle } from './blockers'
+import { detectDependencyCycles, MISSION_LINKS } from './mission-graph'
 import { instantCompare } from '../time/intervals'
 import { t } from '../i18n'
 
 export function parseEntity<K extends TableName>(table: K, value: unknown): Entities[K] { return schemas[table].parse(value) as Entities[K] }
-export function validateDataset(input: unknown): Dataset {
+export function validateDataset(input: unknown, legacy = false): Dataset {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(t('integrity.invalidTableSet'))
   const raw = input as Record<string, unknown>
   if (Object.keys(raw).length !== tableNames.length) throw new Error(t('integrity.incompleteTableSet'))
@@ -74,6 +75,12 @@ export function validateDataset(input: unknown): Dataset {
     requireRef('projects', wish.blockedByProjectId)
     requireRef('projects', wish.unlocksProjectId)
   }
+  for (const relation of MISSION_LINKS) for (const owner of data[relation.owner]) {
+    const value: unknown = Reflect.get(owner, relation.field)
+    if (Array.isArray(value)) for (const id of value) requireRef(relation.target, id)
+    else if (typeof value === 'string') requireRef(relation.target, value)
+  }
+  if (!legacy && detectDependencyCycles(data).length) throw new Error(t('integrity.missionCycle'))
   const dailyIds = new Set(data.routines.filter(routine => routine.kind === 'daily').map(routine => routine.id))
   const dailyDates = new Set<string>()
   for (const mark of data.routineMarks) {

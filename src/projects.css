@@ -68,6 +68,8 @@
   opacity: 1;
 }
 
+.proj-card-swipe[data-swipe='delete'] .card-contents-toggle { visibility: hidden; }
+
 .proj-card-swipe-delete {
   display: inline-flex;
   align-items: center;
@@ -83,6 +85,7 @@
   z-index: 1;
   width: 100%;
   text-align: left;
+  padding-inline-end: 52px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -727,6 +730,376 @@
   text-align: center;
 }
 
+/* Mission Questbook: Lifecycle, Gates, Dependencies, and Mission Map */
+.mission-queued-ready {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: var(--ds-r-field);
+  border: 1px solid var(--ds-border-selected);
+  background: var(--ds-surface-2);
+}
+
+.mission-queued-ready p {
+  margin: 0;
+  color: var(--ds-text);
+}
+
+.mission-queued-ready .ds-btn {
+  width: auto;
+  min-height: 38px;
+  padding: 0 14px;
+  font-size: 0.8125rem;
+}
+
+.proj-stage-gate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--ds-r-control);
+  border: 1px dashed var(--ds-line-strong);
+  background: var(--ds-surface-1);
+  color: var(--ds-meta);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.proj-stage-gate[data-state='locked'] {
+  border-style: solid;
+  border-color: var(--ds-line);
+}
+
+.proj-stage-gate svg {
+  flex-shrink: 0;
+  color: var(--ds-tertiary);
+}
+
+.proj-stage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.proj-stage-toolbar .ds-segmented {
+  width: auto;
+  flex: 1 1 11.5rem;
+  max-width: 16rem;
+  padding: 3px;
+}
+
+.proj-stage-toolbar .ds-segment {
+  min-height: 32px;
+  font-size: 0.75rem;
+}
+
+.proj-stage-section[data-mission-state='locked'] .proj-stage-header {
+  opacity: 0.65;
+}
+
+.proj-task-item[data-mission-state='locked'] .ds-row-surface {
+  opacity: 0.56;
+}
+
+.proj-task-item[data-mission-state='waiting'] .ds-row-surface {
+  opacity: 0.8;
+}
+
+.mission-editor-gates {
+  border-top: 1px solid var(--ds-line);
+  padding-top: 4px;
+}
+
+.mission-editor-gates > summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+  color: var(--ds-meta);
+  font-size: 0.8125rem;
+}
+
+.mission-task-dependencies {
+  padding: 10px 12px;
+  border-radius: var(--ds-r-field);
+  border: 1px solid var(--ds-line);
+  background: var(--ds-surface-1);
+}
+
+.mission-dependencies-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mission-ref-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mission-ref-text {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--ds-r-chip);
+  border: 1px dashed var(--ds-line-strong);
+  color: var(--ds-meta);
+  font-size: 0.8125rem;
+}
+
+.mission-dependency-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ds-r-control);
+  border: 1px solid var(--ds-border-selected);
+  background: var(--ds-surface-2);
+}
+
+.mission-dependency-preview .ds-btn {
+  width: auto;
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+.mission-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mission-map-viewport {
+  position: relative;
+  width: 100%;
+  height: min(56vh, 32rem);
+  min-height: 19rem;
+  overflow: hidden;
+  border-radius: var(--ds-r-card);
+  border: 1px solid var(--ds-line-strong);
+  background: var(--ds-card);
+  touch-action: none;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mission-map-viewport:focus-visible {
+  box-shadow: 0 0 0 2px var(--ds-focus-ring);
+}
+
+.mission-map-viewport svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.mission-map-edge {
+  fill: none;
+  stroke: var(--ds-line-strong);
+  stroke-width: 1.75;
+  transition: opacity var(--motion-small-open) var(--motion-small-ease), stroke var(--motion-small-open) var(--motion-small-ease);
+}
+
+.mission-map-edge[data-done='true'] {
+  stroke: var(--ds-complete);
+  opacity: 0.55;
+}
+
+.mission-map-edge[data-tone='incoming'] {
+  stroke: #D6B65A;
+  stroke-width: 2.25;
+}
+
+.mission-map-edge[data-tone='outgoing'] {
+  stroke: var(--ds-complete);
+  stroke-width: 2.25;
+}
+
+.mission-map-edge[data-muted='true'] {
+  opacity: 0.16;
+}
+
+.mission-map-arrow-normal {
+  fill: var(--ds-meta);
+}
+
+.mission-map-arrow-incoming {
+  fill: #D6B65A;
+}
+
+.mission-map-arrow-outgoing {
+  fill: var(--ds-complete);
+}
+
+.mission-map-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity var(--motion-small-open) var(--motion-small-ease);
+}
+
+.mission-map-node[data-muted='true'] {
+  opacity: 0.24;
+}
+
+.mission-map-node-box {
+  fill: var(--ds-surface-2);
+  stroke: var(--ds-line-strong);
+  stroke-width: 1.5;
+  transition: stroke var(--motion-small-open) var(--motion-small-ease), fill var(--motion-small-open) var(--motion-small-ease);
+}
+
+.mission-map-node[data-state='done'] {
+  opacity: 0.68;
+}
+
+.mission-map-node[data-state='done'][data-muted='true'] {
+  opacity: 0.2;
+}
+
+.mission-map-node[data-state='done'] .mission-map-node-box {
+  fill: var(--ds-surface-1);
+  stroke: color-mix(in srgb, var(--ds-complete) 55%, var(--ds-line));
+}
+
+.mission-map-node[data-state='done'] .mission-map-state-icon {
+  color: var(--ds-complete);
+}
+
+.mission-map-node[data-state='available'] .mission-map-node-box {
+  fill: var(--ds-elevated);
+  stroke: var(--ds-text);
+  stroke-width: 2;
+}
+
+.mission-map-node[data-state='available'] .mission-map-state-icon {
+  color: var(--ds-text);
+}
+
+.mission-map-node[data-state='waiting'] .mission-map-node-box {
+  stroke: var(--ds-meta);
+  stroke-dasharray: 5 4;
+}
+
+.mission-map-node[data-state='waiting'] .mission-map-state-icon {
+  color: var(--ds-meta);
+}
+
+.mission-map-node[data-state='locked'] {
+  opacity: 0.52;
+}
+
+.mission-map-node[data-state='locked'][data-muted='true'] {
+  opacity: 0.18;
+}
+
+.mission-map-node[data-state='locked'] .mission-map-node-box {
+  fill: var(--ds-surface-1);
+  stroke: var(--ds-line);
+}
+
+.mission-map-node[data-state='locked'] .mission-map-state-icon {
+  color: var(--ds-tertiary);
+}
+
+.mission-map-node[aria-pressed='true'] .mission-map-node-box {
+  stroke-width: 2.5;
+}
+
+.mission-map-node[data-path='incoming'] .mission-map-node-box {
+  stroke: #D6B65A;
+  stroke-width: 2;
+}
+
+.mission-map-node[data-path='outgoing'] .mission-map-node-box {
+  stroke: var(--ds-complete);
+  stroke-width: 2;
+}
+
+.mission-map-node:focus-visible .mission-map-node-box {
+  stroke: var(--ds-focus-ring);
+  stroke-width: 2.5;
+}
+
+.mission-map-state-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mission-map-title {
+  fill: var(--ds-text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.mission-map-meta {
+  fill: var(--ds-meta);
+  font-size: 11px;
+}
+
+.mission-map-zoom {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.mission-map-zoom .ds-btn {
+  width: auto;
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
+.mission-map-zoom .ds-icon-btn {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: var(--ds-r-circle);
+  border: 1px solid var(--ds-line-strong);
+  background: var(--ds-surface-2);
+}
+
+.mission-map-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: var(--ds-r-card);
+  border: 1px solid var(--ds-border-selected);
+  background: var(--ds-card);
+}
+
+.mission-map-selection p {
+  margin: 0;
+}
+
+.mission-map-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mission-map-selection-actions .ds-btn {
+  width: auto;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 0.875rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .proj-card-swipe[data-entering='true'] {
     animation-name: ds-fade-in;
@@ -743,7 +1116,10 @@
   .proj-stage-header,
   .proj-stage-header[data-sliding-out='true'],
   .proj-stage-section[data-reordering='true'],
-  .proj-stage-section[data-settling='true'] {
+  .proj-stage-section[data-settling='true'],
+  .mission-map-edge,
+  .mission-map-node,
+  .mission-map-node-box {
     transition: opacity var(--motion-reduced-fade) linear;
   }
 }

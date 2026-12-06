@@ -5,7 +5,7 @@ import { SignInGate } from './auth/SignInGate'
 import { DayView } from './DayView'
 import { headerDateLabel, Temporal } from './calendar'
 import { fullMonthName } from './month/monthScroll'
-import { DsBottomSheet, DsButton, DsIcon, DsIconButton } from './ds/components'
+import { DsBottomSheet, DsButton, DsIcon, DsIconButton, DsSegmented } from './ds/components'
 import type { DsIconName } from './ds/components'
 import { useLongPressAction } from './ds/useLongPressAction'
 import { DataPanel } from './ui/DataPanel'
@@ -21,7 +21,8 @@ import { ProjectsView } from './ProjectsView'
 import { GoalsView } from './goals/GoalsView'
 import { BalanceView } from './balance/BalanceView'
 import { WishesView } from './wishes/WishesView'
-import { loadNavState, saveNavPatch, type HeaderBackAction } from './ui/navigation-state'
+import { loadNavState, resolveNavRoute, saveNavPatch, type HeaderBackAction, type NavTabId, type StrategyView } from './ui/navigation-state'
+import { historyStack } from './ui/history-stack'
 import { UndoToast } from './ui/UndoToast'
 import { BottomDockContext } from './ui/BottomDockContext'
 import { DiagOverlay, readDiagEnabled, toggleDiagEnabled } from './ui/DiagOverlay'
@@ -32,15 +33,20 @@ import { canShareBackupFile, downloadBackup, shareBackup } from './data/download
 
 export type { HeaderBackAction }
 
-type TabId = DsIconName & ('day' | 'projects' | 'goals' | 'balance' | 'wishes')
-
-const tabs: readonly { id: TabId; labelKey: TranslationKey }[] = [
-  { id: 'day', labelKey: 'nav.day' },
-  { id: 'projects', labelKey: 'nav.projects' },
-  { id: 'goals', labelKey: 'nav.goals' },
-  { id: 'balance', labelKey: 'nav.balance' },
-  { id: 'wishes', labelKey: 'nav.wishes' },
+const tabs: readonly { id: NavTabId; icon: DsIconName; labelKey: TranslationKey }[] = [
+  { id: 'day', icon: 'day', labelKey: 'nav.day' },
+  { id: 'month', icon: 'calendar', labelKey: 'nav.month' },
+  { id: 'projects', icon: 'projects', labelKey: 'nav.projects' },
+  { id: 'strategy', icon: 'goals', labelKey: 'nav.strategy' },
+  { id: 'wishes', icon: 'wishes', labelKey: 'nav.wishes' },
 ]
+
+type AppRoute = ReturnType<typeof resolveNavRoute>
+
+function replaceRouteHash(route: AppRoute) {
+  const hash = `#/${route.assistantOpen ? 'assistant' : route.activeTab}`
+  if (window.location.hash !== hash) window.history.replaceState(window.history.state, '', hash)
+}
 
 function HeaderBackButton({ action }: { action: HeaderBackAction }) {
   const pressProps = useLongPressAction({
@@ -59,44 +65,27 @@ function HeaderBackButton({ action }: { action: HeaderBackAction }) {
 export function App() {
   const locale = useLocale()
   const auth = useAuth()
-  const [assistantOpen, setAssistantOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' && window.location.hash === '#/assistant',
-  )
-  const [activeId, setActiveId] = useState<TabId>(() => {
-    if (typeof window !== 'undefined') {
-      const hashTab = window.location.hash.replace(/^#\/?/, '')
-      const matched = tabs.find(tab => tab.id === hashTab)
-      if (matched) return matched.id
-    }
-    const savedId = loadNavState().activeTab
-    return tabs.find(tab => tab.id === savedId)?.id ?? 'day'
-  })
-  const [mountedTabs, setMountedTabs] = useState<Record<TabId, boolean>>(() => {
-    const savedId = loadNavState().activeTab
-    return {
-      day: savedId === 'day',
-      projects: savedId === 'projects',
-      goals: savedId === 'goals',
-      balance: savedId === 'balance',
-      wishes: savedId === 'wishes',
-    }
-  })
+  const [route, setRoute] = useState(() => resolveNavRoute(typeof window === 'undefined' ? '' : window.location.hash, loadNavState()))
+  const routeRef = useRef(route)
+  const { activeTab: activeId, strategyView, assistantOpen } = route
+  const [mountedTabs, setMountedTabs] = useState(() => new Set<NavTabId>([activeId]))
   const [headerBackByTab, setHeaderBackByTab] = useState<{
     projects: HeaderBackAction | null
     wishes: HeaderBackAction | null
   }>({ projects: null, wishes: null })
-  const [resetRequests, setResetRequests] = useState<Record<TabId, number>>({
+  const [resetRequests, setResetRequests] = useState<Record<NavTabId, number>>({
     day: 0,
+    month: 0,
     projects: 0,
-    goals: 0,
-    balance: 0,
+    strategy: 0,
     wishes: 0,
   })
   const [dataOpen, setDataOpen] = useState(false)
   const [dayDate, setDayDate] = useState<Temporal.PlainDate | null>(null)
-  const [dayMode, setDayMode] = useState<'day' | 'month'>('day')
+  const [dayMode, setDayMode] = useState<'day' | 'month'>(activeId === 'month' ? 'month' : 'day')
   const [visibleMonth, setVisibleMonth] = useState<Temporal.PlainDate | null>(null)
   const [dayJumpRequest, setDayJumpRequest] = useState(0)
+  const [scheduleTaskRequest, setScheduleTaskRequest] = useState<{ id: string; serial: number }>()
   const [dbLifecycle, setDbLifecycle] = useState<DbLifecycleState>(() => ({ versionChange: null, blocked: false }))
   const [incompatibleError, setIncompatibleError] = useState<string | null>(null)
   const [bottomDockEl, setBottomDockEl] = useState<HTMLDivElement | null>(null)
@@ -108,6 +97,37 @@ export function App() {
   const [backupBannerExporting, setBackupBannerExporting] = useState(false)
   const diagTapCountRef = useState(() => ({ count: 0, lastAt: 0 }))[0]
   const lastSyncedLangRef = useRef<Locale | undefined>(undefined)
+
+  const applyRoute = useCallback((next: AppRoute) => {
+    routeRef.current = next
+    setRoute(next)
+    setMountedTabs(previous => previous.has(next.activeTab) ? previous : new Set([...previous, next.activeTab]))
+    if (next.activeTab === 'day' || next.activeTab === 'month') setDayMode(next.activeTab)
+    saveNavPatch({ activeTab: next.activeTab, strategyView: next.strategyView })
+    if (typeof window !== 'undefined') replaceRouteHash(next)
+  }, [])
+
+  const openTab = useCallback((tab: NavTabId) => {
+    applyRoute({ ...routeRef.current, activeTab: tab, assistantOpen: false })
+  }, [applyRoute])
+
+  const handleScheduleTask = useCallback((id: string) => {
+    openTab('day')
+    setScheduleTaskRequest(previous => ({ id, serial: (previous?.serial ?? 0) + 1 }))
+  }, [openTab])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    applyRoute(routeRef.current)
+    const readRoute = () => applyRoute(resolveNavRoute(window.location.hash, routeRef.current))
+    window.addEventListener('hashchange', readRoute)
+    // Closing a nested level navigates browser history. Keep the tab in the URL when that pop is internal.
+    const unsubscribe = historyStack.subscribeProgrammaticPop(() => replaceRouteHash(routeRef.current))
+    return () => {
+      window.removeEventListener('hashchange', readRoute)
+      unsubscribe()
+    }
+  }, [applyRoute])
 
   useEffect(() => {
     const zone = bottomZoneRef.current
@@ -246,7 +266,7 @@ export function App() {
   const usesBottomDock = Boolean(storage?.ok && !schemaConflictMessage)
   const effectiveDayDate = dayDate ?? Temporal.Now.plainDateISO(timeZone)
   const effectiveMonth = visibleMonth ?? effectiveDayDate.with({ day: 1 })
-  const isMonthScreen = active.id === 'day' && usesBottomDock && dayMode === 'month'
+  const isMonthScreen = active.id === 'month' && usesBottomDock
   const activeHeaderBack =
     active.id === 'projects'
       ? headerBackByTab.projects
@@ -309,8 +329,7 @@ export function App() {
             variant="ghost"
             aria-label={t('header.openAssistant', undefined, locale)}
             onClick={() => {
-              setAssistantOpen(true)
-              if (typeof window !== 'undefined') window.location.hash = '#/assistant'
+              applyRoute({ ...routeRef.current, assistantOpen: true })
             }}
           >
             <DsIcon name="assistant" size={20} />
@@ -380,24 +399,27 @@ export function App() {
             </p>
           ) : (
             <>
-              {mountedTabs.day && (
+              {(mountedTabs.has('day') || mountedTabs.has('month')) && (
                 <div
-                  className={`tab-pane main-day ${active.id === 'day' ? '' : 'tab-pane-hidden'}`}
-                  aria-hidden={active.id !== 'day'}
-                  inert={active.id !== 'day'}
+                  className={`tab-pane main-day ${active.id === 'day' || active.id === 'month' ? '' : 'tab-pane-hidden'}`}
+                  aria-hidden={active.id !== 'day' && active.id !== 'month'}
+                  inert={active.id !== 'day' && active.id !== 'month'}
                 >
                   <DayView
                     timeZone={timeZone}
-                    isActive={active.id === 'day'}
+                    isActive={active.id === 'day' || active.id === 'month'}
+                    mode={dayMode}
                     onHeaderDateChange={setDayDate}
-                    onModeChange={setDayMode}
+                    onModeChange={openTab}
                     onVisibleMonthChange={setVisibleMonth}
                     jumpOpenRequest={dayJumpRequest}
                     todayRequest={resetRequests.day}
+                    monthTodayRequest={resetRequests.month}
+                    scheduleTaskRequest={scheduleTaskRequest}
                   />
                 </div>
               )}
-              {mountedTabs.projects && (
+              {mountedTabs.has('projects') && (
                 <div
                   className={`tab-pane main-day ${active.id === 'projects' ? '' : 'tab-pane-hidden'}`}
                   aria-hidden={active.id !== 'projects'}
@@ -407,35 +429,39 @@ export function App() {
                     isActive={active.id === 'projects'}
                     resetRequest={resetRequests.projects}
                     onHeaderBackChange={handleProjectsHeaderBackChange}
-                  />
-                </div>
-              )}
-              {mountedTabs.goals && (
-                <div
-                  className={`tab-pane main-day ${active.id === 'goals' ? '' : 'tab-pane-hidden'}`}
-                  aria-hidden={active.id !== 'goals'}
-                  inert={active.id !== 'goals'}
-                >
-                  <GoalsView
+                    onScheduleTask={handleScheduleTask}
                     timeZone={timeZone}
-                    isActive={active.id === 'goals'}
-                    resetRequest={resetRequests.goals}
                   />
                 </div>
               )}
-              {mountedTabs.balance && (
+              {mountedTabs.has('strategy') && (
                 <div
-                  className={`tab-pane main-day ${active.id === 'balance' ? '' : 'tab-pane-hidden'}`}
-                  aria-hidden={active.id !== 'balance'}
-                  inert={active.id !== 'balance'}
+                  className={`tab-pane main-day ${active.id === 'strategy' ? '' : 'tab-pane-hidden'}`}
+                  aria-hidden={active.id !== 'strategy'}
+                  inert={active.id !== 'strategy'}
                 >
-                  <BalanceView
-                    isActive={active.id === 'balance'}
-                    resetRequest={resetRequests.balance}
-                  />
+                  <div className="strategy-segments">
+                    <DsSegmented<StrategyView>
+                      ariaLabel={t('nav.strategy', undefined, locale)}
+                      value={strategyView}
+                      onChange={value => applyRoute({ ...routeRef.current, strategyView: value })}
+                      options={[
+                        { value: 'goals', label: t('nav.goals', undefined, locale) },
+                        { value: 'balance', label: t('nav.balance', undefined, locale) },
+                      ]}
+                    />
+                  </div>
+                  <div className="strategy-content">
+                    <div className={`tab-pane ${strategyView === 'goals' ? '' : 'tab-pane-hidden'}`} inert={strategyView !== 'goals'}>
+                      <GoalsView timeZone={timeZone} isActive={active.id === 'strategy' && strategyView === 'goals'} resetRequest={resetRequests.strategy} />
+                    </div>
+                    <div className={`tab-pane ${strategyView === 'balance' ? '' : 'tab-pane-hidden'}`} inert={strategyView !== 'balance'}>
+                      <BalanceView isActive={active.id === 'strategy' && strategyView === 'balance'} resetRequest={resetRequests.strategy} />
+                    </div>
+                  </div>
                 </div>
               )}
-              {mountedTabs.wishes && (
+              {mountedTabs.has('wishes') && (
                 <div
                   className={`tab-pane main-day ${active.id === 'wishes' ? '' : 'tab-pane-hidden'}`}
                   aria-hidden={active.id !== 'wishes'}
@@ -468,13 +494,10 @@ export function App() {
                   setResetRequests(prev => ({ ...prev, [tab.id]: prev[tab.id] + 1 }))
                   return
                 }
-                setMountedTabs(prev => (prev[tab.id] ? prev : { ...prev, [tab.id]: true }))
-                setActiveId(tab.id)
-                saveNavPatch({ activeTab: tab.id })
-                if (typeof window !== 'undefined') window.location.hash = `#/${tab.id}`
+                openTab(tab.id)
               }}
             >
-              <DsIcon name={tab.id} />
+              <DsIcon name={tab.icon} />
               <span className="ds-nav-label">{t(tab.labelKey, undefined, locale)}</span>
             </button>
           ))}
@@ -485,8 +508,7 @@ export function App() {
           onBackupExported={() => setBackupReminderTick(tick => tick + 1)}
           onOpenAssistant={() => {
             setDataOpen(false)
-            setAssistantOpen(true)
-            if (typeof window !== 'undefined') window.location.hash = '#/assistant'
+            applyRoute({ ...routeRef.current, assistantOpen: true })
           }}
         />
       </DsBottomSheet>
@@ -494,13 +516,11 @@ export function App() {
         open={assistantOpen}
         timeZone={timeZone}
         onClose={() => {
-          setAssistantOpen(false)
-          if (typeof window !== 'undefined') window.location.hash = `#/${active.id}`
+          applyRoute({ ...routeRef.current, assistantOpen: false })
         }}
         onOpenSettings={() => {
-          setAssistantOpen(false)
+          applyRoute({ ...routeRef.current, assistantOpen: false })
           setDataOpen(true)
-          if (typeof window !== 'undefined') window.location.hash = `#/${active.id}`
         }}
       />
       <FirstSignInSheet />

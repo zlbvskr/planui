@@ -2,7 +2,10 @@ import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import type { ProjectLocation } from '../domain/project-tree'
 
-export type NavTabId = 'day' | 'projects' | 'goals' | 'balance' | 'wishes'
+export type NavTabId = 'day' | 'month' | 'projects' | 'strategy' | 'wishes'
+export type StrategyView = 'goals' | 'balance'
+export type NavRoute = { activeTab: NavTabId; strategyView: StrategyView; assistantOpen: boolean }
+type ScrollView = NavTabId | StrategyView
 
 export type HeaderBackAction = {
   label: string
@@ -17,18 +20,21 @@ export interface SavedDayAnchor {
 
 export interface PersistedNavState {
   activeTab: NavTabId
+  strategyView: StrategyView
   projectsLocation: ProjectLocation
   wishesFolderId: string | null
-  scrollByTab: Partial<Record<NavTabId, number>>
+  scrollByTab: Partial<Record<ScrollView, number>>
   dayAnchor: SavedDayAnchor | null
 }
 
 const STORAGE_KEY = 'planui:ui.nav.v1'
 const LEGACY_STORAGE_KEY = 'planner.ui.nav.v1'
-const VALID_TABS = new Set<NavTabId>(['day', 'projects', 'goals', 'balance', 'wishes'])
+const VALID_TABS = new Set<NavTabId>(['day', 'month', 'projects', 'strategy', 'wishes'])
+const SCROLL_VIEWS: readonly ScrollView[] = [...VALID_TABS, 'goals', 'balance']
 
 const DEFAULT_NAV_STATE: PersistedNavState = {
   activeTab: 'day',
+  strategyView: 'goals',
   projectsLocation: { kind: 'root' },
   wishesFolderId: null,
   scrollByTab: {},
@@ -80,17 +86,32 @@ function parseDayAnchor(raw: unknown): SavedDayAnchor | null {
   return null
 }
 
-function parseScrollByTab(raw: unknown): Partial<Record<NavTabId, number>> {
-  const out: Partial<Record<NavTabId, number>> = {}
+function parseScrollByTab(raw: unknown): Partial<Record<ScrollView, number>> {
+  const out: Partial<Record<ScrollView, number>> = {}
   if (!raw || typeof raw !== 'object') return out
   const obj = raw as Record<string, unknown>
-  for (const tab of VALID_TABS) {
+  for (const tab of SCROLL_VIEWS) {
     const val = obj[tab]
     if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
       out[tab] = Math.round(val)
     }
   }
   return out
+}
+
+export function resolveNavRoute(
+  hash: string,
+  remembered: Pick<PersistedNavState, 'activeTab' | 'strategyView'>,
+): NavRoute {
+  const tab = hash.replace(/^#\/?/, '')
+  if (tab === 'goals' || tab === 'balance') {
+    return { activeTab: 'strategy' as const, strategyView: tab, assistantOpen: false }
+  }
+  return {
+    activeTab: VALID_TABS.has(tab as NavTabId) ? tab as NavTabId : remembered.activeTab,
+    strategyView: remembered.strategyView,
+    assistantOpen: tab === 'assistant',
+  }
 }
 
 export function loadNavState(
@@ -115,16 +136,15 @@ export function loadNavState(
     if (!raw) return { ...DEFAULT_NAV_STATE, scrollByTab: {} }
     const parsed = JSON.parse(raw) as Record<string, unknown>
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_NAV_STATE, scrollByTab: {} }
-    const activeTab =
-      typeof parsed.activeTab === 'string' && VALID_TABS.has(parsed.activeTab as NavTabId)
-        ? (parsed.activeTab as NavTabId)
-        : 'day'
+    const legacyStrategy = parsed.activeTab === 'goals' || parsed.activeTab === 'balance' ? parsed.activeTab : null
+    const activeTab = legacyStrategy ? 'strategy' : VALID_TABS.has(parsed.activeTab as NavTabId) ? parsed.activeTab as NavTabId : 'day'
     const wishesFolderId =
       typeof parsed.wishesFolderId === 'string' && parsed.wishesFolderId.length > 0
         ? parsed.wishesFolderId
         : null
     return {
       activeTab,
+      strategyView: legacyStrategy ?? (parsed.strategyView === 'balance' ? 'balance' : 'goals'),
       projectsLocation: parseProjectLocation(parsed.projectsLocation),
       wishesFolderId,
       scrollByTab: parseScrollByTab(parsed.scrollByTab),
@@ -143,6 +163,7 @@ export function saveNavPatch(
   const current = loadNavState(store)
   const next: PersistedNavState = {
     activeTab: patch.activeTab ?? current.activeTab,
+    strategyView: patch.strategyView ?? current.strategyView,
     projectsLocation: patch.projectsLocation ?? current.projectsLocation,
     wishesFolderId: patch.wishesFolderId !== undefined ? patch.wishesFolderId : current.wishesFolderId,
     scrollByTab: patch.scrollByTab ? { ...current.scrollByTab, ...patch.scrollByTab } : current.scrollByTab,
@@ -159,7 +180,7 @@ export function saveNavPatch(
 }
 
 export function saveTabScroll(
-  tab: NavTabId,
+  tab: ScrollView,
   scrollTop: number,
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
 ): void {
@@ -168,7 +189,7 @@ export function saveTabScroll(
 }
 
 export function loadTabScroll(
-  tab: NavTabId,
+  tab: ScrollView,
   storage?: Pick<Storage, 'getItem' | 'setItem'> | null,
 ): number {
   return loadNavState(storage).scrollByTab[tab] ?? 0
@@ -178,7 +199,7 @@ export function loadTabScroll(
  * Persists and restores scrollTop for a tab's internal scroll container across PWA restarts.
  */
 export function usePersistedTabScroll(
-  tab: NavTabId,
+  tab: ScrollView,
   ref: RefObject<HTMLElement | null>,
   ready: boolean,
 ): void {

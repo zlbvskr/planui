@@ -88,6 +88,7 @@ export interface UseDragReorderOptions<Meta = undefined> {
   fallbackSize: number
   swapRatio: number
   minSettleMs?: number
+  commitOnRelease?: boolean
   onCommit: (finalOrderIds: string[], meta: Meta) => void
   onUnchangedRelease?: (info: { id: string; maxTravel: number; meta: Meta }) => void
 }
@@ -99,6 +100,7 @@ export function useDragReorder<Meta = undefined, TEl extends HTMLElement = HTMLE
   fallbackSize,
   swapRatio,
   minSettleMs = 180,
+  commitOnRelease = false,
   onCommit,
   onUnchangedRelease,
 }: UseDragReorderOptions<Meta>) {
@@ -312,18 +314,19 @@ export function useDragReorder<Meta = undefined, TEl extends HTMLElement = HTMLE
 
       setDragState(prev => (prev ? { ...prev, settling: true } : null))
       settleCancelRef.current?.()
+      if (changed && commitOnRelease) onCommitRef.current(finalOrderIds, current.meta)
 
       const finish = () => {
         settleCancelRef.current = null
         setDragState(null)
-        if (changed) {
-          onCommitRef.current(finalOrderIds, current.meta)
-        } else {
+        if (!changed) {
           onUnchangedReleaseRef.current?.({
             id: current.id,
             maxTravel: current.maxTravel,
             meta: current.meta,
           })
+        } else if (!commitOnRelease) {
+          onCommitRef.current(finalOrderIds, current.meta)
         }
       }
 
@@ -358,7 +361,7 @@ export function useDragReorder<Meta = undefined, TEl extends HTMLElement = HTMLE
         cancelSpring()
       }
     },
-    [minSettleMs],
+    [commitOnRelease, minSettleMs],
   )
 
   const cancel = useCallback((pointerId: number) => {

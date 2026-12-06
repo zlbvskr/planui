@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 import { Temporal, fullDateLabel } from '../calendar'
-import type { MonthData } from '../data/month'
+import type { MissionCalendarMarker, MonthData } from '../data/month'
 import type { Result } from '../data/errors'
 import type { PaintTool } from '../time/shifts'
 import { prefersReducedMotion } from '../ds/motion'
+import { DsIcon } from '../ds/DsIcon'
 import type { PaintPhase } from './paint'
 import {
   MONTH_TOTAL_HEIGHT,
@@ -33,6 +34,7 @@ export function MonthGrid({
   previewSet,
   entriesByDate,
   visualsByDate,
+  missionMarkers,
   chooseDate,
   onCommitSingleDate,
 }: {
@@ -52,6 +54,7 @@ export function MonthGrid({
   previewSet: ReadonlySet<string>
   entriesByDate: ReadonlyMap<string, MonthDayEntry[]>
   visualsByDate: ReadonlyMap<string, MonthCellVisuals>
+  missionMarkers?: ReadonlyMap<string, readonly MissionCalendarMarker[]>
   chooseDate: (date: Temporal.PlainDate) => void
   onCommitSingleDate: (iso: string) => void
 }) {
@@ -110,6 +113,8 @@ export function MonthGrid({
               const firstShort = firstDayShortMonth(date, locale)
               const edges = monthBoundaryEdges(date, locale, weekStart)
               const recovery = recoveryDates.has(iso)
+              const markers = missionMarkers?.get(iso) ?? []
+              const markerLabels = markers.map(marker => t(marker.kind === 'unlock' ? 'month.missionUnlock' : 'month.missionFollowUp', { title: marker.title }, locale))
 
               return (
                 <button
@@ -138,6 +143,7 @@ export function MonthGrid({
                         }, locale)
                       : fullDateLabel(date, locale),
                     recovery ? t('month.nightRecovery') : null,
+                    ...markerLabels,
                   ].filter(Boolean).join(' · ')}
                   aria-current={isToday ? 'date' : undefined}
                   onClick={e => {
@@ -237,6 +243,12 @@ export function MonthGrid({
                   </span>
 
                   {recovery && <span className="month-recovery-marker" title={t('month.nightRecovery')} aria-hidden="true">☾</span>}
+                  {markers.length > 0 && (
+                    <span className="month-mission-marker" title={markerLabels.join('\n')} aria-hidden="true">
+                      <DsIcon name="clock" size={12} />
+                      {markers.length > 1 && <span className="ds-num">{markers.length}</span>}
+                    </span>
+                  )}
 
                   {dayShifts.length > 0 && (
                     <span className="month-shift-stack" aria-hidden="true">

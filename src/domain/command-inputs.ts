@@ -2,16 +2,30 @@ import { z } from 'zod'
 import { TaskSchema, intervalFields, schemas } from './schemas'
 import type { TableName } from './types'
 
-export const taskCreateInput = z.strictObject(TaskSchema.shape).pick({ title: true, projectId: true, stageId: true, isReady: true, energy: true, subtasks: true, defaultDurationMinutes: true, measure: true, deadline: true, order: true }).partial().required({ title: true })
+const missionTaskFields = {
+  dependsOnTaskIds: TaskSchema.shape.dependsOnTaskIds,
+  unlockAt: TaskSchema.shape.unlockAt,
+  waitingOn: TaskSchema.shape.waitingOn,
+  followUpAt: TaskSchema.shape.followUpAt,
+  blockedByWishId: TaskSchema.shape.blockedByWishId,
+  context: TaskSchema.shape.context,
+  stepSize: TaskSchema.shape.stepSize,
+}
 export const taskEditInput = z.strictObject({
   title: TaskSchema.shape.title.optional(),
-  energy: TaskSchema.shape.energy.removeDefault().optional(),
+  energy: TaskSchema.shape.energy,
   subtasks: TaskSchema.shape.subtasks.removeDefault().optional(),
   isReady: TaskSchema.shape.isReady.removeDefault().optional(),
   defaultDurationMinutes: TaskSchema.shape.defaultDurationMinutes.removeDefault().optional(),
   measure: TaskSchema.shape.measure.removeDefault().optional(),
   deadline: TaskSchema.shape.deadline.removeDefault().optional(),
   order: TaskSchema.shape.order.removeDefault().optional(),
+  ...missionTaskFields,
+})
+export const taskCreateInput = taskEditInput.extend({
+  title: TaskSchema.shape.title,
+  projectId: TaskSchema.shape.projectId.removeDefault().optional(),
+  stageId: TaskSchema.shape.stageId.removeDefault().optional(),
 })
 export const intervalInput = z.strictObject(intervalFields)
 export const containerName = z.enum(['folders', 'projects', 'stages', 'goals', 'spheres', 'wishFolders', 'shiftTemplates'])

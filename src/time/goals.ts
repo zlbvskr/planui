@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill'
 import { scoreColor } from '../domain/balance'
 import { formatShortDate, getLocale, getMonthName, t, type Locale } from '../i18n'
+import type { Goal } from '../domain/types'
 
 export const GOAL_DAY_PX = 4
 export const GOAL_MIN_DAY_PX = 1
@@ -160,12 +161,12 @@ export type GoalPace = {
 }
 
 export function goalPace(
-  goal: { startDate: string; deadline: string | null; completedAt: string | null },
+  goal: Pick<Goal, 'startDate' | 'deadline' | 'completedAt' | 'horizon'>,
   progress: number | null,
   today: string,
   locale: Locale = getLocale(),
 ): GoalPace | null {
-  if (!goal.deadline || progress === null || goal.completedAt !== null) return null
+  if (goal.horizon === 'vector' || !goal.deadline || progress === null || goal.completedAt !== null) return null
   const start = Temporal.PlainDate.from(goal.startDate)
   const end = Temporal.PlainDate.from(goal.deadline)
   const now = Temporal.PlainDate.from(today)
@@ -203,7 +204,7 @@ export type GoalCardMetaParts = {
 }
 
 export function buildGoalCardMetaParts(
-  goal: { deadline: string | null; completedAt: string | null },
+  goal: Pick<Goal, 'deadline' | 'completedAt' | 'horizon'>,
   folderTitle: string | null,
   today: string,
   timeZone: string,
@@ -218,13 +219,17 @@ export function buildGoalCardMetaParts(
       .toString()
     deadlineText = t('goals.completedOn', { date: formatShortDate(completedDate, locale) }, locale)
   } else if (goal.deadline) {
-    const remaining = Temporal.PlainDate.from(today).until(Temporal.PlainDate.from(goal.deadline)).days
     const datePart = t('format.until', { date: formatShortDate(goal.deadline, locale) }, locale)
-    if (remaining > 0) deadlineText = t('goals.daysLeft', { datePart, days: remaining }, locale)
-    else if (remaining === 0) deadlineText = t('goals.dueToday', { datePart }, locale)
-    else {
-      overdue = true
-      deadlineText = t('goals.overdueDays', { datePart, days: Math.abs(remaining) }, locale)
+    if (goal.horizon === 'vector') {
+      deadlineText = datePart
+    } else {
+      const remaining = Temporal.PlainDate.from(today).until(Temporal.PlainDate.from(goal.deadline)).days
+      if (remaining > 0) deadlineText = t('goals.daysLeft', { datePart, days: remaining }, locale)
+      else if (remaining === 0) deadlineText = t('goals.dueToday', { datePart }, locale)
+      else {
+        overdue = true
+        deadlineText = t('goals.overdueDays', { datePart, days: Math.abs(remaining) }, locale)
+      }
     }
   }
   const folderText = folderTitle ? t('goals.folderPrefix', { title: folderTitle }, locale) : null

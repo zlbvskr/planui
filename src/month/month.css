@@ -8,6 +8,19 @@
   color: var(--ds-text);
 }
 
+.month-mission-marker {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0.25rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 0.6875rem;
+  color: var(--ds-text);
+}
+
 .month-shell {
   position: relative;
   display: flex;

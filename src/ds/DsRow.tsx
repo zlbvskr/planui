@@ -16,6 +16,7 @@ export function DsRow({
   checkLabel,
   checkDisabled = false,
   trailingAction,
+  children,
   dotColor,
   stripeColor,
   bottomProgress,
@@ -42,6 +43,7 @@ export function DsRow({
   checkLabel?: string
   checkDisabled?: boolean
   trailingAction?: ReactNode
+  children?: ReactNode
   dotColor?: string
   stripeColor?: string
   bottomProgress?: { value: number; color: string; label?: string }
@@ -116,94 +118,97 @@ export function DsRow({
       data-collapsing={swipe.collapsing ? 'true' : undefined}
     >
       <div className="ds-row-collapse-inner">
-        {(onSwipeLeft || onSwipeRight || previewSwipe) && (
-          <div className="ds-row-actions-bg" aria-hidden="true">
-            <span
-              className="ds-row-action-left"
-              data-threshold={swipe.thresholdSide === 'right' ? 'true' : undefined}
-            >
-              <span className="ds-row-action-icon">
-                <DsIcon name="check" />
+        <div className="ds-row-swipe-header">
+          {(onSwipeLeft || onSwipeRight || previewSwipe) && (
+            <div className="ds-row-actions-bg" aria-hidden="true">
+              <span
+                className="ds-row-action-left"
+                data-threshold={swipe.thresholdSide === 'right' ? 'true' : undefined}
+              >
+                <span className="ds-row-action-icon">
+                  <DsIcon name="check" />
+                </span>
+                <span>{resolvedRightLabel}</span>
               </span>
-              <span>{resolvedRightLabel}</span>
-            </span>
-            <span
-              className="ds-row-action-right"
-              data-threshold={swipe.thresholdSide === 'left' ? 'true' : undefined}
-            >
-              <span>{resolvedLeftLabel}</span>
-              <span className="ds-row-action-icon">
-                <DsIcon name="trash" />
+              <span
+                className="ds-row-action-right"
+                data-threshold={swipe.thresholdSide === 'left' ? 'true' : undefined}
+              >
+                <span>{resolvedLeftLabel}</span>
+                <span className="ds-row-action-icon">
+                  <DsIcon name="trash" />
+                </span>
               </span>
-            </span>
-          </div>
-        )}
-        <div
-          className="ds-row-surface"
-          data-dragging={swipe.dragging ? 'true' : undefined}
-          data-sliding-out={swipe.slidingOut ? 'true' : undefined}
-          data-selected={selected ? 'true' : undefined}
-          data-done={visualDone ? 'true' : undefined}
-          data-has-stripe={stripeColor ? 'true' : undefined}
-          style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
-          {...swipe.surfaceProps}
-        >
-          {stripeColor && (
-            <span
-              className="ds-row-stripe"
-              aria-hidden="true"
-              style={{ ['--ds-stripe-color' as string]: stripeColor }}
-            />
+            </div>
           )}
-          {dotColor && !checkbox && (
-            <span
-              className="ds-row-dot"
-              aria-hidden="true"
-              style={{ background: dotColor }}
-            />
-          )}
-          {checkbox && (
+          <div
+            className="ds-row-surface"
+            data-dragging={swipe.dragging ? 'true' : undefined}
+            data-sliding-out={swipe.slidingOut ? 'true' : undefined}
+            data-selected={selected ? 'true' : undefined}
+            data-done={visualDone ? 'true' : undefined}
+            data-has-stripe={stripeColor ? 'true' : undefined}
+            style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
+            {...swipe.surfaceProps}
+          >
+            {stripeColor && (
+              <span
+                className="ds-row-stripe"
+                aria-hidden="true"
+                style={{ ['--ds-stripe-color' as string]: stripeColor }}
+              />
+            )}
+            {dotColor && !checkbox && (
+              <span
+                className="ds-row-dot"
+                aria-hidden="true"
+                style={{ background: dotColor }}
+              />
+            )}
+            {checkbox && (
+              <button
+                type="button"
+                className="ds-row-check"
+                aria-label={checkLabel ?? (visualDone
+                  ? t('row.returnItemAria', { title }, locale)
+                  : t('row.completeItemAria', { title }, locale))}
+                disabled={checkDisabled}
+                aria-pressed={visualDone}
+                onClick={e => {
+                  e.stopPropagation()
+                  handleToggleCheck()
+                }}
+              >
+                <DsCheckCircle checked={visualDone} />
+              </button>
+            )}
             <button
               type="button"
-              className="ds-row-check"
-              aria-label={checkLabel ?? (visualDone
-                ? t('row.returnItemAria', { title }, locale)
-                : t('row.completeItemAria', { title }, locale))}
-              disabled={checkDisabled}
-              aria-pressed={visualDone}
-              onClick={e => {
-                e.stopPropagation()
-                handleToggleCheck()
+              className="ds-row-hit"
+              onClick={() => {
+                if (swipe.suppressClickRef.current) {
+                  swipe.suppressClickRef.current = false
+                  return
+                }
+                onTap?.()
               }}
             >
-              <DsCheckCircle checked={visualDone} />
+              <span className={`ds-row-title ${visualDone ? 'ds-row-title-done' : ''}`.trim()}>{title}</span>
+              {meta && <span className="ds-row-meta">{meta}</span>}
+              {bottomProgress && (
+                <span className="ds-row-progress">
+                  <DsProgress
+                    value={bottomProgress.value}
+                    color={bottomProgress.color}
+                    label={bottomProgress.label}
+                  />
+                </span>
+              )}
             </button>
-          )}
-          <button
-            type="button"
-            className="ds-row-hit"
-            onClick={() => {
-              if (swipe.suppressClickRef.current) {
-                swipe.suppressClickRef.current = false
-                return
-              }
-              onTap?.()
-            }}
-          >
-            <span className={`ds-row-title ${visualDone ? 'ds-row-title-done' : ''}`.trim()}>{title}</span>
-            {meta && <span className="ds-row-meta">{meta}</span>}
-            {bottomProgress && (
-              <span className="ds-row-progress">
-                <DsProgress
-                  value={bottomProgress.value}
-                  color={bottomProgress.color}
-                  label={bottomProgress.label}
-                />
-              </span>
-            )}
-          </button>
-          {trailingAction && <div className="ds-row-trailing">{trailingAction}</div>}
+            {trailingAction && <div className="ds-row-trailing">{trailingAction}</div>}
+          </div>
         </div>
+        {children}
       </div>
     </li>
   )

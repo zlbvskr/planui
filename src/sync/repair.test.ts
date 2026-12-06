@@ -758,6 +758,154 @@ test('repairDataset breaks blockerRef cycles and wishFolders parent cycles deter
   assert.ok(log.some(e => e.code === 'wishes.folderCycle'))
 })
 
+test('repairDataset detaches dangling mission links and breaks mission dependency cycles deterministically', () => {
+  const ds = makeBaseDataset()
+  const missingId = uuid(999)
+  ds.projects.push(
+    {
+      id: uuid(101),
+      title: 'Older Project',
+      folderId: null,
+      budgetGoalId: null,
+      status: 'active',
+      lifecycle: 'active',
+      startDate: null,
+      priority: 2,
+      blocker: null,
+      blockerRef: null,
+      dependsOnProjectIds: [missingId],
+      dependsOnStageIds: [uuid(103)],
+      deadline: null,
+      measure: null,
+      progressMode: 'none',
+      order: 0,
+      schemaVersion: 1,
+      createdAt: TS1,
+      updatedAt: TS1,
+    },
+    {
+      id: uuid(102),
+      title: 'Newer Project',
+      folderId: null,
+      budgetGoalId: null,
+      status: 'queued',
+      lifecycle: 'queued',
+      startDate: null,
+      priority: 2,
+      blocker: null,
+      blockerRef: null,
+      dependsOnProjectIds: [uuid(101)],
+      dependsOnStageIds: [missingId],
+      deadline: null,
+      measure: null,
+      progressMode: 'none',
+      order: 1,
+      schemaVersion: 1,
+      createdAt: TS1,
+      updatedAt: TS3,
+    },
+  )
+  ds.stages.push({
+    id: uuid(103),
+    title: 'Seq Stage',
+    projectId: uuid(102),
+    number: 1,
+    executionMode: 'sequential',
+    dependsOnStageIds: [missingId],
+    deadline: null,
+    measure: null,
+    progressMode: 'none',
+    order: 0,
+    schemaVersion: 1,
+    createdAt: TS1,
+    updatedAt: TS2,
+  })
+  ds.tasks.push(
+    {
+      id: uuid(104),
+      title: 'Step 1',
+      projectId: uuid(102),
+      stageId: uuid(103),
+      isReady: true,
+      energy: null,
+      dependsOnTaskIds: [uuid(105)],
+      blockedByWishId: missingId,
+      subtasks: [],
+      state: 'open',
+      readyState: 'ready',
+      defaultDurationMinutes: 30,
+      completedAt: null,
+      completionContext: null,
+      completionHistory: [],
+      deadline: null,
+      measure: null,
+      order: 0,
+      schemaVersion: 1,
+      createdAt: TS1,
+      updatedAt: TS3,
+    },
+    {
+      id: uuid(105),
+      title: 'Step 2',
+      projectId: uuid(102),
+      stageId: uuid(103),
+      isReady: false,
+      energy: null,
+      dependsOnTaskIds: [missingId],
+      subtasks: [],
+      state: 'open',
+      readyState: 'waiting',
+      defaultDurationMinutes: 30,
+      completedAt: null,
+      completionContext: null,
+      completionHistory: [],
+      deadline: null,
+      measure: null,
+      order: 1,
+      schemaVersion: 1,
+      createdAt: TS1,
+      updatedAt: TS1,
+    },
+  )
+  ds.wishes.push({
+    id: uuid(106),
+    title: 'Seasonal tool',
+    wishFolderId: null,
+    kind: 'purchase',
+    urgency: 'flexible',
+    currency: 'UAH',
+    price: null,
+    saved: null,
+    deadline: null,
+    tags: [],
+    blockedByProjectId: null,
+    blockedByStageId: missingId,
+    unlocksProjectId: null,
+    purchasedAt: null,
+    measure: null,
+    order: 0,
+    schemaVersion: 1,
+    createdAt: TS1,
+    updatedAt: TS1,
+  })
+
+  const { dataset, log } = repairDataset(ds)
+  validateDataset(dataset)
+
+  // Dangling links detached
+  assert.deepEqual(dataset.projects.find(p => p.id === uuid(101))?.dependsOnProjectIds, [])
+  assert.deepEqual(dataset.stages[0]?.dependsOnStageIds, [])
+  assert.deepEqual(dataset.tasks.find(t => t.id === uuid(105))?.dependsOnTaskIds, [])
+  assert.equal(dataset.tasks.find(t => t.id === uuid(104))?.blockedByWishId, null)
+  assert.equal(dataset.wishes[0]?.blockedByStageId, null)
+
+  // Cycles broken deterministically: Newer Project -> Older Project broken (TS3 > TS1), Step 1 -> Step 2 broken
+  assert.deepEqual(dataset.projects.find(p => p.id === uuid(102))?.dependsOnProjectIds, [])
+  assert.deepEqual(dataset.tasks.find(t => t.id === uuid(104))?.dependsOnTaskIds, [])
+  assert.ok(log.some(e => e.code === 'integrity.missingRef' && e.action === 'detached'))
+  assert.ok(log.some(e => e.code === 'integrity.missionCycle' && e.action === 'detached'))
+})
+
 test('property-style: repairDataset always produces a dataset passing validateDataset and is deterministic', () => {
   // Deterministic PRNG (Mulberry32)
   let seed = 0x51a7b001
@@ -808,8 +956,11 @@ test('property-style: repairDataset always produces a dataset passing validateDa
         folderId: rand() < 0.7 ? pick(idPool) : null,
         budgetGoalId: rand() < 0.5 ? pick(idPool) : null,
         status: pick(['active', 'queued', 'scheduled', 'completed']),
+        lifecycle: pick(['active', 'limited', 'queued', 'frozen', 'completed']),
         startDate: rand() < 0.5 ? '2026-12-01' : null,
         blockerRef: rand() < 0.6 ? { kind: pick(['goals', 'projects', 'tasks']), id: pick(idPool) } : null,
+        dependsOnProjectIds: rand() < 0.5 ? [pick(idPool)] : [],
+        dependsOnStageIds: rand() < 0.4 ? [pick(idPool)] : [],
         createdAt: pick(timestamps),
         updatedAt: pick(timestamps),
       })
@@ -817,6 +968,8 @@ test('property-style: repairDataset always produces a dataset passing validateDa
         id: pick(idPool),
         title: `Stage ${i}`,
         projectId: pick(idPool),
+        executionMode: pick(['parallel', 'sequential']),
+        dependsOnStageIds: rand() < 0.5 ? [pick(idPool)] : [],
         createdAt: pick(timestamps),
         updatedAt: pick(timestamps),
       })
@@ -827,6 +980,8 @@ test('property-style: repairDataset always produces a dataset passing validateDa
         projectId: rand() < 0.7 ? pick(idPool) : null,
         stageId: rand() < 0.6 ? pick(idPool) : null,
         isReady: rand() < 0.5,
+        dependsOnTaskIds: rand() < 0.5 ? [pick(idPool)] : [],
+        blockedByWishId: rand() < 0.3 ? pick(idPool) : null,
         state: completedAt ? 'completed' : 'open',
         readyState: completedAt ? 'completed' : 'waiting',
         completedAt,
@@ -883,6 +1038,7 @@ test('property-style: repairDataset always produces a dataset passing validateDa
         title: `Wish ${i}`,
         wishFolderId: rand() < 0.6 ? pick(idPool) : null,
         blockedByProjectId: rand() < 0.5 ? pick(idPool) : null,
+        blockedByStageId: rand() < 0.4 ? pick(idPool) : null,
         unlocksProjectId: rand() < 0.5 ? pick(idPool) : null,
         createdAt: pick(timestamps),
         updatedAt: pick(timestamps),

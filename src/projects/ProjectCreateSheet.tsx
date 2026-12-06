@@ -2,9 +2,8 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectKind, ProjectLocation } from '../domain/project-tree'
-import { TaskEnergyField } from '../ready/TaskEnergyField'
 import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
-import type { Dataset, Task, TaskSubtask } from '../domain/types'
+import type { Dataset, TaskSubtask } from '../domain/types'
 import {
   DsBottomSheet,
   DsChip,
@@ -13,17 +12,16 @@ import {
   DsDateField,
   DsDatePicker,
   DsFormGroup,
-  DsFormRow,
   DsIcon,
   DsPrimaryButton,
   DsSegmented,
-  DsSwitch,
 } from '../ds/components'
 import { DS_ACCENTS } from '../ds/tokens'
 import { formatNumericDate } from '../settings/preferences'
 import { t, useLocale } from '../i18n'
 
 import { defaultProjectStatusFields, ProjectStatusFields } from './ProjectStatusFields'
+import { ProjectMissionFields, projectMissionValues, StageMissionFields, stageMissionValues, TaskMissionFields, taskMissionValues } from './MissionFields'
 
 const DURATION_PRESETS = [15, 30, 45, 60, 90] as const
 
@@ -64,8 +62,9 @@ export function ProjectCreateSheet({
   const [folderId, setFolderId] = useState<string>(location.kind === 'folders' ? location.id : '')
   const [statusFields, setStatusFields] = useState(defaultProjectStatusFields)
   const [deadline, setDeadline] = useState('')
-  const [isReady, setReady] = useState(false)
-  const [energy, setEnergy] = useState<Task['energy']>(null)
+  const [projectMission, setProjectMission] = useState(() => projectMissionValues())
+  const [stageMission, setStageMission] = useState(() => stageMissionValues())
+  const [taskMission, setTaskMission] = useState(() => taskMissionValues())
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>([])
   const [duration, setDuration] = useState(30)
   const [openPicker, setOpenPicker] = useState<'folder' | 'deadline' | 'duration' | null>(null)
@@ -81,8 +80,9 @@ export function ProjectCreateSheet({
       setDeadline('')
       setStatusFields(defaultProjectStatusFields)
       setDuration(30)
-      setReady(false)
-      setEnergy(null)
+      setProjectMission(projectMissionValues())
+      setStageMission(stageMissionValues())
+      setTaskMission(taskMissionValues())
       setSubtasks([])
       setOpenPicker(null)
       setError('')
@@ -108,7 +108,9 @@ export function ProjectCreateSheet({
           : t('projects.taskPlaceholder', undefined, locale)
 
   const selectedFolder = data.folders.find(f => f.id === folderId)
-  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || isReady || energy !== null || subtasks.length > 0
+  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || subtasks.length > 0 ||
+    JSON.stringify(projectMission) !== JSON.stringify(projectMissionValues()) || JSON.stringify(stageMission) !== JSON.stringify(stageMissionValues()) ||
+    JSON.stringify(taskMission) !== JSON.stringify(taskMissionValues())
 
   async function save() {
     if (!title.trim() || busy) return
@@ -122,6 +124,7 @@ export function ProjectCreateSheet({
         return commands.create('projects', {
           title,
           ...statusFields,
+          ...projectMission,
           folderId: location.kind === 'folders' ? location.id : (folderId || null),
           deadline: deadline || null,
         })
@@ -135,15 +138,14 @@ export function ProjectCreateSheet({
         projectId = stage.projectId
       }
       if (kind === 'stages') {
-        return commands.create('stages', { title, projectId, deadline: deadline || null })
+        return commands.create('stages', { title, projectId, deadline: deadline || null, ...stageMission })
       }
       return commands.createTask({
         title,
         projectId,
         stageId: location.kind === 'stages' ? location.id : null,
         defaultDurationMinutes: duration,
-        isReady,
-        energy,
+        ...taskMission,
         subtasks: subtasks.filter(s => s.title.trim().length > 0),
         deadline: deadline || null,
       })
@@ -295,9 +297,9 @@ export function ProjectCreateSheet({
               value={statusFields}
               onChange={setStatusFields}
               data={data}
-              includeStartDate={false}
               disabled={busy}
             />
+            <ProjectMissionFields data={data} value={projectMission} onChange={setProjectMission} disabled={busy} />
           </>
         )}
 
@@ -389,22 +391,11 @@ export function ProjectCreateSheet({
                   </div>
                 </DsCollapsible>
 
-                <DsFormGroup>
-                  <DsFormRow label={t('ready.inReady', undefined, locale)}>
-                    <DsSwitch
-                      checked={isReady}
-                      disabled={busy}
-                      ariaLabel={t('ready.inReady', undefined, locale)}
-                      onChange={setReady}
-                    />
-                  </DsFormRow>
-                </DsFormGroup>
-
-                <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />
-
+                <TaskMissionFields data={data} value={taskMission} onChange={setTaskMission} disabled={busy} />
                 <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />
               </>
             )}
+            {kind === 'stages' && <StageMissionFields data={data} value={stageMission} onChange={setStageMission} disabled={busy} />}
           </>
         )}
 

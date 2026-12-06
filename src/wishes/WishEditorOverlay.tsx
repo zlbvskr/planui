@@ -2,26 +2,29 @@ import { useId, useState } from 'react'
 import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
-import type { Project, Wish, WishFolder } from '../domain/types'
+import type { Wish, WishFolder } from '../domain/types'
+import { saveWishAndTaskLinks } from '../data/wishes'
+import type { MissionState } from '../domain/mission-graph'
 import { DsBottomSheet, DsButton, DsPrimaryButton } from '../ds/components'
 import { t, useLocale } from '../i18n'
-import { wishDraft, WishFields, wishInput } from './WishFields'
+import { wishDraft, WishFields, wishInput, type WishLinks } from './WishFields'
 
-export function WishEditorOverlay({ db, wish, folders, projects, close }: {
+export function WishEditorOverlay({ db, wish, folders, links, mission, close }: {
   db: PlannerDatabase
   wish: Wish
   folders: readonly WishFolder[]
-  projects: readonly Project[]
+  links: WishLinks
+  mission: MissionState
   close: () => void
 }) {
   const locale = useLocale()
   const commands = usePlannerCommands(db)
   const formId = useId()
-  const allowUnpricedPurchase = wish.kind === 'purchase' && !wish.price
-  const initial = wishDraft(wish.currency, null, wish)
+  const [initial] = useState(() => wishDraft(wish.currency, null, wish, links.tasks.filter(task => task.blockedByWishId === wish.id).map(task => task.id)))
   const [title, setTitle] = useState(wish.title)
   const [draft, setDraft] = useState(initial)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmEarly, setConfirmEarly] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -67,7 +70,7 @@ export function WishEditorOverlay({ db, wish, folders, projects, close }: {
           className="ds-stack-3"
           onSubmit={event => {
             event.preventDefault()
-            void run(async () => commands.edit('wishes', wish.id, wishInput(title, draft, allowUnpricedPurchase)))
+            void run(async () => saveWishAndTaskLinks(commands, wishInput(title, draft), draft.taskIds, { id: wish.id, taskIds: initial.taskIds }))
           }}
         >
           <input
@@ -81,7 +84,20 @@ export function WishEditorOverlay({ db, wish, folders, projects, close }: {
             disabled={busy}
             onChange={event => setTitle(event.target.value)}
           />
-          <WishFields draft={draft} onChange={setDraft} projects={projects} folders={folders} busy={busy} allowUnpricedPurchase={allowUnpricedPurchase} />
+          <WishFields draft={draft} onChange={setDraft} links={links} folders={folders} busy={busy} wishId={wish.id} />
+          {(mission.state === 'locked' || mission.state === 'waiting') && (
+            <div className="ds-stack-1">
+              {confirmEarly ? <>
+                <p className="ds-t-meta">{t('wishes.confirmEarly', undefined, locale)}</p>
+                <DsButton disabled={busy} onClick={() => void run(() => commands.purchaseWish(wish.id, true))}>
+                  {t('wishes.completeEarly', undefined, locale)}
+                </DsButton>
+                <DsButton disabled={busy} onClick={() => setConfirmEarly(false)}>{t('common.cancel', undefined, locale)}</DsButton>
+              </> : <DsButton disabled={busy} onClick={() => setConfirmEarly(true)}>
+                {t('wishes.completeEarly', undefined, locale)}
+              </DsButton>}
+            </div>
+          )}
           <DsButton variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
             {t('common.delete', undefined, locale)}
           </DsButton>

@@ -130,6 +130,9 @@
   z-index: 2;
 }
 
+.goal-lane-track .goal-lane-toggle { position: absolute; top: 0; z-index: 5; background: var(--ds-bg); }
+.goal-lane-contents { position: sticky; left: 0; }
+
 .goal-bar-hit {
   position: absolute;
   top: 0;
@@ -413,6 +416,7 @@
   width: 100%;
   border: 0;
   padding: var(--ds-s-2);
+  padding-inline-end: 52px;
   background: transparent;
   color: var(--ds-text);
   text-align: left;

@@ -52,6 +52,7 @@ export class HistoryStackController {
   private queuedBacks = 0
   private flushScheduled = false
   private pendingProgrammaticPopstates = 0
+  private readonly programmaticPopListeners = new Set<() => void>()
   private lastEdgeTouchAt = -Infinity
   private lastEdgeCancelAt = -Infinity
   private edgeTouchActive = false
@@ -115,6 +116,11 @@ export class HistoryStackController {
 
   peek(): HistoryEntry | null {
     return this.stack.length > 0 ? this.stack[this.stack.length - 1]! : null
+  }
+
+  subscribeProgrammaticPop(listener: () => void): () => void {
+    this.programmaticPopListeners.add(listener)
+    return () => { this.programmaticPopListeners.delete(listener) }
   }
 
   push(id: string, kind: HistoryEntryKind, onPop: (info: HistoryPopInfo) => void): void {
@@ -235,6 +241,7 @@ export class HistoryStackController {
     if (this.disposed) return
     if (this.pendingProgrammaticPopstates > 0) {
       this.pendingProgrammaticPopstates -= 1
+      for (const listener of this.programmaticPopListeners) listener()
       return
     }
     const top = this.stack.pop()
@@ -252,6 +259,7 @@ export class HistoryStackController {
     this.stack.length = 0
     this.queuedBacks = 0
     this.pendingProgrammaticPopstates = 0
+    this.programmaticPopListeners.clear()
     if (this.target) {
       this.target.removeEventListener('popstate', this.onPopStateBound)
       this.target.removeEventListener('touchstart', this.onTouchStartBound, true)

@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatGoalValueLabel } from './GoalCard'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { GoalView } from '../data/goals'
+import { InlineContentsButton } from '../ds/InlineContentsButton'
 import {
   clampGoalDayPx,
   GOAL_DAY_PX,
@@ -31,14 +32,18 @@ export function GoalsTimeline({
   scrollToTodayRequest,
   onTodayInViewChange,
   onSelect,
+  renderContents,
 }: {
   views: readonly GoalView[]
   today: string
   scrollToTodayRequest: number
   onTodayInViewChange?: (inView: boolean) => void
   onSelect: (goalId: string) => void
+  renderContents: (view: GoalView) => ReactNode
 }) {
   const locale = useLocale()
+  const contentsPrefix = useId()
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const [centerDate, setCenterDate] = useState<string>(today)
   const [dayPx, setDayPx] = useState<number>(GOAL_DAY_PX)
@@ -518,6 +523,8 @@ export function GoalsTimeline({
             {views.map(view => {
               const goal = view.goal
               if (!goal.deadline) return null
+              const expanded = expandedGoalId === goal.id
+              const contentsId = `${contentsPrefix}-${goal.id}`
               const label = [goal.title, formatGoalValueLabel(view, today)].filter(Boolean).join(' · ')
               const sphereColor = view.sphere?.color ?? DEFAULT_SPHERE_COLOR
               const geom = goalBarGeometry(
@@ -538,7 +545,8 @@ export function GoalsTimeline({
               const fadeLeftPx = hasViewport ? Math.max(0, viewportBounds.left - barLeft) : 0
               const fadeRightPx = hasViewport ? Math.max(0, barRight - viewportBounds.right) : 0
               const labelPadLeft = clippedLeft ? Math.min(Math.max(12, barWidth - 48), fadeLeftPx + 16) : 12
-              const labelPadRight = clippedRight ? Math.min(Math.max(12, barWidth - 48), fadeRightPx + 16) : 12
+              const rightControlInset = Math.max(0, Math.min(44, barRight - viewportBounds.right + 44))
+              const labelPadRight = Math.min(Math.max(12, barWidth - 48), fadeRightPx + rightControlInset + 12)
               const stickyLabelStyle: CSSProperties = {
                 paddingLeft: `${labelPadLeft}px`,
                 paddingRight: `${labelPadRight}px`,
@@ -615,6 +623,22 @@ export function GoalsTimeline({
                         <span>{label}</span>
                       </button>
                     )}
+                    <InlineContentsButton
+                      title={goal.title}
+                      expanded={expanded}
+                      controls={contentsId}
+                      onToggle={() => setExpandedGoalId(expanded ? null : goal.id)}
+                      className="goal-lane-toggle"
+                      style={{ left: Math.max(0, viewportBounds.right - 44) }}
+                    />
+                  </div>
+                  <div
+                    id={contentsId}
+                    className="inline-contents goal-lane-contents"
+                    hidden={!expanded}
+                    style={{ width: viewportBounds.right - viewportBounds.left || undefined }}
+                  >
+                    {expanded && renderContents(view)}
                   </div>
                 </div>
               )

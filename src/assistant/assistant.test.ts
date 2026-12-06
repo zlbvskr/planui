@@ -198,3 +198,61 @@ test('summarizeThreadIfNeeded triggers above 20 messages once per session and ca
     await destroyTestDb(db)
   }
 })
+
+test('Mission Architect profile and atomic mission plan execution with $saveAs and undo', async () => {
+  const { db, commands } = createTestDb()
+  resetProfileCacheForTests()
+  try {
+    await db.open()
+    await commands.initialize('Europe/Kyiv')
+
+    // Build a structured mission plan using $saveAs aliases across projects, stages, wishes, and tasks
+    let undoFn: (() => Promise<void>) | undefined
+    const missionPlan = await buildPendingPlan(
+      db,
+      [
+        { name: 'createProject', args: { title: 'Winter Expedition', lifecycle: 'active', saveAs: 'exp' } },
+        { name: 'createStage', args: { title: 'Gear Prep', projectId: '$exp', executionMode: 'sequential', saveAs: 'prep' } },
+        { name: 'createWish', args: { title: 'Insulated Boots', seasonTag: 'winter', blockedByStageId: '$prep', saveAs: 'boots' } },
+        { name: 'createTask', args: { title: 'Check inventory', projectId: '$exp', stageId: '$prep', order: 0, stepSize: 'quick', context: 'outside', saveAs: 'inv' } },
+        { name: 'createTask', args: { title: 'Break in boots', projectId: '$exp', blockedByWishId: '$boots' } },
+        { name: 'createTask', args: { title: 'Overdue ping', projectId: '$exp', waitingOn: 'Guide reply', followUpAt: '2026-12-01' } },
+        { name: 'createProject', args: { title: 'Summit Phase', lifecycle: 'queued', saveAs: 'summit' } },
+      ],
+      {},
+      'uk',
+      'Europe/Kyiv',
+    )
+    assert.deepEqual(missionPlan.validationErrors, [])
+
+    const applied = await applyPendingPlan({
+      db,
+      commands,
+      plan: missionPlan,
+      locale: 'uk',
+      onShowUndo: toast => {
+        undoFn = toast.onUndo
+      },
+    })
+    assert.equal(applied.ok, true)
+    assert.equal(applied.appliedWrites, 7)
+    assert.ok(undoFn)
+
+    const dataset = await readDataset(db)
+    const profile = buildProfile(dataset, '2026-12-05')
+    assert.ok(profile.length <= PROFILE_MAX_CHARS)
+    assert.ok(profile.includes('Project lifecycle:'))
+    assert.ok(profile.includes('Ready to thaw: Summit Phase'))
+    assert.ok(profile.includes('Overdue follow-ups: 2026-12-01 Overdue ping'))
+    assert.ok(profile.includes('Bottlenecks: Check inventory'))
+    assert.equal(/energy/i.test(profile), false)
+
+    await undoFn!()
+    assert.equal((await db.entity('projects').toArray()).length, 0)
+    assert.equal((await db.entity('stages').toArray()).length, 0)
+    assert.equal((await db.entity('tasks').toArray()).length, 0)
+    assert.equal((await db.entity('wishes').toArray()).length, 0)
+  } finally {
+    await destroyTestDb(db)
+  }
+})

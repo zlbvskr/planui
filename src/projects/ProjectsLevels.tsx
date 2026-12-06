@@ -1,24 +1,68 @@
-import { PROJECT_STATUSES } from '../domain/schemas'
+import { PROJECT_LIFECYCLES } from '../domain/schemas'
+import { getProjectLifecycle } from '../domain/mission-graph'
+import type { buildMissionGraph, MissionRef, MissionState } from '../domain/mission-graph'
 import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
-import type { Dataset, Folder, Project, Stage, Task } from '../domain/types'
-import { DsButton, DsCard, DsCollapsible, DsEmptyState, DsIcon, DsIconButton, DsRow } from '../ds/components'
+import type { Dataset, Folder, Project, ProjectLifecycle, Stage, StageExecutionMode, Task } from '../domain/types'
+import { DsButton, DsCard, DsChip, DsChipScroll, DsCollapsible, DsEmptyState, DsIcon, DsIconButton, DsRow, DsSegmented } from '../ds/components'
 import { DsBackRow } from '../ds/DsBackRow'
-import { t, useLocale } from '../i18n'
+import { formatNumericDate, t, useLocale, type TranslationKey } from '../i18n'
+import { StageModeControl } from './MissionFields'
+import { MissionMap } from './MissionMap'
 import {
   FolderDraggableRow,
   ProjectHeaderBlock,
   ProjectSwipeCard,
   ProjectTaskRows,
+  QueuedProjectNotice,
   StageHeaderRow,
 } from './ProjectCards'
+import { FolderContentsPreview } from './ProjectContentsPreview'
 import {
+  blockerTitle,
   buildStageSectionSummary,
   buildTaskRowMeta,
   pluralProjects,
   type ProjectCardSummary,
 } from './projectHelpers'
 
-export type ProjectFilter = 'active' | 'completed' | 'all'
+export type ProjectFilter = 'active' | 'limited' | 'queued' | 'frozen' | 'completed' | 'all'
+export type ProjectViewMode = 'list' | 'map'
+
+export const LIFECYCLE_FILTER_OPTIONS: readonly { value: ProjectFilter; labelKey: TranslationKey }[] = [
+  { value: 'active', labelKey: 'mission.lifecycle.active' },
+  { value: 'limited', labelKey: 'mission.lifecycle.limited' },
+  { value: 'queued', labelKey: 'mission.lifecycle.queued' },
+  { value: 'frozen', labelKey: 'mission.lifecycle.frozen' },
+  { value: 'completed', labelKey: 'filter.completed' },
+  { value: 'all', labelKey: 'filter.all' },
+]
+
+export function matchesProjectFilter(
+  project: Pick<Project, 'lifecycle' | 'status'>,
+  filter: ProjectFilter,
+): boolean {
+  const mode = getProjectLifecycle(project)
+  if (filter === 'all') return true
+  if (filter === 'completed') return mode === 'completed' || mode === 'archived'
+  return mode === filter
+}
+
+export function countProjectsByLifecycle(projects: readonly Project[]): Record<ProjectFilter, number> {
+  const counts: Record<ProjectFilter, number> = {
+    active: 0,
+    limited: 0,
+    queued: 0,
+    frozen: 0,
+    completed: 0,
+    all: projects.length,
+  }
+  for (const project of projects) {
+    const mode = getProjectLifecycle(project)
+    if (mode === 'completed' || mode === 'archived') counts.completed += 1
+    else counts[mode] += 1
+  }
+  return counts
+}
 
 export type ProjectEditorTarget = {
   item: ProjectItem
@@ -32,7 +76,7 @@ export type ActiveDragVisual = {
 }
 
 export type ProjectSectionDragProps = {
-  projectDrag: (ActiveDragVisual & { status: Project['status']; orderIds: string[] }) | null
+  projectDrag: (ActiveDragVisual & { lifecycle: ProjectLifecycle; orderIds: string[] }) | null
   canDropIntoFolder?: boolean
   registerProjectEl: (projectId: string, el: HTMLElement | null) => void
   onStartProjectReorder: (
@@ -47,9 +91,65 @@ export type ProjectSectionDragProps = {
   onCancelProjectReorder: (pointerId: number) => void
 }
 
+function LifecycleFilterBar({
+  filter,
+  counts,
+  onSelect,
+}: {
+  filter: ProjectFilter
+  counts: Record<ProjectFilter, number>
+  onSelect: (next: ProjectFilter) => void
+}) {
+  const locale = useLocale()
+  return (
+    <DsChipScroll activeKey={filter} ariaLabel={t('projects.filterAria', undefined, locale)}>
+      {LIFECYCLE_FILTER_OPTIONS.map(option => (
+        <DsChip
+          key={option.value}
+          active={filter === option.value}
+          onClick={() => onSelect(option.value)}
+        >
+          <span>{t(option.labelKey, undefined, locale)}</span>
+          <span className="ds-num">{counts[option.value]}</span>
+        </DsChip>
+      ))}
+    </DsChipScroll>
+  )
+}
+
+function formatStageGateReasons(
+  snapshot: Dataset,
+  stageMission: MissionState,
+  locale: ReturnType<typeof useLocale>,
+): string[] {
+  const nonLifecycle = stageMission.blockedBy.filter(blocker => blocker.kind !== 'lifecycle')
+  const blockers = nonLifecycle.length > 0 ? nonLifecycle : stageMission.blockedBy
+  return blockers.map(blocker => {
+    if ('id' in blocker && blocker.kind === 'stages') {
+      const members = snapshot.tasks.filter(task => task.stageId === blocker.id)
+      const total = members.length
+      if (total > 0) {
+        const remaining = members.filter(task => !task.completedAt).length
+        return t('projects.mission.remainingSteps', { title: blocker.title, remaining, total }, locale)
+      }
+      return t('mission.blockedBy', { title: blocker.title }, locale)
+    }
+    if (blocker.kind === 'date' && blocker.date) {
+      return t('mission.availableAfter', { date: formatNumericDate(blocker.date, { withYear: true }) }, locale)
+    }
+    if (blocker.kind === 'external') {
+      return t('mission.waitingFor', { title: blocker.title }, locale)
+    }
+    return blockerTitle(blocker)
+  })
+}
+
 export function ProjectsRootLevel({
   snapshot,
+  graph,
   filter,
+  lifecycleCounts,
+  busy,
   foldersSorted,
   archivedAllProjects,
   completedStandaloneTasks,
@@ -60,6 +160,8 @@ export function ProjectsRootLevel({
   folderDrag,
   hoveredFolderId,
   registerFolderEl,
+  onSelectFilter,
+  onActivateProject,
   onStartFolderReorder,
   onMoveFolderReorder,
   onEndFolderReorder,
@@ -75,7 +177,10 @@ export function ProjectsRootLevel({
   onCreate,
 }: {
   snapshot: Dataset
+  graph: ReturnType<typeof buildMissionGraph>
   filter: ProjectFilter
+  lifecycleCounts: Record<ProjectFilter, number>
+  busy: boolean
   foldersSorted: Folder[]
   archivedAllProjects: Project[]
   completedStandaloneTasks: Task[]
@@ -86,6 +191,8 @@ export function ProjectsRootLevel({
   folderDrag: ActiveDragVisual | null
   hoveredFolderId: string | null
   registerFolderEl: (folderId: string, el: HTMLElement | null) => void
+  onSelectFilter: (next: ProjectFilter) => void
+  onActivateProject: (project: Project) => void
   onStartFolderReorder: (folder: Folder, pointerId: number, clientY: number) => void
   onMoveFolderReorder: (pointerId: number, clientY: number) => void
   onEndFolderReorder: (pointerId: number) => void
@@ -100,18 +207,21 @@ export function ProjectsRootLevel({
   onSwipeDeleteTask: (task: Task) => void
   onCreate?: () => void
 }) {
-  useLocale()
+  const locale = useLocale()
   const hasFolderDrag = Boolean(folderDrag)
+  const matchingRootProjects = rootProjects.filter(project => matchesProjectFilter(project, filter))
 
   return (
     <>
+      <LifecycleFilterBar filter={filter} counts={lifecycleCounts} onSelect={onSelectFilter} />
+
       {filter !== 'completed' && foldersSorted.length > 0 && (
         <DsCard flush className={hasFolderDrag ? 'proj-drag-overflow' : undefined}>
           <ul className="ds-row-list proj-folder-list">
             {foldersSorted.map(folder => {
-              const count = snapshot.projects.filter(
-                p => p.folderId === folder.id && (filter === 'active' ? p.status === 'active' : true),
-              ).length
+              const projects = snapshot.projects.filter(
+                p => p.folderId === folder.id && matchesProjectFilter(p, filter),
+              ).sort((a, b) => a.priority - b.priority || a.order - b.order)
               const isEmptyFolder =
                 !snapshot.projects.some(p => p.folderId === folder.id) &&
                 !snapshot.goals.some(g => g.folderId === folder.id)
@@ -125,7 +235,8 @@ export function ProjectsRootLevel({
                 <FolderDraggableRow
                   key={folder.id}
                   folder={folder}
-                  count={count}
+                  count={projects.length}
+                  contents={<FolderContentsPreview data={snapshot} projects={projects} />}
                   isEmptyFolder={isEmptyFolder}
                   entering={newFolderIds.has(folder.id)}
                   canReorder={foldersSorted.length >= 2}
@@ -158,6 +269,9 @@ export function ProjectsRootLevel({
                   data={snapshot}
                   project={project}
                   today={todayIso}
+                  mission={graph.project(project.id)}
+                  onActivate={() => onActivateProject(project)}
+                  busy={busy}
                   entering={newProjectIds.has(project.id)}
                   onOpen={() => onNavigate({ kind: 'projects', id: project.id })}
                   onEdit={() =>
@@ -193,15 +307,18 @@ export function ProjectsRootLevel({
           )}
 
           {archivedAllProjects.length === 0 && completedStandaloneTasks.length === 0 && (
-            <DsEmptyState icon="projects" message={t('projects.emptyCompleted')} />
+            <DsEmptyState icon="projects" message={t('projects.emptyCompleted', undefined, locale)} />
           )}
         </>
       ) : (
         <>
-          {rootProjects.length > 0 && (
+          {matchingRootProjects.length > 0 && (
             <ProjectStatusSections
               projects={rootProjects}
+              graph={graph}
               filter={filter}
+              busy={busy}
+              onActivateProject={onActivateProject}
               {...{
                 snapshot,
                 todayIso,
@@ -217,12 +334,12 @@ export function ProjectsRootLevel({
             />
           )}
 
-          {foldersSorted.length === 0 && rootProjects.length === 0 && (
+          {matchingRootProjects.length === 0 && (foldersSorted.length === 0 || filter !== 'active') && (
             <DsEmptyState
               icon="projects"
-              message={t('projects.empty')}
-              actionLabel={t('projects.createAction')}
-              onAction={onCreate}
+              message={filter === 'active' || filter === 'all' ? t('projects.empty', undefined, locale) : t('projects.noPreviewProjects', undefined, locale)}
+              actionLabel={filter === 'active' || filter === 'all' ? t('projects.createAction', undefined, locale) : undefined}
+              onAction={filter === 'active' || filter === 'all' ? onCreate : undefined}
             />
           )}
         </>
@@ -233,13 +350,22 @@ export function ProjectsRootLevel({
 
 export function ProjectsFolderLevel({
   snapshot,
+  graph,
   activeFolder,
   folderProjects,
   filter,
+  lifecycleCounts,
+  viewMode,
+  busy,
   todayIso,
   hasHeaderBack,
   newProjectIds,
   projectDragProps,
+  onSelectFilter,
+  onViewModeChange,
+  onActivateProject,
+  onOpenMapNode,
+  onScheduleTask,
   onBack,
   onNavigate,
   onOpenEditor,
@@ -247,13 +373,22 @@ export function ProjectsFolderLevel({
   onCreate,
 }: {
   snapshot: Dataset
+  graph: ReturnType<typeof buildMissionGraph>
   activeFolder: Folder
   folderProjects: Project[]
   filter: ProjectFilter
+  lifecycleCounts: Record<ProjectFilter, number>
+  viewMode: ProjectViewMode
+  busy: boolean
   todayIso: string
   hasHeaderBack: boolean
   newProjectIds: ReadonlySet<string>
   projectDragProps: ProjectSectionDragProps
+  onSelectFilter: (next: ProjectFilter) => void
+  onViewModeChange: (next: ProjectViewMode) => void
+  onActivateProject: (project: Project) => void
+  onOpenMapNode: (ref: MissionRef) => void
+  onScheduleTask?: (taskId: string) => void
   onBack: () => void
   onNavigate: (loc: ProjectLocation) => void
   onOpenEditor: (editor: ProjectEditorTarget) => void
@@ -266,6 +401,8 @@ export function ProjectsFolderLevel({
       item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
       initialAction: 'edit',
     })
+  const visibleFolderProjects = folderProjects.filter(p => matchesProjectFilter(p, filter))
+
   return (
     <>
       {!hasHeaderBack && (
@@ -296,27 +433,59 @@ export function ProjectsFolderLevel({
         </DsIconButton>
       </div>
 
-      {folderProjects.length > 0 ? (
-        <ProjectStatusSections
-          projects={folderProjects}
-          filter={filter}
-          {...{
-            snapshot,
-            todayIso,
-            newProjectIds,
-            onNavigate,
-            onOpenEditor,
-            onSwipeDeleteProject,
-            projectDragProps,
-          }}
+      <DsSegmented<ProjectViewMode>
+        ariaLabel={t('projects.mission.view', undefined, locale)}
+        value={viewMode}
+        onChange={onViewModeChange}
+        options={[
+          { value: 'list', label: t('projects.mission.list', undefined, locale) },
+          { value: 'map', label: t('projects.mission.map', undefined, locale) },
+        ]}
+      />
+
+      {viewMode === 'map' ? (
+        <MissionMap
+          data={snapshot}
+          graph={graph}
+          scope={{ kind: 'folder', id: activeFolder.id }}
+          onOpen={onOpenMapNode}
+          onAdd={taskId => onScheduleTask?.(taskId)}
         />
       ) : (
-        <DsEmptyState
-          icon="projects"
-          message={filter === 'completed' ? t('projects.emptyCompleted') : t('projects.empty')}
-          actionLabel={filter === 'completed' ? undefined : t('projects.createAction')}
-          onAction={filter === 'completed' ? undefined : onCreate}
-        />
+        <>
+          <LifecycleFilterBar filter={filter} counts={lifecycleCounts} onSelect={onSelectFilter} />
+          {visibleFolderProjects.length > 0 ? (
+            <ProjectStatusSections
+              projects={folderProjects}
+              graph={graph}
+              filter={filter}
+              busy={busy}
+              onActivateProject={onActivateProject}
+              {...{
+                snapshot,
+                todayIso,
+                newProjectIds,
+                onNavigate,
+                onOpenEditor,
+                onSwipeDeleteProject,
+                projectDragProps,
+              }}
+            />
+          ) : (
+            <DsEmptyState
+              icon="projects"
+              message={
+                filter === 'completed'
+                  ? t('projects.emptyCompleted', undefined, locale)
+                  : folderProjects.length > 0
+                    ? t('projects.noPreviewProjects', undefined, locale)
+                    : t('projects.empty', undefined, locale)
+              }
+              actionLabel={filter === 'completed' ? undefined : t('projects.createAction', undefined, locale)}
+              onAction={filter === 'completed' ? undefined : onCreate}
+            />
+          )}
+        </>
       )}
     </>
   )
@@ -324,7 +493,10 @@ export function ProjectsFolderLevel({
 
 function ProjectStatusSections({
   projects,
+  graph,
   filter,
+  busy,
+  onActivateProject,
   snapshot,
   todayIso,
   newProjectIds,
@@ -334,7 +506,10 @@ function ProjectStatusSections({
   onSwipeDeleteProject,
 }: {
   projects: Project[]
+  graph: ReturnType<typeof buildMissionGraph>
   filter: ProjectFilter
+  busy: boolean
+  onActivateProject: (project: Project) => void
   snapshot: Dataset
   todayIso: string
   newProjectIds: ReadonlySet<string>
@@ -343,7 +518,13 @@ function ProjectStatusSections({
   onOpenEditor: (editor: ProjectEditorTarget) => void
   onSwipeDeleteProject: (project: Project) => void
 }) {
-  const statuses = filter === 'completed' ? (['completed'] as const) : PROJECT_STATUSES
+  const locale = useLocale()
+  const modes: readonly ProjectLifecycle[] =
+    filter === 'completed'
+      ? ['completed', 'archived']
+      : filter === 'all'
+        ? PROJECT_LIFECYCLES
+        : [filter]
   const {
     projectDrag,
     canDropIntoFolder = false,
@@ -354,11 +535,11 @@ function ProjectStatusSections({
     onCancelProjectReorder,
   } = projectDragProps
 
-  return statuses.map(status => {
-    const rawEntries = projects.filter(project => project.status === status)
+  return modes.map(mode => {
+    const rawEntries = projects.filter(project => getProjectLifecycle(project) === mode)
     if (!rawEntries.length) return null
     const entries =
-      projectDrag && projectDrag.status === status
+      projectDrag && projectDrag.lifecycle === mode
         ? projectDrag.orderIds
             .map(id => rawEntries.find(p => p.id === id))
             .filter((p): p is Project => Boolean(p))
@@ -376,6 +557,9 @@ function ProjectStatusSections({
               data={snapshot}
               project={project}
               today={todayIso}
+              mission={graph.project(project.id)}
+              onActivate={() => onActivateProject(project)}
+              busy={busy}
               entering={newProjectIds.has(project.id)}
               canDrag={canDragSection}
               isReordering={isReordering}
@@ -401,12 +585,12 @@ function ProjectStatusSections({
         })}
       </div>
     )
-    return status === 'active' || filter === 'completed' ? (
-      <div key={status}>{cards}</div>
+    return filter !== 'all' || mode === 'active' ? (
+      <div key={mode}>{cards}</div>
     ) : (
-      <details key={status} className="proj-status-section" open={filter === 'all' || undefined}>
-        <summary>
-          {t(('projects.status.' + status) as `projects.status.${Project['status']}`)} · {entries.length}
+      <details key={mode} className="proj-status-section" open>
+        <summary className="ds-t-meta">
+          {t(`mission.lifecycle.${mode}`, undefined, locale)} · {entries.length}
         </summary>
         {cards}
       </details>
@@ -416,6 +600,7 @@ function ProjectStatusSections({
 
 export function ProjectsProjectLevel({
   snapshot,
+  graph,
   activeProject,
   activeProjectFolder,
   activeProjectColor,
@@ -424,6 +609,8 @@ export function ProjectsProjectLevel({
   projectStages,
   orderedProjectStages,
   filter,
+  viewMode,
+  busy,
   hasHeaderBack,
   newTaskIds,
   stageOpenOverrides,
@@ -434,17 +621,23 @@ export function ProjectsProjectLevel({
   registerTaskEl,
   registerTaskDropZone,
   onBack,
+  onViewModeChange,
+  onActivateProject,
+  onOpenMapNode,
+  onScheduleTask,
   onOpenEditor,
+  onOpenTaskDetails,
+  onMoreTask,
   onToggleTaskCheck,
   onToggleSubtask,
-  onEditTask,
   onDeleteTask,
-  onToggleTaskReady,
   onStartTaskDrag,
   onMoveTaskDrag,
   onEndTaskDrag,
   onCancelTaskDrag,
   onToggleStage,
+  onChangeStageMode,
+  onToggleStageComplete,
   onStartStageReorder,
   onMoveStageReorder,
   onEndStageReorder,
@@ -454,6 +647,7 @@ export function ProjectsProjectLevel({
   onCreate,
 }: {
   snapshot: Dataset
+  graph: ReturnType<typeof buildMissionGraph>
   activeProject: Project
   activeProjectFolder: Folder | null
   activeProjectColor: string
@@ -462,6 +656,8 @@ export function ProjectsProjectLevel({
   projectStages: Stage[]
   orderedProjectStages: Stage[]
   filter: ProjectFilter
+  viewMode: ProjectViewMode
+  busy: boolean
   hasHeaderBack: boolean
   newTaskIds: ReadonlySet<string>
   stageOpenOverrides: Record<string, boolean>
@@ -478,12 +674,16 @@ export function ProjectsProjectLevel({
   registerTaskEl: (taskId: string, el: HTMLElement | null) => void
   registerTaskDropZone: (containerId: string, el: HTMLElement | null) => void
   onBack: () => void
+  onViewModeChange: (next: ProjectViewMode) => void
+  onActivateProject: (project: Project) => void
+  onOpenMapNode: (ref: MissionRef) => void
+  onScheduleTask?: (taskId: string) => void
   onOpenEditor: (editor: ProjectEditorTarget) => void
+  onOpenTaskDetails: (task: Task) => void
+  onMoreTask: (task: Task) => void
   onToggleTaskCheck: (task: Task) => void
   onToggleSubtask: (task: Task, subtaskId: string) => void
-  onEditTask: (task: Task) => void
   onDeleteTask: (task: Task) => void
-  onToggleTaskReady: (task: Task) => void
   onStartTaskDrag: (
     task: Task,
     containerId: string,
@@ -496,6 +696,8 @@ export function ProjectsProjectLevel({
   onEndTaskDrag: (pointerId: number) => void
   onCancelTaskDrag: (pointerId: number) => void
   onToggleStage: (stageId: string, defaultOpen: boolean) => void
+  onChangeStageMode: (stage: Stage, mode: StageExecutionMode) => void
+  onToggleStageComplete: (stage: Stage) => void
   onStartStageReorder: (stageId: string, stageTitle: string, pointerId: number, clientY: number) => void
   onMoveStageReorder: (pointerId: number, clientY: number) => void
   onEndStageReorder: (pointerId: number) => void
@@ -524,6 +726,9 @@ export function ProjectsProjectLevel({
   const directHasTaskDrag = taskDrag?.containerId === '__direct'
   const directIsDropTarget = hoveredTaskContainerId === '__direct'
   const canDragTasksAcross = projectStages.length > 0
+  const projectLifecycle = getProjectLifecycle(activeProject)
+  const projectMission = graph.project(activeProject.id)
+  const resolveTaskState = (id: string) => graph.task(id)
 
   return (
     <>
@@ -541,7 +746,7 @@ export function ProjectsProjectLevel({
         deadlineOverdue={activeProjectSummary.deadlineOverdue}
         progress={activeProjectSummary.progress}
         color={activeProjectColor}
-        archived={activeProject.status === 'completed'}
+        archived={projectLifecycle === 'completed' || projectLifecycle === 'archived'}
         onLongPress={() =>
           onOpenEditor({
             item: { kind: 'projects', id: activeProject.id, title: activeProject.title },
@@ -550,153 +755,216 @@ export function ProjectsProjectLevel({
         }
       />
 
-      {/* Direct tasks without stage FIRST */}
-      {projectDirectTasks.length > 0 && (
-        <div
-          ref={el => registerTaskDropZone('__direct', el)}
-          className="proj-task-group"
-          data-has-task-drag={directHasTaskDrag ? 'true' : undefined}
-          data-drop-target={directIsDropTarget ? 'true' : undefined}
-        >
-          <ProjectTaskRows
-            tasks={orderedDirectTasks}
-            newTaskIds={newTaskIds}
-            canDrag={projectDirectTasks.length >= 2 || canDragTasksAcross}
-            taskDrag={
-              directHasTaskDrag && taskDrag
-                ? { taskId: taskDrag.taskId, offsetY: taskDrag.offsetY, settling: taskDrag.settling }
-                : null
-            }
-            registerTaskEl={registerTaskEl}
-            onToggleCheck={onToggleTaskCheck}
-            onToggleSubtask={onToggleSubtask}
-            onEdit={onEditTask}
-            onDelete={onDeleteTask}
-            onToggleReady={onToggleTaskReady}
-            onStartTaskDrag={(task, pointerId, clientX, clientY) =>
-              onStartTaskDrag(task, '__direct', projectDirectTasks, pointerId, clientX, clientY)
-            }
-            onMoveTaskDrag={onMoveTaskDrag}
-            onEndTaskDrag={onEndTaskDrag}
-            onCancelTaskDrag={onCancelTaskDrag}
-          />
-        </div>
+      {projectLifecycle === 'queued' && projectMission.state === 'available' && (
+        <QueuedProjectNotice onActivate={() => onActivateProject(activeProject)} busy={busy} />
       )}
 
-      {showEmptyDirectDropZone && (
-        <div
-          ref={el => registerTaskDropZone('__direct', el)}
-          className="proj-direct-drop-zone"
-          data-drop-target={directIsDropTarget ? 'true' : undefined}
-        >
-          <span className="ds-t-meta">{t('projects.dropIntoDirectTasks', undefined, locale)}</span>
-        </div>
-      )}
+      <DsSegmented<ProjectViewMode>
+        ariaLabel={t('projects.mission.view', undefined, locale)}
+        value={viewMode}
+        onChange={onViewModeChange}
+        options={[
+          { value: 'list', label: t('projects.mission.list', undefined, locale) },
+          { value: 'map', label: t('projects.mission.map', undefined, locale) },
+        ]}
+      />
 
-      {/* Stage sections below direct tasks */}
-      {orderedProjectStages.map(stage => {
-        const summary = buildStageSectionSummary(snapshot, stage)
-        if (filter === 'completed' && !summary.completed) return null
-        const rawStageTasks = snapshot.tasks
-          .filter(t => t.stageId === stage.id)
-          .filter(t => (filter === 'completed' ? Boolean(t.completedAt) : true))
-          .sort((a, b) => {
-            const doneDiff = Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt))
-            return doneDiff !== 0 ? doneDiff : a.order - b.order
-          })
-        const stageTasks = applyTaskDragOrder(rawStageTasks, stage.id)
-        const defaultOpen = !summary.completed
-        const isOpen = stageOpenOverrides[stage.id] ?? defaultOpen
-        const isReordering = stageDrag?.stageId === stage.id
-        const isSettling = isReordering && Boolean(stageDrag?.settling)
-        const stageHasTaskDrag = taskDrag?.containerId === stage.id
-        const stageIsDropTarget = hoveredTaskContainerId === stage.id
-
-        return (
-          <section
-            key={stage.id}
-            ref={el => {
-              registerStageEl(stage.id, el)
-              registerTaskDropZone(stage.id, el)
-            }}
-            className="proj-stage-section"
-            aria-label={stage.title}
-            data-stage-id={stage.id}
-            data-reordering={isReordering ? 'true' : undefined}
-            data-settling={isSettling ? 'true' : undefined}
-            data-has-task-drag={stageHasTaskDrag ? 'true' : undefined}
-            data-drop-target={stageIsDropTarget ? 'true' : undefined}
-            style={
-              isReordering
-                ? {
-                    transform: `translate3d(0, ${stageDrag.offsetY}px, 0) scale(${isSettling ? 1 : 1.03})`,
-                  }
-                : undefined
-            }
-          >
-            <div className="proj-stage-actions">
-              <StageHeaderRow
-                headerText={summary.headerText}
-                progress={summary.progress}
-                color={activeProjectColor}
-                completed={summary.completed}
-                expanded={isOpen}
-                canReorder={projectStages.length >= 2}
-                onToggle={() => onToggleStage(stage.id, defaultOpen)}
-                onStartReorder={(pointerId, clientY) =>
-                  onStartStageReorder(stage.id, stage.title, pointerId, clientY)
-                }
-                onMoveReorder={onMoveStageReorder}
-                onEndReorder={onEndStageReorder}
-                onCancelReorder={onCancelStageReorder}
-                onSwipeLeft={() => onSwipeDeleteStage(stage)}
-              />
-              <DsButton
-                variant="circle"
-                aria-label={t('projects.addStageTask', { title: stage.title }, locale)}
-                onClick={() => onCreateStageTask(stage.id)}
-              >
-                <DsIcon name="plus" size={16} />
-              </DsButton>
-            </div>
-
-            {stageTasks.length > 0 && (
-              <DsCollapsible open={isOpen}>
-                <ProjectTaskRows
-                  tasks={stageTasks}
-                  newTaskIds={newTaskIds}
-                  canDrag={rawStageTasks.length >= 2 || canDragTasksAcross}
-                  taskDrag={
-                    stageHasTaskDrag && taskDrag
-                      ? { taskId: taskDrag.taskId, offsetY: taskDrag.offsetY, settling: taskDrag.settling }
-                      : null
-                  }
-                  registerTaskEl={registerTaskEl}
-                  onToggleCheck={onToggleTaskCheck}
-                  onToggleSubtask={onToggleSubtask}
-                  onEdit={onEditTask}
-                  onDelete={onDeleteTask}
-                  onToggleReady={onToggleTaskReady}
-                  onStartTaskDrag={(task, pointerId, clientX, clientY) =>
-                    onStartTaskDrag(task, stage.id, rawStageTasks, pointerId, clientX, clientY)
-                  }
-                  onMoveTaskDrag={onMoveTaskDrag}
-                  onEndTaskDrag={onEndTaskDrag}
-                  onCancelTaskDrag={onCancelTaskDrag}
-                />
-              </DsCollapsible>
-            )}
-          </section>
-        )
-      })}
-
-      {projectDirectTasks.length === 0 && projectStages.length === 0 && (
-        <DsEmptyState
-          icon="projects"
-          message={t('projects.emptyTasks')}
-          actionLabel={filter === 'completed' ? undefined : t('projects.addTaskAction')}
-          onAction={filter === 'completed' ? undefined : onCreate}
+      {viewMode === 'map' ? (
+        <MissionMap
+          data={snapshot}
+          graph={graph}
+          scope={{ kind: 'project', id: activeProject.id }}
+          onOpen={onOpenMapNode}
+          onAdd={taskId => onScheduleTask?.(taskId)}
         />
+      ) : (
+        <>
+          {/* Direct tasks without stage FIRST */}
+          {projectDirectTasks.length > 0 && (
+            <div
+              ref={el => registerTaskDropZone('__direct', el)}
+              className="proj-task-group"
+              data-has-task-drag={directHasTaskDrag ? 'true' : undefined}
+              data-drop-target={directIsDropTarget ? 'true' : undefined}
+            >
+              <ProjectTaskRows
+                tasks={orderedDirectTasks}
+                resolveState={resolveTaskState}
+                newTaskIds={newTaskIds}
+                canDrag={projectDirectTasks.length >= 2 || canDragTasksAcross}
+                taskDrag={
+                  directHasTaskDrag && taskDrag
+                    ? { taskId: taskDrag.taskId, offsetY: taskDrag.offsetY, settling: taskDrag.settling }
+                    : null
+                }
+                registerTaskEl={registerTaskEl}
+                onToggleCheck={onToggleTaskCheck}
+                onToggleSubtask={onToggleSubtask}
+                onEdit={onOpenTaskDetails}
+                onMore={onMoreTask}
+                onDelete={onDeleteTask}
+                onPlan={onScheduleTask ? task => onScheduleTask(task.id) : undefined}
+                onStartTaskDrag={(task, pointerId, clientX, clientY) =>
+                  onStartTaskDrag(task, '__direct', projectDirectTasks, pointerId, clientX, clientY)
+                }
+                onMoveTaskDrag={onMoveTaskDrag}
+                onEndTaskDrag={onEndTaskDrag}
+                onCancelTaskDrag={onCancelTaskDrag}
+              />
+            </div>
+          )}
+
+          {showEmptyDirectDropZone && (
+            <div
+              ref={el => registerTaskDropZone('__direct', el)}
+              className="proj-direct-drop-zone"
+              data-drop-target={directIsDropTarget ? 'true' : undefined}
+            >
+              <span className="ds-t-meta">{t('projects.dropIntoDirectTasks', undefined, locale)}</span>
+            </div>
+          )}
+
+          {/* Stage sections below direct tasks */}
+          {orderedProjectStages.map(stage => {
+            const summary = buildStageSectionSummary(snapshot, stage)
+            if (filter === 'completed' && !summary.completed) return null
+            const rawStageTasks = snapshot.tasks
+              .filter(t => t.stageId === stage.id)
+              .filter(t => (filter === 'completed' ? Boolean(t.completedAt) : true))
+              .sort((a, b) => {
+                const doneDiff = Number(Boolean(a.completedAt)) - Number(Boolean(b.completedAt))
+                return doneDiff !== 0 ? doneDiff : a.order - b.order
+              })
+            const stageTasks = applyTaskDragOrder(rawStageTasks, stage.id)
+            const stageMission = graph.stage(stage.id)
+            const gateReasons =
+              stageMission.state === 'locked' || stageMission.state === 'waiting'
+                ? formatStageGateReasons(snapshot, stageMission, locale)
+                : []
+            const defaultOpen = !summary.completed
+            const isOpen = stageOpenOverrides[stage.id] ?? defaultOpen
+            const isReordering = stageDrag?.stageId === stage.id
+            const isSettling = isReordering && Boolean(stageDrag?.settling)
+            const stageHasTaskDrag = taskDrag?.containerId === stage.id
+            const stageIsDropTarget = hoveredTaskContainerId === stage.id
+
+            return (
+              <section
+                key={stage.id}
+                ref={el => {
+                  registerStageEl(stage.id, el)
+                  registerTaskDropZone(stage.id, el)
+                }}
+                className="proj-stage-section"
+                aria-label={stage.title}
+                data-stage-id={stage.id}
+                data-mission-state={stageMission.state}
+                data-reordering={isReordering ? 'true' : undefined}
+                data-settling={isSettling ? 'true' : undefined}
+                data-has-task-drag={stageHasTaskDrag ? 'true' : undefined}
+                data-drop-target={stageIsDropTarget ? 'true' : undefined}
+                style={
+                  isReordering
+                    ? {
+                        transform: `translate3d(0, ${stageDrag.offsetY}px, 0) scale(${isSettling ? 1 : 1.03})`,
+                      }
+                    : undefined
+                }
+              >
+                {gateReasons.length > 0 && (
+                  <div className="proj-stage-gate" data-state={stageMission.state}>
+                    <DsIcon name={stageMission.state === 'waiting' ? 'clock' : 'lock'} size={14} />
+                    <span>{gateReasons.join(' · ')}</span>
+                  </div>
+                )}
+
+                <div className="proj-stage-actions">
+                  <StageHeaderRow
+                    headerText={summary.headerText}
+                    progress={summary.progress}
+                    color={activeProjectColor}
+                    completed={summary.completed}
+                    expanded={isOpen}
+                    canReorder={projectStages.length >= 2}
+                    onToggle={() => onToggleStage(stage.id, defaultOpen)}
+                    onStartReorder={(pointerId, clientY) =>
+                      onStartStageReorder(stage.id, stage.title, pointerId, clientY)
+                    }
+                    onMoveReorder={onMoveStageReorder}
+                    onEndReorder={onEndStageReorder}
+                    onCancelReorder={onCancelStageReorder}
+                    onSwipeLeft={() => onSwipeDeleteStage(stage)}
+                  />
+                  <DsButton
+                    variant="circle"
+                    aria-label={t('projects.addStageTask', { title: stage.title }, locale)}
+                    onClick={() => onCreateStageTask(stage.id)}
+                  >
+                    <DsIcon name="plus" size={16} />
+                  </DsButton>
+                </div>
+
+                <div className="proj-stage-toolbar">
+                  <StageModeControl
+                    value={stage.executionMode ?? 'parallel'}
+                    disabled={busy}
+                    onChange={mode => onChangeStageMode(stage, mode)}
+                  />
+                  {(!summary.completed || Boolean(stage.completedAt)) && (
+                    <DsChip
+                      disabled={busy}
+                      onClick={() => onToggleStageComplete(stage)}
+                    >
+                      {t(
+                        stage.completedAt ? 'projects.mission.restoreStage' : 'projects.mission.completeStage',
+                        undefined,
+                        locale,
+                      )}
+                    </DsChip>
+                  )}
+                </div>
+
+                {stageTasks.length > 0 && (
+                  <DsCollapsible open={isOpen}>
+                    <ProjectTaskRows
+                      tasks={stageTasks}
+                      resolveState={resolveTaskState}
+                      newTaskIds={newTaskIds}
+                      canDrag={rawStageTasks.length >= 2 || canDragTasksAcross}
+                      taskDrag={
+                        stageHasTaskDrag && taskDrag
+                          ? { taskId: taskDrag.taskId, offsetY: taskDrag.offsetY, settling: taskDrag.settling }
+                          : null
+                      }
+                      registerTaskEl={registerTaskEl}
+                      onToggleCheck={onToggleTaskCheck}
+                      onToggleSubtask={onToggleSubtask}
+                      onEdit={onOpenTaskDetails}
+                      onMore={onMoreTask}
+                      onDelete={onDeleteTask}
+                      onPlan={onScheduleTask ? task => onScheduleTask(task.id) : undefined}
+                      onStartTaskDrag={(task, pointerId, clientX, clientY) =>
+                        onStartTaskDrag(task, stage.id, rawStageTasks, pointerId, clientX, clientY)
+                      }
+                      onMoveTaskDrag={onMoveTaskDrag}
+                      onEndTaskDrag={onEndTaskDrag}
+                      onCancelTaskDrag={onCancelTaskDrag}
+                    />
+                  </DsCollapsible>
+                )}
+              </section>
+            )
+          })}
+
+          {projectDirectTasks.length === 0 && projectStages.length === 0 && (
+            <DsEmptyState
+              icon="projects"
+              message={t('projects.emptyTasks', undefined, locale)}
+              actionLabel={filter === 'completed' ? undefined : t('projects.addTaskAction', undefined, locale)}
+              onAction={filter === 'completed' ? undefined : onCreate}
+            />
+          )}
+        </>
       )}
     </>
   )

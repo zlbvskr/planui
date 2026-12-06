@@ -3,8 +3,9 @@ import type { PlannerDatabase } from '../data/database'
 import { readTaskBoard } from '../data/task-board'
 import { readTimeline } from '../data/timeline'
 import { balanceFocusLists, latestAssessmentsBySphere, sphereAssessmentHistory } from '../domain/balance'
+import { buildMissionGraph, computeUnlockImpact, getProjectLifecycle } from '../domain/mission-graph'
 import { goalProgressDetail, projectProgressDetail } from '../domain/progress'
-import type { Dataset, Goal, Project, Wish } from '../domain/types'
+import type { Dataset, Goal, Wish } from '../domain/types'
 import { eventsInRange } from '../time/events'
 import { goalPace } from '../time/goals'
 import { PROFILE_MAX_CHARS } from './limits'
@@ -59,7 +60,7 @@ function formatGoalProgress(goal: Goal, dataset: Dataset, today: string): string
       ratio = detail.progress
     } else {
       const folderTasks = dataset.projects
-        .filter(p => p.folderId === goal.folderId && (!goal.folderActiveOnly || p.status === 'active'))
+        .filter(p => p.folderId === goal.folderId && (!goal.folderActiveOnly || getProjectLifecycle(p) === 'active'))
         .flatMap(p => tasksByProject.get(p.id) ?? [])
       if (folderTasks.length > 0) {
         ratio = folderTasks.filter(t => t.completedAt !== null).length / folderTasks.length
@@ -74,25 +75,8 @@ function formatGoalProgress(goal: Goal, dataset: Dataset, today: string): string
   return [pct, pace ? pace.kind : null].filter(Boolean).join(', ')
 }
 
-function resolveBlockerSummary(project: Project, dataset: Dataset): string | null {
-  if (project.blockerRef) {
-    const { kind, id } = project.blockerRef
-    if (kind === 'goals') {
-      const g = dataset.goals.find(item => item.id === id)
-      if (g) return `blocked by goal "${compactText(g.title, 40)}"`
-    } else if (kind === 'projects') {
-      const p = dataset.projects.find(item => item.id === id)
-      if (p) return `blocked by project "${compactText(p.title, 40)}"`
-    } else if (kind === 'tasks') {
-      const t = dataset.tasks.find(item => item.id === id)
-      if (t) return `blocked by task "${compactText(t.title, 40)}"`
-    }
-  }
-  if (project.blocker && project.blocker.trim().length > 0) {
-    return `blocker: ${compactText(project.blocker, 60)}`
-  }
-  return null
-}
+const lifecycles = ['active', 'limited', 'queued', 'frozen', 'completed', 'archived'] as const
+const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id)
 
 function computeProfileInputDigest(dataset: Dataset, today: string): string {
   const settings = dataset.settings[0]
@@ -117,15 +101,17 @@ function computeProfileInputDigest(dataset: Dataset, today: string): string {
       .map(e => [e.id, e.sphereId, e.score, e.assessedAt])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     goals: dataset.goals
-      .filter(g => !g.archivedAt && !g.completedAt)
-      .map(g => [g.id, g.title, g.deadline, g.updatedAt, g.finance?.currentAmount, g.measure])
-      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    projects: dataset.projects
-      .filter(p => p.status !== 'completed')
-      .map(p => [p.id, p.title, p.status, p.priority, p.deadline, p.blocker, p.blockerRef, p.updatedAt])
-      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    tasksDone: dataset.tasks.filter(t => t.completedAt !== null).length,
-    tasksTotal: dataset.tasks.length,
+      .slice().sort(byId)
+      .map(g => [g.id, g.title, g.deadline, g.horizon, g.startDate, g.archivedAt, g.completedAt, g.sphereId, g.folderId, g.projectId, g.folderActiveOnly, g.finance, g.measure]),
+    projects: dataset.projects.slice().sort(byId).map(p => [
+      p.id, p.title, p.lifecycle, p.status, p.startDate, p.priority, p.order, p.deadline, p.blocker, p.blockerRef,
+      p.dependsOnProjectIds, p.dependsOnStageIds, p.unlockAt, p.waitingOn, p.gateLabel, p.folderId, p.progressMode, p.measure,
+    ]),
+    stages: dataset.stages.slice().sort(byId).map(s => [s.id, s.title, s.projectId, s.executionMode, s.dependsOnStageIds, s.unlockAt, s.waitingOn, s.completedAt]),
+    tasks: dataset.tasks.slice().sort(byId).map(task => [
+      task.id, task.title, task.projectId, task.stageId, task.order, task.createdAt, task.completedAt, task.dependsOnTaskIds,
+      task.unlockAt, task.waitingOn, task.followUpAt, task.blockedByWishId,
+    ]),
     routines: dataset.routines
       .map(r => [r.id, r.title, r.kind, r.weeklyTarget])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
@@ -140,9 +126,8 @@ function computeProfileInputDigest(dataset: Dataset, today: string): string {
       .map(e => [e.id, e.title, e.date, e.timing, e.recurrence])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     wishes: dataset.wishes
-      .filter(w => !w.purchasedAt)
-      .map(w => [w.id, w.title, w.urgency])
-      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+      .slice().sort(byId)
+      .map(w => [w.id, w.title, w.urgency, w.order, w.purchasedAt, w.blockedByProjectId, w.blockedByStageId, w.unlocksProjectId, w.unlockAt, w.seasonTag]),
   }
   return fnv1aHash(JSON.stringify(relevant))
 }
@@ -165,6 +150,21 @@ export function buildProfile(dataset: Dataset, today: string): string {
   } else {
     lines.push(`Defaults: tz=${timeZone}`)
   }
+
+  const graph = buildMissionGraph(dataset, today)
+  const impact = computeUnlockImpact(dataset)
+  const activeProjects = dataset.projects.filter(p => !['completed', 'archived'].includes(getProjectLifecycle(p)))
+  lines.push(`Project lifecycle: ${lifecycles.map(mode => `${mode}=${dataset.projects.filter(p => getProjectLifecycle(p) === mode).length}`).join(', ')}`)
+  const thaw = activeProjects.filter(p => getProjectLifecycle(p) === 'queued' && graph.project(p.id).state === 'available')
+    .sort((a, b) => (a.deadline ?? '9999-12-31').localeCompare(b.deadline ?? '9999-12-31') || byId(a, b))
+  if (thaw.length) lines.push(`Ready to thaw: ${thaw.slice(0, 8).map(p => compactText(p.title, 54)).join('; ')}`)
+  const followUps = dataset.tasks.filter(task => task.followUpAt && task.followUpAt < today && graph.task(task.id).state === 'waiting')
+    .sort((a, b) => a.followUpAt!.localeCompare(b.followUpAt!) || byId(a, b))
+  if (followUps.length) lines.push(`Overdue follow-ups: ${followUps.slice(0, 8).map(task => `${task.followUpAt} ${compactText(task.title, 54)}`).join('; ')}`)
+  const bottlenecks = [...dataset.tasks, ...dataset.stages]
+    .filter(item => (impact.get(item.id) ?? 0) > 0 && !item.completedAt)
+    .sort((a, b) => impact.get(b.id)! - impact.get(a.id)! || byId(a, b))
+  if (bottlenecks.length) lines.push(`Bottlenecks: ${bottlenecks.slice(0, 5).map(item => `${compactText(item.title, 56)} (${impact.get(item.id)})`).join('; ')}`)
 
   // 2. Active life areas (spheres)
   const activeSpheres = dataset.spheres
@@ -215,7 +215,7 @@ export function buildProfile(dataset: Dataset, today: string): string {
       const prog = formatGoalProgress(goal, dataset, today)
       const meta = [
         area ? compactText(area, 24) : null,
-        goal.deadline ? `due ${goal.deadline}` : null,
+        goal.horizon === 'vector' ? 'long-term direction' : goal.deadline ? `due ${goal.deadline}` : null,
         prog || null,
       ]
         .filter(Boolean)
@@ -225,29 +225,18 @@ export function buildProfile(dataset: Dataset, today: string): string {
   }
 
   // 4. Active projects (omit completed)
-  const activeProjects = dataset.projects
-    .filter(p => p.status !== 'completed')
-    .sort(
-      (a, b) =>
-        (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1) ||
-        a.priority - b.priority ||
-        (a.deadline ?? '9999-12-31').localeCompare(b.deadline ?? '9999-12-31') ||
-        a.order - b.order ||
-        a.id.localeCompare(b.id),
-    )
   if (activeProjects.length > 0) {
-    lines.push('Projects:')
-    for (const project of activeProjects.slice(0, 25)) {
-      const blocker = resolveBlockerSummary(project, dataset)
-      const meta = [
-        project.status,
-        `P${project.priority}`,
-        project.deadline ? `due ${project.deadline}` : null,
-        blocker,
-      ]
-        .filter(Boolean)
-        .join(', ')
-      lines.push(`- ${compactText(project.title, 65)} (${meta})`)
+    for (const mode of lifecycles) {
+      const group = activeProjects.filter(p => getProjectLifecycle(p) === mode)
+        .sort((a, b) => (a.deadline ?? '9999-12-31').localeCompare(b.deadline ?? '9999-12-31') || a.order - b.order || byId(a, b))
+      if (!group.length) continue
+      lines.push(`Projects (${mode}):`)
+      for (const project of group.slice(0, 8)) {
+        const state = graph.project(project.id)
+        const reasons = state.blockedBy.slice(0, 2).map(blocker => compactText(blocker.title, 45))
+        const meta = [state.state, project.deadline ? `due ${project.deadline}` : null, ...reasons].filter(Boolean).join(', ')
+        lines.push(`- ${compactText(project.title, 65)} (${meta})`)
+      }
     }
   }
 
@@ -311,7 +300,7 @@ export function buildProfile(dataset: Dataset, today: string): string {
   if (activeWishes.length > 0) {
     lines.push('Wishes in progress:')
     for (const wish of activeWishes.slice(0, 25)) {
-      lines.push(`- ${compactText(wish.title, 60)} (${wish.urgency})`)
+      lines.push(`- ${compactText(wish.title, 60)} (${graph.wish(wish.id).state}, ${wish.urgency})`)
     }
   }
 
@@ -364,15 +353,15 @@ export interface FirstTurnSnapshot {
     id: string
     title: string
     durationMinutes: number
-    energy: string | null
-    deadline: string | null
     context: string | null
+    stepSize: string | null
+    deadline: string | null
+    projectContext: string | null
   }>
   activeProjects: Array<{
     id: string
     title: string
-    status: string
-    priority: number
+    lifecycle: string
     deadline: string | null
   }>
   activeSpheres: Array<{ id: string; name: string }>
@@ -387,7 +376,7 @@ export async function buildFirstTurnSnapshot(
   const rangeEnd = addDays(today, 7)
   const [timeline, board, projects, spheres] = await Promise.all([
     readTimeline(db, rangeStart, rangeEnd, timeZone),
-    readTaskBoard(db),
+    readTaskBoard(db, today),
     db.entity('projects').toArray(),
     db.entity('spheres').toArray(),
   ])
@@ -412,18 +401,18 @@ export async function buildFirstTurnSnapshot(
       id: v.task.id,
       title: compactText(v.task.title, 80),
       durationMinutes: v.task.defaultDurationMinutes,
-      energy: v.task.energy,
+      context: v.task.context ?? null,
+      stepSize: v.task.stepSize ?? null,
       deadline: v.task.deadline,
-      context: v.context,
+      projectContext: v.context,
     })),
     activeProjects: projects
-      .filter(p => p.status !== 'completed')
+      .filter(p => ['active', 'limited'].includes(getProjectLifecycle(p)))
       .slice(0, 25)
       .map(p => ({
         id: p.id,
         title: compactText(p.title, 80),
-        status: p.status,
-        priority: p.priority,
+        lifecycle: getProjectLifecycle(p),
         deadline: p.deadline,
       })),
     activeSpheres: spheres

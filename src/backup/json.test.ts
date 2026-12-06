@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BACKUP_FORMAT, BACKUP_VERSION, inspectBackup, parseBackup } from './json'
+import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
+import { BACKUP_FORMAT, BACKUP_VERSION, exportJSON, inspectBackup, parseBackup, restoreJSON } from './json'
 import { computeDaysSinceTimestamp, evaluateBackupReminder } from './backup-reminder'
+import { DATABASE_VERSION, PlannerDatabase } from '../data/database'
+import { storesV8 } from '../data/migrations'
+import { PlannerCommands } from '../data/commands'
+import { listDirtyForDb } from '../data/sync-tracking'
+import { buildMissionGraph } from '../domain/mission-graph'
 import { migrateLocalItem } from '../data/web-storage'
 import { normalizeBasePath } from '../pwa/base-path'
 import { setLocale } from '../i18n'
@@ -301,4 +308,273 @@ test('normalizeBasePath defaults to site root / for Cloud Run and supports subpa
   assert.equal(normalizeBasePath('/'), '/')
   assert.equal(normalizeBasePath('/planui'), '/planui/')
   assert.equal(normalizeBasePath('planui'), '/planui/')
+})
+
+test('Dexie v8 database upgrades cleanly to v9 without mutating legacy rows or dirtiness', async () => {
+  const dbName = `planui:upgrade-v8-v9-${crypto.randomUUID()}`
+  const ts = '2026-12-01T10:00:00.000000000Z'
+  const settingsId = makeUuid(1)
+  const projectActiveId = makeUuid(2)
+  const projectInactiveId = makeUuid(3)
+  const projectScheduledId = makeUuid(4)
+  const stageId = makeUuid(5)
+  const taskId = makeUuid(6)
+  const wishId = makeUuid(7)
+
+  const legacyDb = new Dexie(dbName)
+  legacyDb.version(8).stores(storesV8)
+  await legacyDb.open()
+  await legacyDb.table('settings').put({
+    id: settingsId,
+    singleton: 'app',
+    plannerTimeZone: 'Europe/Kyiv',
+    defaultDurationMinutes: 30,
+    timeStepMinutes: 15,
+    theme: 'dark',
+    weekStart: 'monday',
+    timeFormat: '24h',
+    currency: 'UAH',
+    language: 'uk',
+    schemaVersion: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  })
+  await legacyDb.table('projects').bulkPut([
+    {
+      id: projectActiveId,
+      title: 'Legacy Active',
+      folderId: null,
+      budgetGoalId: null,
+      status: 'active',
+      startDate: null,
+      priority: 2,
+      blocker: null,
+      blockerRef: null,
+      deadline: null,
+      measure: null,
+      progressMode: 'none',
+      order: 0,
+      schemaVersion: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: projectInactiveId,
+      title: 'Legacy Inactive',
+      folderId: null,
+      budgetGoalId: null,
+      status: 'inactive',
+      startDate: null,
+      priority: 2,
+      blocker: null,
+      blockerRef: null,
+      deadline: null,
+      measure: null,
+      progressMode: 'none',
+      order: 1,
+      schemaVersion: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    {
+      id: projectScheduledId,
+      title: 'Legacy Scheduled',
+      folderId: null,
+      budgetGoalId: null,
+      status: 'scheduled',
+      startDate: '2026-12-20',
+      priority: 2,
+      blocker: null,
+      blockerRef: null,
+      deadline: null,
+      measure: null,
+      progressMode: 'none',
+      order: 2,
+      schemaVersion: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    },
+  ])
+  await legacyDb.table('stages').put({
+    id: stageId,
+    title: 'Legacy Stage',
+    projectId: projectActiveId,
+    number: null,
+    deadline: null,
+    measure: null,
+    progressMode: 'none',
+    order: 0,
+    schemaVersion: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  })
+  await legacyDb.table('tasks').put({
+    id: taskId,
+    title: 'Legacy Task with energy',
+    projectId: projectActiveId,
+    stageId,
+    isReady: true,
+    energy: 'high',
+    subtasks: [],
+    state: 'open',
+    readyState: 'ready',
+    defaultDurationMinutes: 30,
+    completedAt: null,
+    completionContext: null,
+    completionHistory: [],
+    deadline: null,
+    measure: null,
+    order: 0,
+    schemaVersion: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  })
+  await legacyDb.table('wishes').put({
+    id: wishId,
+    title: 'Legacy Wish',
+    wishFolderId: null,
+    kind: 'purchase',
+    urgency: 'flexible',
+    currency: 'UAH',
+    price: null,
+    saved: null,
+    deadline: null,
+    tags: [],
+    blockedByProjectId: null,
+    unlocksProjectId: null,
+    purchasedAt: null,
+    measure: null,
+    order: 0,
+    schemaVersion: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  })
+  legacyDb.close()
+
+  const upgradedDb = new PlannerDatabase(dbName)
+  try {
+    await upgradedDb.open()
+    assert.equal(upgradedDb.verno, DATABASE_VERSION)
+    assert.equal(DATABASE_VERSION, 9)
+    assert.deepEqual(await listDirtyForDb(upgradedDb), [])
+
+    const savedTask = await upgradedDb.entity('tasks').get(taskId)
+    assert.equal(savedTask?.energy, 'high')
+
+    const graph = buildMissionGraph(
+      {
+        projects: await upgradedDb.entity('projects').toArray(),
+        stages: await upgradedDb.entity('stages').toArray(),
+        tasks: await upgradedDb.entity('tasks').toArray(),
+        wishes: await upgradedDb.entity('wishes').toArray(),
+        goals: await upgradedDb.entity('goals').toArray(),
+      },
+      '2026-12-06',
+    )
+    assert.equal(graph.project(projectActiveId).state, 'available')
+    assert.equal(graph.project(projectInactiveId).state, 'locked')
+    assert.equal(graph.project(projectScheduledId).state, 'waiting')
+    assert.equal(graph.stage(stageId).state, 'available')
+    assert.equal(graph.task(taskId).state, 'available')
+    assert.equal(graph.wish(wishId).state, 'available')
+  } finally {
+    upgradedDb.close()
+    await upgradedDb.delete()
+  }
+})
+
+test('JSON backup round-trips all Mission Graph fields and accepts legacy task.energy', async () => {
+  const sourceDb = new PlannerDatabase(`planui:mission-export-${crypto.randomUUID()}`)
+  const targetDb = new PlannerDatabase(`planui:mission-import-${crypto.randomUUID()}`)
+  try {
+    await sourceDb.open()
+    const commands = new PlannerCommands(sourceDb)
+    await commands.initialize('Europe/Kyiv')
+    const sphereId = (await sourceDb.entity('spheres').toArray())[0]!.id
+
+    const goal = await commands.create('goals', {
+      title: 'Long horizon',
+      sphereId,
+      startDate: '2026-12-01',
+      horizon: 'vector',
+    })
+    const gateProject = await commands.create('projects', {
+      title: 'Phase 1',
+      lifecycle: 'limited',
+      gateLabel: 'Warmup',
+    })
+    const stage1 = await commands.create('stages', {
+      title: 'Stage 1',
+      projectId: gateProject.id,
+      executionMode: 'sequential',
+      unlockAt: '2026-12-10',
+      waitingOn: 'Deliverables',
+    })
+    const wish = await commands.create('wishes', {
+      title: 'Winter jacket',
+      blockedByStageId: stage1.id,
+      seasonTag: 'winter',
+      unlockAt: '2026-12-15',
+    })
+    const mainProject = await commands.create('projects', {
+      title: 'Phase 2',
+      lifecycle: 'queued',
+      dependsOnProjectIds: [gateProject.id],
+      dependsOnStageIds: [stage1.id],
+      gateLabel: 'After Phase 1',
+    })
+    const stage2 = await commands.create('stages', {
+      title: 'Stage 2',
+      projectId: mainProject.id,
+      dependsOnStageIds: [stage1.id],
+    })
+    const taskA = await commands.createTask({
+      title: 'Step A',
+      projectId: mainProject.id,
+      stageId: stage2.id,
+      context: 'pc',
+      stepSize: 'quick',
+      waitingOn: 'Response',
+      followUpAt: '2026-12-08',
+      blockedByWishId: wish.id,
+    })
+    const taskB = await commands.createTask({
+      title: 'Step B',
+      projectId: mainProject.id,
+      stageId: stage2.id,
+      dependsOnTaskIds: [taskA.id],
+      stepSize: 'deep',
+      energy: 'medium',
+    })
+
+    const exported = await exportJSON(sourceDb)
+    const inspected = inspectBackup(exported)
+    assert.equal(inspected.summary.projects, 2)
+    assert.equal(inspected.summary.wishes, 1)
+
+    await targetDb.open()
+    await restoreJSON(targetDb, exported, 'replace-all-data')
+
+    assert.equal((await targetDb.entity('goals').get(goal.id))?.horizon, 'vector')
+    const importedProject = await targetDb.entity('projects').get(mainProject.id)
+    assert.equal(importedProject?.lifecycle, 'queued')
+    assert.deepEqual(importedProject?.dependsOnProjectIds, [gateProject.id])
+    assert.deepEqual(importedProject?.dependsOnStageIds, [stage1.id])
+    assert.equal(importedProject?.gateLabel, 'After Phase 1')
+    assert.equal((await targetDb.entity('stages').get(stage1.id))?.executionMode, 'sequential')
+    const importedTaskA = await targetDb.entity('tasks').get(taskA.id)
+    assert.equal(importedTaskA?.blockedByWishId, wish.id)
+    assert.equal(importedTaskA?.context, 'pc')
+    assert.equal(importedTaskA?.stepSize, 'quick')
+    assert.equal(importedTaskA?.followUpAt, '2026-12-08')
+    assert.deepEqual((await targetDb.entity('tasks').get(taskB.id))?.dependsOnTaskIds, [taskA.id])
+    assert.equal((await targetDb.entity('tasks').get(taskB.id))?.energy, 'medium')
+    const importedWish = await targetDb.entity('wishes').get(wish.id)
+    assert.equal(importedWish?.blockedByStageId, stage1.id)
+    assert.equal(importedWish?.seasonTag, 'winter')
+  } finally {
+    sourceDb.close()
+    targetDb.close()
+    await Promise.all([sourceDb.delete(), targetDb.delete()])
+  }
 })

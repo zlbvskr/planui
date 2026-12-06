@@ -1,11 +1,13 @@
-import type { Inputs, Project, Wish, WishFolder } from '../domain/types'
+import type { Inputs, Project, Stage, Task, Wish, WishFolder } from '../domain/types'
 import { WISH_KINDS, WISH_URGENCIES } from '../domain/schemas'
 import { formatWishCurrencyUnit, fromMinorUnits, parseWishPriceInput, toMinorUnits, wishPriceToInput } from '../domain/wishes'
-import { DsDateField, DsField, DsFormGroup, DsSegmented, DsSelect } from '../ds/components'
+import { DsChip, DsDateField, DsField, DsFormGroup, DsSegmented, DsSelect } from '../ds/components'
 import { t, useLocale } from '../i18n'
 import { CURRENCY_CODES } from '../settings/preferences'
 
-export function wishDraft(currency: string, folderId: string | null, wish?: Wish) {
+export type WishLinks = { projects: readonly Project[]; stages: readonly Stage[]; tasks: readonly Task[] }
+
+export function wishDraft(currency: string, folderId: string | null, wish?: Wish, taskIds: readonly string[] = []) {
   return {
     kind: wish?.kind ?? 'purchase' as const,
     urgency: wish?.urgency ?? 'flexible' as const,
@@ -17,15 +19,19 @@ export function wishDraft(currency: string, folderId: string | null, wish?: Wish
     tags: wish?.tags.join(', ') ?? '',
     folderId: (wish ? wish.wishFolderId : folderId) ?? '',
     blockedBy: wish?.blockedByProjectId ?? '',
+    blockedByStageId: wish?.blockedByStageId ?? '',
+    unlockAt: wish?.unlockAt ?? '',
+    seasonTag: wish?.seasonTag ?? 'any' as const,
     unlocks: wish?.unlocksProjectId ?? '',
+    taskIds: [...taskIds],
   }
 }
 
 type WishDraft = ReturnType<typeof wishDraft>
 
-export function wishInput(title: string, draft: WishDraft, allowUnpricedPurchase = false): Inputs['wishes'] {
+export function wishInput(title: string, draft: WishDraft): Inputs['wishes'] {
   const price = parseWishPriceInput(draft.price, draft.currency)
-  if ((draft.kind === 'obligation' || (draft.kind === 'purchase' && !allowUnpricedPurchase)) && !price) throw new Error(t('wishes.amountRequired'))
+  if (draft.kind === 'obligation' && !price) throw new Error(t('wishes.amountRequired'))
   return {
     title, price, currency: draft.currency, kind: draft.kind, urgency: draft.urgency,
     saved: draft.kind === 'leisure' ? null : parseWishPriceInput(draft.saved, draft.savedCurrency),
@@ -33,6 +39,9 @@ export function wishInput(title: string, draft: WishDraft, allowUnpricedPurchase
     tags: draft.kind === 'leisure' ? [...new Set(draft.tags.split(',').map(tag => tag.trim()).filter(Boolean))] : [],
     wishFolderId: draft.folderId || null,
     blockedByProjectId: draft.blockedBy || null,
+    blockedByStageId: draft.blockedByStageId || null,
+    unlockAt: draft.unlockAt || null,
+    seasonTag: draft.seasonTag,
     unlocksProjectId: draft.unlocks || null,
   }
 }
@@ -46,15 +55,16 @@ function sliderAmount(value: string, currency: string): bigint {
   }
 }
 
-export function WishFields({ draft, onChange, projects, folders, busy, allowUnpricedPurchase = false }: {
+export function WishFields({ draft, onChange, links, folders, busy, wishId }: {
   draft: WishDraft
   onChange: (draft: WishDraft) => void
-  projects: readonly Project[]
+  links: WishLinks
   folders: readonly WishFolder[]
   busy: boolean
-  allowUnpricedPurchase?: boolean
+  wishId?: string
 }) {
   const locale = useLocale()
+  const { projects, stages, tasks } = links
   const set = <K extends keyof WishDraft>(key: K, value: WishDraft[K]) => onChange({ ...draft, [key]: value })
   const unit = formatWishCurrencyUnit(draft.currency)
   const price = sliderAmount(draft.price, draft.currency)
@@ -85,6 +95,11 @@ export function WishFields({ draft, onChange, projects, folders, busy, allowUnpr
     { value: '', label: t('common.noProject', undefined, locale) },
     ...projects.map(project => ({ value: project.id, label: project.title })),
   ]
+  const projectTitles = new Map(projects.map(project => [project.id, project.title]))
+  const taskLabel = (task: Task) => [task.title, projectTitles.get(task.projectId ?? '')].filter(Boolean).join(' · ')
+  const selectedTasks = tasks.filter(task => draft.taskIds.includes(task.id))
+  const linkableTasks = tasks.filter(task => task.projectId && !task.completedAt &&
+    (!task.blockedByWishId || task.blockedByWishId === wishId) && !draft.taskIds.includes(task.id))
 
   return (
     <div className="ds-stack-3">
@@ -121,7 +136,7 @@ export function WishFields({ draft, onChange, projects, folders, busy, allowUnpr
       <DsField
         label={t(draft.kind === 'obligation' ? 'wishes.amountLabel' : 'wishes.priceLabel', { unit }, locale)}
         inputMode="decimal"
-        required={draft.kind === 'obligation' || (draft.kind === 'purchase' && !allowUnpricedPurchase)}
+        required={draft.kind === 'obligation'}
         disabled={busy}
         value={draft.price}
         onChange={e => set('price', e.target.value)}
@@ -190,6 +205,50 @@ export function WishFields({ draft, onChange, projects, folders, busy, allowUnpr
           onChange={projectId => set(key, projectId)}
         />
       ))}
+
+      {stages.length > 0 && (
+        <DsSelect
+          label={t('wishes.blockedByStageField', undefined, locale)}
+          value={draft.blockedByStageId}
+          options={[
+            { value: '', label: t('wishes.noStage', undefined, locale) },
+            ...stages.map(stage => ({ value: stage.id, label: [stage.title, projectTitles.get(stage.projectId)].filter(Boolean).join(' · ') })),
+          ]}
+          disabled={busy}
+          onChange={id => set('blockedByStageId', id)}
+        />
+      )}
+
+      <DsDateField label={t('mission.unlockAt', undefined, locale)} allowClear value={draft.unlockAt} onChange={date => set('unlockAt', date)} />
+      <DsSelect
+        label={t('wishes.seasonFilter', undefined, locale)}
+        value={draft.seasonTag}
+        options={(['any', 'winter', 'warm'] as const).map(value => ({ value, label: t(`wishes.season.${value}`, undefined, locale) }))}
+        disabled={busy}
+        onChange={value => set('seasonTag', value as WishDraft['seasonTag'])}
+      />
+
+      {selectedTasks.length > 0 && (
+        <div className="ds-chip-row" role="group" aria-label={t('wishes.linkedTasks', undefined, locale)}>
+          {selectedTasks.map(task => (
+            <DsChip key={task.id} disabled={busy} onClear={() => set('taskIds', draft.taskIds.filter(id => id !== task.id))}>
+              {taskLabel(task)}
+            </DsChip>
+          ))}
+        </div>
+      )}
+      {linkableTasks.length > 0 && (
+        <DsSelect
+          label={t('wishes.unlocksTasks', undefined, locale)}
+          value=""
+          options={[
+            { value: '', label: t('common.add', undefined, locale) },
+            ...linkableTasks.map(task => ({ value: task.id, label: taskLabel(task) })),
+          ]}
+          disabled={busy}
+          onChange={id => { if (id) set('taskIds', [...draft.taskIds, id]) }}
+        />
+      )}
     </div>
   )
 }

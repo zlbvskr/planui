@@ -5,6 +5,7 @@ import { usePlannerCommands } from '../data/queries'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
 import { readGoalsSnapshot } from '../data/goals'
+import { GoalContents } from './GoalContents'
 import type { GoalView } from '../data/goals'
 import { scoreColor, scoreInkColor } from '../domain/balance'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
@@ -211,6 +212,7 @@ export function GoalsView({
               scrollToTodayRequest={scrollToTodayRequest}
               onTodayInViewChange={setTodayInView}
               onSelect={goalId => setEditor({ goalId })}
+              renderContents={view => <GoalContents view={view} snapshot={snapshot} today={today} />}
             />
           )}
 
@@ -257,6 +259,7 @@ export function GoalsView({
                         busy={busyId === view.goal.id}
                         entering={newGoalIds.has(view.goal.id)}
                         collapseOnComplete={filter === 'active' || filter === 'completed'}
+                        contents={<GoalContents view={view} snapshot={snapshot} today={today} />}
                         onTap={() => setEditor({ goalId: view.goal.id })}
                         onSwipeLeft={() => {
                           if (busyId !== view.goal.id) void deleteGoalQuick(view)

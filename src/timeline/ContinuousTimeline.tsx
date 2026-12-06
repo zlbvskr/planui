@@ -75,6 +75,7 @@ export function ContinuousTimeline({
   onAnchorChange,
   onTask,
   onCompleteTask,
+  canCompleteTask,
   onEvent,
   onEmpty,
   taskDrag,
@@ -86,6 +87,7 @@ export function ContinuousTimeline({
   onAnchorChange?: (anchor: { date: string; offset: number }) => void
   onTask?: (id: string) => void
   onCompleteTask?: (id: string) => void
+  canCompleteTask?: (id: string) => boolean
   onEvent?: (id: string) => void
   onEmpty?: (instant: string) => void
   taskDrag?: TaskDrag
@@ -546,6 +548,10 @@ export function ContinuousTimeline({
 
   function handleCheckTask(taskId: string) {
     if (!onCompleteTask || completingIds[taskId]) return
+    if (canCompleteTask && !canCompleteTask(taskId)) {
+      onCompleteTask(taskId)
+      return
+    }
     haptic('success')
     setCompletingIds(prev => ({ ...prev, [taskId]: true }))
     const timer = window.setTimeout(() => {

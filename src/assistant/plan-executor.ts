@@ -3,13 +3,15 @@ import { applyMemoryProposal } from '../data/assistant'
 import type { PlannerCommands } from '../data/commands'
 import type { PlannerDatabase } from '../data/database'
 import { readDataset } from '../data/repository'
-import { runWithoutTracking } from '../data/sync-tracking'
+import { checkGenericInput, taskCreateInput, taskEditInput } from '../domain/command-inputs'
 import { tableNames } from '../domain/schemas'
 import type { Dataset, Inputs, TableName } from '../domain/types'
-import { formatInstantDateTime, getLocale, t, type Locale } from '../i18n'
+import { formatInstantDateTime, getLocale, t, type Locale, type TranslationKey } from '../i18n'
 import { getTimeFormatPreference } from '../settings/preferences'
+import { deepEqualSyncValue } from '../sync/types'
 import { showUndoToast } from '../ui/undo-toast'
 import { MEMORY_NOTE_MAX_CHARS } from './limits'
+import { describeMissionFields, missionCreates, missionEdits, readPlanAlias, resolvePlanReferences, validateMissionReferences, type PlanReferences } from './mission-plan'
 
 export interface ProposedWriteCall {
   id?: string
@@ -72,45 +74,70 @@ export async function validatePendingPlan(
   locale: Locale = getLocale(),
 ): Promise<string[]> {
   const errors: string[] = []
-  const [tasks, placements, projects, spheres] = await Promise.all([
-    db.entity('tasks').toArray(),
-    db.entity('taskPlacements').toArray(),
-    db.entity('projects').toArray(),
-    db.entity('spheres').toArray(),
-  ])
-  const taskMap = new Map(tasks.map(item => [item.id, item]))
-  const placementMap = new Map(placements.map(item => [item.id, item]))
-  const projectMap = new Map(projects.map(item => [item.id, item]))
-  const sphereMap = new Map(spheres.map(item => [item.id, item]))
+  const data = await db.transaction('r', db.domainTables, () => readDataset(db))
+  const knownIds = new Map(tableNames.map(table => [table, new Set(data[table].map(row => row.id))]))
+  const has = (table: TableName, id: string) => knownIds.get(table)!.has(id)
+  const aliases: PlanReferences = new Map()
 
-  for (const call of writes) {
+  for (const proposed of writes) {
+    let call: ProposedWriteCall
+    try {
+      const alias = readPlanAlias(proposed, aliases, locale)
+      call = resolvePlanReferences(proposed, aliases, locale)
+      const createTable = missionCreates[call.name]
+      const editTable = missionEdits[call.name]
+      if (createTable) {
+        const title = asString(call.args.title)
+        if (!title || (createTable === 'stages' && !asString(call.args.projectId))) {
+          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: title ? 'projectId' : 'title' }, locale))
+          continue
+        }
+        if (createTable === 'tasks') taskCreateInput.parse(call.args)
+        else checkGenericInput(createTable, call.args)
+        validateMissionReferences(call.args, has, locale)
+        if (alias) {
+          const id = crypto.randomUUID()
+          aliases.set(alias, { id, table: createTable, title })
+          knownIds.get(createTable)!.add(id)
+        }
+        continue
+      }
+      if (editTable) {
+        const id = asString(call.args.id)
+        if (!id || !has(editTable, id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+          continue
+        }
+        if (editTable === 'tasks') taskEditInput.parse(call.args.changes)
+        else checkGenericInput(editTable, call.args.changes)
+        validateMissionReferences(call.args.changes as Record<string, unknown>, has, locale)
+        continue
+      }
+    } catch (error) {
+      errors.push(error instanceof Error && error.name !== 'ZodError'
+        ? error.message : t('assistant.planInvalidValues', { action: proposed.name }, locale))
+      continue
+    }
     const args = call.args
     switch (call.name) {
-      case 'createTask': {
-        if (!asString(args.title)) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'title' }, locale))
-        }
-        break
-      }
-      case 'editTask':
       case 'moveTask':
       case 'completeTask': {
         const id = asString(args.id)
-        if (!id || !taskMap.has(id)) {
+        if (!id || !has('tasks', id)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         }
         break
       }
       case 'unscheduleTask': {
         const taskId = asString(args.taskId)
-        if (!taskId || !taskMap.has(taskId)) {
+        if (!taskId || !has('tasks', taskId)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         }
         break
       }
       case 'deleteTask': {
         const id = asString(args.id)
-        if (!id || !taskMap.has(id)) {
+        if (!id || !has('tasks', id)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         } else if (args.confirmation !== 'delete-task') {
           errors.push(t('cmd.confirmDelete', undefined, locale))
@@ -120,7 +147,7 @@ export async function validatePendingPlan(
       case 'scheduleTask': {
         const taskId = asString(args.taskId)
         const interval = asInterval(args.interval)
-        if (!taskId || !taskMap.has(taskId)) {
+        if (!taskId || !has('tasks', taskId)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         } else if (!interval) {
           errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'interval' }, locale))
@@ -138,23 +165,10 @@ export async function validatePendingPlan(
       case 'rescheduleTask': {
         const id = asString(args.id)
         const interval = asInterval(args.interval)
-        if (!id || !placementMap.has(id)) {
+        if (!id || !has('taskPlacements', id)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         } else if (!interval) {
           errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'interval' }, locale))
-        }
-        break
-      }
-      case 'createProject': {
-        if (!asString(args.title)) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'title' }, locale))
-        }
-        break
-      }
-      case 'createStage': {
-        const projectId = asString(args.projectId)
-        if (!asString(args.title) || !projectId || !projectMap.has(projectId)) {
-          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         }
         break
       }
@@ -167,7 +181,7 @@ export async function validatePendingPlan(
       case 'assessBalance': {
         const sphereId = asString(args.sphereId)
         const score = args.score
-        if (!sphereId || !sphereMap.has(sphereId)) {
+        if (!sphereId || !has('spheres', sphereId)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         } else if (typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 10) {
           errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'score' }, locale))
@@ -188,39 +202,37 @@ export async function buildPendingPlan(
   locale: Locale = getLocale(),
   defaultTimeZone = 'UTC',
 ): Promise<PendingPlan> {
-  const [tasks, placements, spheres] = await Promise.all([
-    db.entity('tasks').toArray(),
-    db.entity('taskPlacements').toArray(),
-    db.entity('spheres').toArray(),
-  ])
-  const taskMap = new Map(tasks.map(item => [item.id, item]))
-  const placementMap = new Map(placements.map(item => [item.id, item]))
+  const { tasks, taskPlacements, spheres, projects, stages, wishes } = await db.transaction('r', db.domainTables, () => readDataset(db))
+  const titles = new Map([...tasks, ...projects, ...stages, ...wishes].map(item => [item.id, item.title]))
+  const titleFor = (id: string) => titles.get(id) ?? id
+  const placementMap = new Map(taskPlacements.map(item => [item.id, item]))
   const sphereMap = new Map(spheres.map(item => [item.id, item]))
 
   const items: PendingPlanItem[] = []
   writes.forEach((call, idx) => {
     const args = call.args
     const key = `w-${idx}-${call.name}`
+    const create = missionCreates[call.name]
+    const edit = missionEdits[call.name]
+    if (create || edit) {
+      const title = create ? asString(args.title) ?? '…' : titleFor(asString(args.id) ?? '…')
+      const keyForAction = `assistant.plan.${call.name}` as Extract<TranslationKey, `assistant.plan.${'create' | 'edit'}${string}`>
+      const fields = edit && args.changes && typeof args.changes === 'object' && !Array.isArray(args.changes)
+        ? args.changes as Record<string, unknown> : args
+      const description = describeMissionFields(fields, titleFor, locale)
+      const label = [t(keyForAction, { title }, locale), ...description].join(' · ')
+      items.push({ key, kind: create ? 'create' : 'edit', label })
+      if (create && typeof args.saveAs === 'string') titles.set(`$${args.saveAs}`, title)
+      return
+    }
     switch (call.name) {
-      case 'createTask':
-        items.push({
-          key,
-          kind: 'create',
-          label: t('assistant.plan.createTask', { title: asString(args.title) ?? '…' }, locale),
-        })
-        break
-      case 'editTask': {
-        const title = taskMap.get(asString(args.id) ?? '')?.title ?? asString(args.id) ?? '…'
-        items.push({ key, kind: 'edit', label: t('assistant.plan.editTask', { title }, locale) })
-        break
-      }
       case 'moveTask': {
-        const title = taskMap.get(asString(args.id) ?? '')?.title ?? asString(args.id) ?? '…'
+        const title = titleFor(asString(args.id) ?? '…')
         items.push({ key, kind: 'edit', label: t('assistant.plan.moveTask', { title }, locale) })
         break
       }
       case 'scheduleTask': {
-        const title = taskMap.get(asString(args.taskId) ?? '')?.title ?? asString(args.taskId) ?? '…'
+        const title = titleFor(asString(args.taskId) ?? '…')
         const interval = asInterval(args.interval)
         const when = interval ? formatWhen({ startInstant: interval.startInstant, timeZone: interval.timeZone || defaultTimeZone }, locale) : '…'
         items.push({ key, kind: 'edit', label: t('assistant.plan.scheduleTask', { title, when }, locale) })
@@ -228,41 +240,27 @@ export async function buildPendingPlan(
       }
       case 'rescheduleTask': {
         const placement = placementMap.get(asString(args.id) ?? '')
-        const title = (placement ? taskMap.get(placement.taskId)?.title : undefined) ?? asString(args.id) ?? '…'
+        const title = titleFor(placement?.taskId ?? asString(args.id) ?? '…')
         const interval = asInterval(args.interval)
         const when = interval ? formatWhen({ startInstant: interval.startInstant, timeZone: interval.timeZone || defaultTimeZone }, locale) : '…'
         items.push({ key, kind: 'edit', label: t('assistant.plan.rescheduleTask', { title, when }, locale) })
         break
       }
       case 'unscheduleTask': {
-        const title = taskMap.get(asString(args.taskId) ?? '')?.title ?? asString(args.taskId) ?? '…'
+        const title = titleFor(asString(args.taskId) ?? '…')
         items.push({ key, kind: 'edit', label: t('assistant.plan.unscheduleTask', { title }, locale) })
         break
       }
       case 'completeTask': {
-        const title = taskMap.get(asString(args.id) ?? '')?.title ?? asString(args.id) ?? '…'
+        const title = titleFor(asString(args.id) ?? '…')
         items.push({ key, kind: 'edit', label: t('assistant.plan.completeTask', { title }, locale) })
         break
       }
       case 'deleteTask': {
-        const title = taskMap.get(asString(args.id) ?? '')?.title ?? asString(args.id) ?? '…'
+        const title = titleFor(asString(args.id) ?? '…')
         items.push({ key, kind: 'delete', label: t('assistant.plan.deleteTask', { title }, locale) })
         break
       }
-      case 'createProject':
-        items.push({
-          key,
-          kind: 'create',
-          label: t('assistant.plan.createProject', { title: asString(args.title) ?? '…' }, locale),
-        })
-        break
-      case 'createStage':
-        items.push({
-          key,
-          kind: 'create',
-          label: t('assistant.plan.createStage', { title: asString(args.title) ?? '…' }, locale),
-        })
-        break
       case 'createEvent':
         items.push({
           key,
@@ -317,27 +315,28 @@ export async function buildPendingPlan(
   }
 }
 
-async function restoreDatasetSnapshot(db: PlannerDatabase, before: Dataset): Promise<void> {
-  for (const table of tableNames as readonly TableName[]) {
-    const currentIds = await db.entity(table).toCollection().primaryKeys()
-    const beforeRows = before[table]
-    const beforeIds = new Set(beforeRows.map(r => r.id))
-    const toDelete = currentIds.filter(id => !beforeIds.has(id))
-    if (toDelete.length > 0) {
-      await db.entity(table).bulkDelete(toDelete)
-    }
-    if (beforeRows.length > 0) {
-      await db.entity(table).bulkPut(beforeRows as never[])
+async function undoDatasetChanges(db: PlannerDatabase, before: Dataset, after: Dataset, locale: Locale) {
+  for (const table of tableNames) {
+    const previous = new Map(before[table].map(row => [row.id, row]))
+    const applied = new Map(after[table].map(row => [row.id, row]))
+    const store = db.entity(table)
+    const ids = new Set([...previous.keys(), ...applied.keys()])
+    for (const id of ids) {
+      const old = previous.get(id)
+      const next = applied.get(id)
+      if (deepEqualSyncValue(old, next)) continue
+      if (!deepEqualSyncValue(await store.get(id), next)) throw new Error(t('assistant.planUndoConflict', undefined, locale))
+      if (old) await store.put(old as never)
+      else await store.delete(id)
     }
   }
 }
 
-async function executeWriteCall(commands: PlannerCommands, call: ProposedWriteCall): Promise<void> {
+async function executeWriteCall(commands: PlannerCommands, call: ProposedWriteCall): Promise<string | undefined> {
   const args = call.args
   switch (call.name) {
     case 'createTask':
-      await commands.createTask(args as Parameters<PlannerCommands['createTask']>[0])
-      break
+      return (await commands.createTask(args as Parameters<PlannerCommands['createTask']>[0])).id
     case 'editTask':
       await commands.editTask(
         String(args.id),
@@ -378,10 +377,19 @@ async function executeWriteCall(commands: PlannerCommands, call: ProposedWriteCa
       )
       break
     case 'createProject':
-      await commands.create('projects', args as Inputs['projects'])
+      return (await commands.create('projects', args as Inputs['projects'])).id
+    case 'editProject':
+      await commands.edit('projects', String(args.id), args.changes as Partial<Inputs['projects']>)
       break
     case 'createStage':
-      await commands.create('stages', args as Inputs['stages'])
+      return (await commands.create('stages', args as Inputs['stages'])).id
+    case 'editStage':
+      await commands.edit('stages', String(args.id), args.changes as Partial<Inputs['stages']>)
+      break
+    case 'createWish':
+      return (await commands.create('wishes', args as Inputs['wishes'])).id
+    case 'editWish':
+      await commands.edit('wishes', String(args.id), args.changes as Partial<Inputs['wishes']>)
       break
     case 'createEvent':
       await commands.create('events', args as Inputs['events'])
@@ -397,6 +405,7 @@ async function executeWriteCall(commands: PlannerCommands, call: ProposedWriteCa
     default:
       throw new Error(`Unsupported write tool: ${call.name}`)
   }
+  return undefined
 }
 
 export async function applyPendingPlan(options: {
@@ -420,15 +429,20 @@ export async function applyPendingPlan(options: {
     }
   }
 
-  let beforeSnapshot: Dataset | null = null
+  let applied: { before: Dataset; after: Dataset } | null = null
   if (plan.writes.length > 0) {
     try {
-      beforeSnapshot = await commands.runAtomic(async () => {
-        const snapshot = structuredClone(await readDataset(db))
-        for (const call of plan.writes) {
-          await executeWriteCall(commands, call)
+      applied = await commands.runAtomic(async () => {
+        const before = await readDataset(db)
+        const aliases: PlanReferences = new Map()
+        for (const proposed of plan.writes) {
+          const alias = readPlanAlias(proposed, aliases, locale)
+          const call = resolvePlanReferences(proposed, aliases, locale)
+          const id = await executeWriteCall(commands, call)
+          const table = missionCreates[call.name]
+          if (alias && id && table) aliases.set(alias, { id, table, title: String(call.args.title) })
         }
-        return snapshot
+        return { before, after: await readDataset(db) }
       })
     } catch (error) {
       return {
@@ -443,12 +457,12 @@ export async function applyPendingPlan(options: {
 
   const memoryChanges = await applyMemoryProposal(db, plan.memory)
 
-  if (beforeSnapshot && plan.writes.length > 0) {
-    const captured = beforeSnapshot
+  if (applied && plan.writes.length > 0) {
+    const captured = applied
     const undoMessage = t('assistant.planAppliedUndo', { count: plan.writes.length }, locale)
     const undoFn = async () => {
       await commands.runAtomic(async () => {
-        await restoreDatasetSnapshot(db, captured)
+        await undoDatasetChanges(db, captured.before, captured.after, locale)
       })
     }
     if (options.onShowUndo) {
@@ -476,4 +490,3 @@ export async function applyPendingPlan(options: {
   }
 }
 
-export type _UnusedRunWithoutTrackingRef = typeof runWithoutTracking

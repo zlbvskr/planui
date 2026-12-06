@@ -859,3 +859,111 @@ test('leader election starts only the lock holder and transfers leadership on re
     await Promise.all([destroyTestDb(db1), destroyTestDb(db2)])
   }
 })
+
+test('applyRemoteChanges deterministically breaks cross-device mission cycle without rollback and logs conflict', async () => {
+  installMemoryLocalStorage()
+  resetSyncStatusForTests()
+  const { db, commands } = makeTestDb()
+
+  try {
+    await db.open()
+    await commands.initialize('Europe/Kyiv')
+
+    const localTask = await commands.createTask({ title: 'Local task A' })
+    const remoteTaskId = makeUuid(910)
+    const olderTs = '2026-12-01T09:00:00.000000000Z'
+    const newerTs = '2026-12-06T09:00:00.000000000Z'
+
+    // Seed remote task B first (older), then make localTask A depend on B while keeping A older than B's incoming cycle edit
+    await applyRemoteChanges(db, [
+      {
+        table: 'tasks',
+        recordId: remoteTaskId,
+        doc: {
+          data: {
+            id: remoteTaskId,
+            title: 'Remote task B',
+            projectId: null,
+            stageId: null,
+            isReady: true,
+            energy: null,
+            dependsOnTaskIds: [],
+            subtasks: [],
+            state: 'open',
+            readyState: 'ready',
+            defaultDurationMinutes: 30,
+            completedAt: null,
+            completionContext: null,
+            completionHistory: [],
+            deadline: null,
+            measure: null,
+            order: 1,
+            schemaVersion: 1,
+            createdAt: olderTs,
+            updatedAt: olderTs,
+          },
+          deleted: false,
+          clientModifiedAt: 1_780_000_000_000,
+          deviceId: 'remote-dev',
+          serverUpdatedAt: 100,
+        },
+      },
+    ])
+
+    await commands.editTask(localTask.id, { dependsOnTaskIds: [remoteTaskId] })
+    // Force localTask.updatedAt older than incoming remoteTask cycle edit so remote edge loses deterministically
+    await runWithoutTracking(async () => {
+      await db.entity('tasks').update(localTask.id, { createdAt: olderTs, updatedAt: olderTs })
+    })
+
+    const cycleResult = await applyRemoteChanges(db, [
+      {
+        table: 'tasks',
+        recordId: remoteTaskId,
+        doc: {
+          data: {
+            id: remoteTaskId,
+            title: 'Remote task B',
+            projectId: null,
+            stageId: null,
+            isReady: false,
+            energy: null,
+            dependsOnTaskIds: [localTask.id],
+            subtasks: [],
+            state: 'open',
+            readyState: 'waiting',
+            defaultDurationMinutes: 30,
+            completedAt: null,
+            completionContext: null,
+            completionHistory: [],
+            deadline: null,
+            measure: null,
+            order: 1,
+            schemaVersion: 1,
+            createdAt: olderTs,
+            updatedAt: newerTs,
+          },
+          deleted: false,
+          clientModifiedAt: 1_780_000_010_000,
+          deviceId: 'remote-dev',
+          serverUpdatedAt: 200,
+        },
+      },
+    ])
+
+    assert.equal(cycleResult.rolledBack, false)
+    assert.ok(cycleResult.repairedCount >= 1)
+    assert.equal(cycleResult.quarantinedCount, 1)
+
+    const savedLocal = await db.entity('tasks').get(localTask.id)
+    const savedRemote = await db.entity('tasks').get(remoteTaskId)
+    assert.deepEqual(savedLocal?.dependsOnTaskIds, [remoteTaskId])
+    assert.deepEqual(savedRemote?.dependsOnTaskIds, [])
+
+    const conflicts = await db.syncConflicts.toArray()
+    assert.equal(conflicts.length, 1)
+    assert.equal(conflicts[0]?.id, remoteTaskId)
+  } finally {
+    await destroyTestDb(db)
+  }
+})

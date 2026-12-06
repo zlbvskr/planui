@@ -1,14 +1,18 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
-import { TaskEnergyField } from './TaskEnergyField'
-import type { AppSettings, Task } from '../domain/types'
+import type { AppSettings } from '../domain/types'
 import type { TaskView } from '../data/task-board'
 import { usePlannerCommands } from '../data/queries'
-import { attempt } from '../data/errors'
+import { attempt, StorageError } from '../data/errors'
+import { readTimeline } from '../data/timeline'
 import { localPlanningInput, planningInterval } from '../time/planning'
-import { resolveLocal } from '../time/intervals'
+import { dayBounds, instantCompare, resolveLocal } from '../time/intervals'
 import type { DSTChoice } from '../time/intervals'
+import { findFreeSlots } from '../time/free-slots'
+import { formatClockTime, useTimeFormat } from '../settings/preferences'
+import { TaskFocusFields, type TaskFocus } from './TaskFocusFields'
 import {
   DsBottomSheet,
   DsButton,
@@ -45,6 +49,7 @@ export function ScheduleForm({
   done: (instant: string) => void
 }) {
   const locale = useLocale()
+  const timeFormat = useTimeFormat()
   const formId = useId()
   const initial = localPlanningInput(instant, zone)
   const initialDuration = String(
@@ -57,18 +62,43 @@ export function ScheduleForm({
   const [time, setTime] = useState(initial.time)
   const [choice, setChoice] = useState<DSTChoice>(initial.choice)
   const [title, setTitle] = useState('')
-  const [energy, setEnergy] = useState<Task['energy']>(null)
+  const [focus, setFocus] = useState<TaskFocus>({ context: '', stepSize: null })
   const [duration, setDuration] = useState(initialDuration)
   const [defaultDuration, setDefaultDuration] = useState(String(settings?.defaultDurationMinutes ?? 30))
   const [step, setStep] = useState(String(settings?.timeStepMinutes ?? 15))
   const [error, setError] = useState('')
   const [settingMessage, setSettingMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [suggestedStart, setSuggestedStart] = useState<string>()
+  const [clock, setClock] = useState(() => Temporal.Now.instant().toString())
   const commands = usePlannerCommands(db)
   const stepMinutes = settings?.timeStepMinutes ?? 15
+  const canSuggest = !taskId || task?.mission.state === 'available'
+  const timeline = useLiveQuery(() => canSuggest ? attempt(() => readTimeline(db, date, date, zone)) : undefined, [db, date, zone, canSuggest])
+
+  useEffect(() => {
+    const refresh = () => setClock(Temporal.Now.instant().toString())
+    const timer = window.setInterval(refresh, 30_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [])
+
+  const suggestions = timeline?.ok && timeline.value.first === date && !timeline.value.allDay.length
+    ? findFreeSlots({
+      date,
+      zone,
+      notBefore: date === initial.date && instantCompare(instant, clock) > 0 ? instant : clock,
+      duration: Number(duration),
+      step: stepMinutes,
+      busy: timeline.value.timed.filter(item => item.id !== placementId),
+    })
+    : []
 
   const isDirty =
-    title.trim().length > 0 || energy !== null ||
+    Boolean(title.trim() || focus.context.trim() || focus.stepSize) ||
     date !== initial.date ||
     time !== initial.time ||
     duration !== initialDuration
@@ -95,12 +125,20 @@ export function ScheduleForm({
       setError(cause instanceof Error ? cause.message : t('timeline.jumpCheckDateTime', undefined, locale))
       return
     }
-    const result = await attempt(async () => {
+    const result = await attempt(() => commands.runAtomic(async () => {
+      if (interval.startInstant === suggestedStart) {
+        const latest = await readTimeline(db, date, date, zone)
+        const day = dayBounds(date, zone)
+        const conflict = latest.allDay.length > 0 || instantCompare(interval.startInstant, Temporal.Now.instant().toString()) < 0 ||
+          instantCompare(interval.endInstant, day.endInstant) > 0 || latest.timed.some(item => item.id !== placementId &&
+            instantCompare(item.startInstant, interval.endInstant) < 0 && instantCompare(item.endInstant, interval.startInstant) > 0)
+        if (conflict) throw new StorageError('conflict', t('ready.slotChanged', undefined, locale))
+      }
       if (placementId) await commands.rescheduleTask(placementId, interval)
       else if (taskId) await commands.scheduleTask(taskId, interval)
-      else await commands.createTaskAt({ title, energy, defaultDurationMinutes: Number(duration) }, interval)
+      else await commands.createTaskAt({ title, context: focus.context.trim() || null, stepSize: focus.stepSize, defaultDurationMinutes: Number(duration) }, interval)
       return interval.startInstant
-    })
+    }))
     setBusy(false)
     if (result.ok) {
       done(result.value)
@@ -180,7 +218,32 @@ export function ScheduleForm({
           />
         )}
 
-        {!taskId && <TaskEnergyField value={energy} onChange={setEnergy} disabled={busy} />}
+        {!taskId && <TaskFocusFields value={focus} onChange={setFocus} disabled={busy} />}
+
+        {suggestions.length > 0 && (
+          <div className="ds-stack-1">
+            <p className="ds-t-meta">{t('ready.freeSlots', undefined, locale)}</p>
+            <div className="ds-chip-row" role="group" aria-label={t('ready.freeSlots', undefined, locale)}>
+              {suggestions.map(slot => {
+                const start = Temporal.Instant.from(slot.startInstant).toZonedDateTimeISO(zone)
+                const end = Temporal.Instant.from(slot.endInstant).toZonedDateTimeISO(zone)
+                return (
+                  <DsChip key={slot.startInstant} active={suggestedStart === slot.startInstant} disabled={busy} onClick={() => {
+                    const next = localPlanningInput(slot.startInstant, zone)
+                    setDate(next.date)
+                    setTime(next.time)
+                    setChoice(next.choice)
+                    setSuggestedStart(slot.startInstant)
+                    setError('')
+                  }}>
+                    {formatClockTime(start.hour, start.minute, timeFormat)}–{formatClockTime(end.hour, end.minute, timeFormat)}
+                    {offsets.length > 0 && ` · ${start.offset}`}
+                  </DsChip>
+                )
+              })}
+            </div>
+          </div>
+        )}
 
         <DsFormGroup>
           <DsDateField

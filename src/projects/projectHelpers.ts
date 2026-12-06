@@ -1,15 +1,22 @@
 import type { Dataset, Measure, Project, Stage, Task } from '../domain/types'
-import { resolveProjectBlocker } from '../domain/blockers'
+import { getProjectLifecycle, isStageComplete } from '../domain/mission-graph'
+import type { BlockerRef, MissionState } from '../domain/mission-graph'
 import { countSubtasks } from '../domain/subtasks'
 import { financialAmountsLabel } from '../domain/money'
 import { measureProgress, projectProgressDetail } from '../domain/progress'
 import { formatProjectsCountUk, formatShortDateUk, isIsoDateOverdue, NBSP } from '../domain/ukrainian'
-import { formatCurrencyValue, formatMeasureUnit, formatNumber, isCurrencyMeasureUnit, t } from '../i18n'
+import { formatCurrencyValue, formatMeasureUnit, formatNumber, formatNumericDate, isCurrencyMeasureUnit, t } from '../i18n'
 
 export const DEFAULT_PROJECT_ACCENT = '#A8A8AE'
 
 export function pluralProjects(count: number): string {
   return formatProjectsCountUk(count)
+}
+
+export function blockerTitle(blocker: BlockerRef) {
+  const date = 'date' in blocker && blocker.date ? formatNumericDate(blocker.date, { withYear: true }) : null
+  if (blocker.kind === 'date' && date) return `${t('mission.unlockAt')} · ${date}`
+  return date ? `${blocker.title} · ${date}` : blocker.title
 }
 
 export function formatDeadlineShort(iso: string): string {
@@ -47,6 +54,7 @@ export function buildProjectCardSummary(
   data: Dataset,
   project: Project,
   today?: string,
+  mission?: MissionState,
 ): ProjectCardSummary {
   const folder = project.folderId ? data.folders.find(f => f.id === project.folderId) : null
   const color = folder?.color ?? DEFAULT_PROJECT_ACCENT
@@ -58,34 +66,19 @@ export function buildProjectCardSummary(
   else if (totalTasks) prefixParts.push(t('format.of', { done: doneTasks, total: totalTasks }))
 
   const deadlineText = project.deadline ? formatDeadlineShort(project.deadline) : null
-  const isCompleted = totalTasks > 0 && doneTasks === totalTasks
+  const lifecycle = getProjectLifecycle(project)
+  const isCompleted = lifecycle === 'completed' || (totalTasks > 0 && doneTasks === totalTasks)
   const deadlineOverdue = Boolean(
-    today && project.status === 'active' && !isCompleted && isIsoDateOverdue(project.deadline, today),
+    today && (lifecycle === 'active' || lifecycle === 'limited') && !isCompleted && isIsoDateOverdue(project.deadline, today),
   )
 
-  if (project.status !== 'active') prefixParts.push(t(`projects.status.${project.status}`))
-  if (project.startDate) prefixParts.push(t('projects.startDate') + ' ' + formatShortDateUk(project.startDate))
-  const resolvedBlocker = resolveProjectBlocker(data, project)
-  if (resolvedBlocker) {
-    if (resolvedBlocker.kind === 'text') {
-      prefixParts.push(t('projects.blocker') + ': ' + resolvedBlocker.title)
-    } else {
-      prefixParts.push(
-        t('projects.blockerLinked', {
-          kind: t(`projects.blockerKind.${resolvedBlocker.kind}`),
-          title: resolvedBlocker.title,
-        }),
-      )
-    }
+  if (lifecycle !== 'active') prefixParts.push(t(`mission.lifecycle.${lifecycle}`))
+  const blockers = mission?.blockedBy.filter(blocker => blocker.kind !== 'lifecycle') ?? []
+  if (mission && blockers.length) {
+    prefixParts.push(t(`mission.state.${mission.state}`), ...blockers.map(blockerTitle))
+  } else if (project.startDate) {
+    prefixParts.push(`${t('projects.startDate')} ${formatShortDateUk(project.startDate)}`)
   }
-  const linkedWishes = data.wishes.filter(wish => wish.unlocksProjectId === project.id)
-  const pendingWishes = linkedWishes.filter(wish => !wish.purchasedAt)
-  for (const wish of pendingWishes) prefixParts.push(t('projects.waitForWish', { title: wish.title }))
-  if (!pendingWishes.length && !resolvedBlocker && (
-    (project.status === 'scheduled' && today && project.startDate && project.startDate <= today) ||
-    project.status === 'queued' ||
-    (project.status === 'inactive' && linkedWishes.length > 0)
-  )) prefixParts.push(t('projects.canStart'))
 
   const budget = data.goals.find(goal => goal.id === project.budgetGoalId)?.finance
   if (budget) prefixParts.push(t('projects.budget') + ' · ' + financialAmountsLabel(budget))
@@ -124,25 +117,22 @@ export function buildStageSectionSummary(
   const prefix = stage.number !== null ? `${String(stage.number).padStart(2, '0')} ${stage.title}` : stage.title
   const parts: string[] = [prefix]
   let progress: number | null = null
-  let completed = false
+  const completed = isStageComplete(stage, tasks)
 
   if (stage.progressMode === 'measure' && stage.measure) {
     parts.push(formatMeasureCompact(stage.measure))
     const ratio = measureProgress(stage.measure)
     if (ratio !== null) {
       progress = Math.round(ratio * 100)
-      completed = ratio >= 1
     }
   } else if (totalTasks > 0) {
     parts.push(t('format.of', { done: doneTasks, total: totalTasks }))
     progress = Math.round((doneTasks / totalTasks) * 100)
-    completed = doneTasks === totalTasks
   } else if (stage.measure) {
     parts.push(formatMeasureCompact(stage.measure))
     const ratio = measureProgress(stage.measure)
     if (ratio !== null) {
       progress = Math.round(ratio * 100)
-      completed = ratio >= 1
     }
   }
 
@@ -164,6 +154,7 @@ export function buildTaskRowMeta(task: Task): string {
   const { done, total } = countSubtasks(task.subtasks)
   if (total > 0) parts.push(t('task.subtasksMeta', { done, total }))
   if (task.deadline) parts.push(formatDeadlineShort(task.deadline))
-  if (task.energy) parts.push(t(`task.energy.${task.energy}`))
+  if (task.context) parts.push(task.context)
+  if (task.stepSize) parts.push(t(`mission.stepSize.${task.stepSize}`))
   return parts.join(' · ')
 }

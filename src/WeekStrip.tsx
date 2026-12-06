@@ -1,6 +1,5 @@
 import type { CSSProperties, DragEventHandler, MouseEventHandler, RefObject } from 'react'
 import { fullDateLabel, type Temporal } from './calendar'
-import { DsIcon } from './ds/components'
 import type { WeekShiftLabel } from './timeline/timelineFormat'
 import { getWeekdayLabels, t, useLocale } from './i18n'
 import { useWeekStart } from './settings/preferences'
@@ -16,7 +15,6 @@ export function WeekStrip({
   onDragStart,
   onClickCapture,
   onSelectDate,
-  onOpenMonth,
 }: {
   week: Temporal.PlainDate[]
   current: Temporal.PlainDate
@@ -28,7 +26,6 @@ export function WeekStrip({
   onDragStart: DragEventHandler<HTMLDivElement>
   onClickCapture: MouseEventHandler<HTMLDivElement>
   onSelectDate: (date: Temporal.PlainDate) => void
-  onOpenMonth: () => void
 }) {
   const locale = useLocale()
   const weekStart = useWeekStart()
@@ -80,14 +77,6 @@ export function WeekStrip({
           })}
         </div>
       </div>
-      <button
-        className="month-trigger"
-        type="button"
-        onClick={onOpenMonth}
-      >
-        <DsIcon name="day" />
-        <span>{t('day.month', undefined, locale)}</span>
-      </button>
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Temporal, weekDates } from './calendar'
 import { DsChip, DsIcon } from './ds/components'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -10,6 +10,8 @@ import { readShiftsInDateRange } from './data/timeline'
 import { RoutinesPanel } from './routines/RoutinesPanel'
 import { ReadyPanel } from './ready/ReadyPanel'
 import { AddReady } from './ready/AddReady'
+import { ActionQueue } from './ready/ActionQueue'
+import { showMissionUnlocks } from './ready/mission-feedback'
 import { ScheduleForm } from './ready/ScheduleForm'
 import { TaskDetails } from './ready/TaskDetails'
 import { snapInstant } from './time/planning'
@@ -27,7 +29,6 @@ import { useToday } from './useToday'
 import { buildWeekShiftLabels } from './timeline/timelineFormat'
 import { saveNavPatch } from './ui/navigation-state'
 import { prefersReducedMotion } from './ds/motion'
-import { historyStack } from './ui/history-stack'
 import { showUndoToast } from './ui/undo-toast'
 import { BottomDockPortal } from './ui/BottomDockContext'
 import { useWeekStripSwipe } from './useWeekStripSwipe'
@@ -40,30 +41,36 @@ export function DayView({
   db = database,
   initialDate,
   isActive = true,
+  mode = 'day',
   onHeaderDateChange,
   onModeChange,
   onVisibleMonthChange,
   jumpOpenRequest,
   todayRequest,
-  closeMonthRequest,
+  monthTodayRequest,
+  scheduleTaskRequest,
 }: {
   timeZone: string
   db?: PlannerDatabase
   initialDate?: string
   isActive?: boolean
+  mode?: 'day' | 'month'
   onHeaderDateChange?: (date: Temporal.PlainDate) => void
   onModeChange?: (mode: 'day' | 'month') => void
   onVisibleMonthChange?: (month: Temporal.PlainDate) => void
   jumpOpenRequest?: number
   todayRequest?: number
-  closeMonthRequest?: number
+  monthTodayRequest?: number
+  scheduleTaskRequest?: { id: string; serial: number }
 }) {
   const locale = useLocale()
   const weekStart = useWeekStart()
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
   const taskDrag = useTaskDrag((source, interval) => commands.commitTaskDrop(source, interval))
-  const board = useLiveQuery(() => attempt(() => readTaskBoard(db)), [db])
+  const current = useToday(timeZone)
+  const currentIso = current.toString()
+  const board = useLiveQuery(() => attempt(() => readTaskBoard(db, currentIso)), [db, currentIso])
   const settings = useLiveQuery(() => attempt(() => readAppSettings(db)), [db])
   const preferences = settings?.ok ? settings.value : undefined
   const manualDateSelectionRef = useRef(Boolean(initialDate))
@@ -80,7 +87,6 @@ export function DayView({
   const [jumpOpen, setJumpOpen] = useState(false)
   const [month, setMonth] = useState(() => selected.with({ day: 1 }))
   const [todayScrollSerial, setTodayScrollSerial] = useState(0)
-  const [mode, setMode] = useState<'day' | 'month'>('day')
   const [upcomingExpanded, setUpcomingExpanded] = useState(false)
   const [shiftsOverlayOpen, setShiftsOverlayOpen] = useState(false)
   const [shiftTool, setShiftTool] = useState<PaintTool | null>(null)
@@ -93,8 +99,6 @@ export function DayView({
   const [dayOverlayEl, setDayOverlayEl] = useState<HTMLElement | null>(null)
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
-  const current = useToday(timeZone)
-  const currentIso = current.toString()
   const prevTodayIsoRef = useRef(currentIso)
   const week = weekDates(selected, locale, weekStart)
   // Query starting 1 day before week start so overnight shifts appear on the first day (00-06)
@@ -136,7 +140,7 @@ export function DayView({
     clearMonthExitTimer()
     const finish = () => {
       setMonthExiting(false)
-      setMode('day')
+      onModeChange?.('day')
       setUpcomingExpanded(false)
       setShiftTool(null)
       setShiftsOverlayOpen(false)
@@ -152,20 +156,13 @@ export function DayView({
     }, 200)
   }
 
-  const closeMonthRef = useRef(closeMonth)
-  closeMonthRef.current = closeMonth
-
   useEffect(() => {
-    if (!isActive || mode !== 'month') {
-      historyStack.remove('day:month')
-      return
-    }
-    historyStack.push('day:month', 'level', ({ fromSystemSwipe }) => {
-      closeMonthRef.current(!fromSystemSwipe)
-    })
-    return () => {
-      historyStack.remove('day:month')
-    }
+    if (isActive && mode === 'month') return
+    clearMonthExitTimer()
+    setMonthExiting(false)
+    setUpcomingExpanded(false)
+    setShiftTool(null)
+    setShiftsOverlayOpen(false)
   }, [isActive, mode])
 
   const go = (instant: string, atDayStart = false, positionMode?: 'top' | 'upper-third', smooth?: boolean) => {
@@ -176,7 +173,7 @@ export function DayView({
     manualDateSelectionRef.current = targetIso !== currentIso
     setSelected(Temporal.PlainDate.from(targetIso))
     setJump(old => ({ instant, serial: old.serial + 1, atDayStart, positionMode, smooth: shouldSmooth }))
-    setMode('day')
+    if (mode !== 'day') onModeChange?.('day')
     setUpcomingExpanded(false)
     setShiftTool(null)
     setShiftsOverlayOpen(false)
@@ -212,39 +209,46 @@ export function DayView({
     }
     closeMonth(true)
   }
-  const schedule = (id: string) => {
+  const schedule = useCallback((id: string) => {
     const placement = board?.ok ? board.value.all.find(v => v.task.id === id)?.placement : null
     setPlanning({
       taskId: id,
-      instant: placement?.startInstant ?? resolveLocal(selected.toString(), '08:00', timeZone),
+      instant: placement?.startInstant ?? (selected.toString() === currentIso
+        ? Temporal.Now.instant().toString()
+        : resolveLocal(selected.toString(), '08:00', timeZone, 'earlier')),
       placementId: placement?.id,
     })
-  }
+  }, [board, currentIso, selected.toString(), timeZone])
+
+  const seenScheduleRequest = useRef(0)
+  useEffect(() => {
+    if (!scheduleTaskRequest || seenScheduleRequest.current === scheduleTaskRequest.serial || !isActive || mode !== 'day' || !board?.ok) return
+    seenScheduleRequest.current = scheduleTaskRequest.serial
+    schedule(scheduleTaskRequest.id)
+  }, [scheduleTaskRequest, schedule, isActive, mode, board])
 
   async function complete(id: string) {
+    if (busy) return
+    const mission = board?.ok ? board.value.all.find(view => view.task.id === id)?.mission : undefined
+    if (mission && (mission.state === 'locked' || mission.state === 'waiting')) {
+      setTaskId(id)
+      return
+    }
     setBusy(true)
     setActionError('')
     const r = await attempt(() => commands.completeTask(id))
     setBusy(false)
-    if (!r.ok) setActionError(r.error.message)
+    if (r.ok) showMissionUnlocks(r.value.newlyUnlocked, schedule)
+    else setActionError(r.error.message)
   }
 
-  async function unreadyTask(id: string) {
+  async function clearWaiting(id: string) {
+    if (busy) return
     setBusy(true)
     setActionError('')
-    const r = await attempt(() => commands.markReady(id, false))
+    const r = await attempt(() => commands.editTask(id, { waitingOn: null, followUpAt: null, unlockAt: null }))
     setBusy(false)
-    if (!r.ok) {
-      setActionError(r.error.message)
-      return
-    }
-    showUndoToast({
-      message: t('common.removedToast', { title: r.value.title }, locale),
-      onUndo: async () => {
-        const res = await attempt(() => commands.markReady(id, true))
-        if (!res.ok) setActionError(res.error.message)
-      },
-    })
+    if (!r.ok) setActionError(r.error.message)
   }
 
   async function removeTask(id: string) {
@@ -269,10 +273,6 @@ export function DayView({
   useEffect(() => {
     onHeaderDateChange?.(selected)
   }, [selected, onHeaderDateChange])
-
-  useEffect(() => {
-    onModeChange?.(mode)
-  }, [mode, onModeChange])
 
   useEffect(() => {
     onVisibleMonthChange?.(month)
@@ -306,13 +306,13 @@ export function DayView({
     }
   }, [todayRequest, timeZone, initialDate])
 
-  const prevCloseMonthRequest = useRef(closeMonthRequest ?? 0)
+  const prevMonthTodayRequest = useRef(monthTodayRequest ?? 0)
   useEffect(() => {
-    if (closeMonthRequest !== undefined && closeMonthRequest !== prevCloseMonthRequest.current) {
-      prevCloseMonthRequest.current = closeMonthRequest
-      closeMonth(false)
+    if (monthTodayRequest !== undefined && monthTodayRequest !== prevMonthTodayRequest.current) {
+      prevMonthTodayRequest.current = monthTodayRequest
+      smoothScrollMonthToToday()
     }
-  }, [closeMonthRequest])
+  }, [monthTodayRequest])
 
   const {
     weekStripRef,
@@ -339,6 +339,7 @@ export function DayView({
         {mode === 'day' ? (
           <>
           <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
+          <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
           <ContinuousTimeline
             taskDrag={taskDrag}
             db={db}
@@ -353,6 +354,7 @@ export function DayView({
             }
             onTask={setTaskId}
             onCompleteTask={id => { void complete(id) }}
+            canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
             onEvent={id => setEventEditor({ id, date: selected.toString() })}
             onEmpty={instant =>
               setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
@@ -441,15 +443,16 @@ export function DayView({
               taskDrag={taskDrag}
               overlayTarget={dayOverlayEl}
               items={board?.ok ? board.value.ready : []}
+              limitedItems={board?.ok ? board.value.limited : []}
+              waitingItems={board?.ok ? board.value.waiting : []}
               loading={!board}
               error={board && !board.ok ? board.error.message : actionError}
               busy={busy}
               collapseRequest={readyCollapseRequest}
               add={() => setAddOpen(true)}
               openTask={setTaskId}
-              schedule={schedule}
               complete={id => { void complete(id) }}
-              unready={id => { void unreadyTask(id) }}
+              clearWaiting={id => { void clearWaiting(id) }}
               remove={id => { void removeTask(id) }}
             />
 
@@ -464,13 +467,6 @@ export function DayView({
               onDragStart={handleDragStart}
               onClickCapture={handleClickCapture}
               onSelectDate={chooseDate}
-              onOpenMonth={() => {
-                clearMonthExitTimer()
-                setMonthExiting(false)
-                setMonth(selected.with({ day: 1 }))
-                setUpcomingExpanded(false)
-                setMode('month')
-              }}
             />
 
             {taskDrag.error && (
@@ -486,14 +482,16 @@ export function DayView({
       {addOpen && (
         <AddReady
           db={db}
-          items={board?.ok ? board.value.projectTasks : []}
           zone={timeZone}
           defaultDate={selected.toString()}
           defaultDurationMinutes={preferences?.defaultDurationMinutes ?? 30}
           close={() => setAddOpen(false)}
         />
       )}
-      {taskId && <TaskDetails db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} />}
+      {taskId && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
+        if (ref.kind !== 'tasks') return false
+        setTaskId(ref.id)
+      }} />}
       {planning && (
         <ScheduleForm
           placementId={planning.placementId}

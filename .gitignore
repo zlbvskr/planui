@@ -22,7 +22,7 @@ Desktop.ini
 *~
 
 # Screenshots, recordings & local caches
-screenshots/
+/screenshots/
 .playwright-cli/
 test-results/
 playwright-report/

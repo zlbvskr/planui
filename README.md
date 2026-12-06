@@ -1,96 +1,199 @@
-# PlanUI
+<div align="center">
+  <img src="public/favicon.svg" width="64" height="64" alt="PlanUI logo" />
+  <h1>PlanUI</h1>
+  <p><strong>Local-first personal operating system powered by a Mission Dependency Graph and OLED Monochrome Bento UI.</strong></p>
+  <p>Time-blocking · Deterministic mission graph · Project lifecycle modes · Strategy & Balance Wheel · Offline PWA</p>
 
-An offline-first personal planner for your day, projects, goals, life balance, and wishes.
+  <p>
+    <strong>English</strong> · <a href="README.uk.md">Українська</a>
+  </p>
 
-**English** · [Українська](README.uk.md)
+  <p>
+    <a href="https://zlbvskr.github.io/planui/">
+      <img src="https://img.shields.io/badge/Live_Demo-Launch_App-F2F2F5?style=for-the-badge&labelColor=111113" alt="Live Demo" />
+    </a>
+    <img src="https://img.shields.io/badge/Architecture-Local--First_PWA-18181D?style=for-the-badge&labelColor=111113" alt="Local-First PWA" />
+    <img src="https://img.shields.io/badge/React-19.3-18181D?style=for-the-badge&labelColor=111113" alt="React 19.3" />
+    <img src="https://img.shields.io/badge/TypeScript-7.0-18181D?style=for-the-badge&labelColor=111113" alt="TypeScript 7.0" />
+    <img src="https://img.shields.io/badge/Dexie-IndexedDB-18181D?style=for-the-badge&labelColor=111113" alt="Dexie IndexedDB" />
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-18181D?style=for-the-badge&labelColor=111113" alt="MIT License" />
+    </a>
+  </p>
 
-<p align="center">
-  <img src="docs/screenshots/en/day.png" width="240" alt="Day screen with routines card, daily timeline, week strip, and Ready drawer" />
-  <img src="docs/screenshots/en/balance.png" width="240" alt="Balance screen with Wheel of Life chart, focus chips, and rated life areas" />
-  <img src="docs/screenshots/en/wishes.png" width="240" alt="Wishes screen with wish folders, totals, and Active filter" />
-</p>
+  <p>
+    <a href="https://zlbvskr.github.io/planui/"><strong>Launch Live App</strong></a> ·
+    <a href="#why-planui">Why PlanUI</a> ·
+    <a href="#screenshots">Screenshots</a> ·
+    <a href="#modules">Modules</a> ·
+    <a href="#privacy-sync-and-ai">Privacy &amp; AI</a> ·
+    <a href="#tech-stack">Tech Stack</a> ·
+    <a href="#quick-start">Quick Start</a>
+  </p>
+</div>
 
-PlanUI is a browser-based personal planner built for mobile viewports and desktop browsers. It combines daily time-blocking, routines, monthly shifts and events, project hierarchies, long-term goals, a balance wheel, and a wishlist in one local workspace. It can be installed as a PWA and used offline after the first online load.
+<br />
 
-## Features
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark-day.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/desktop-light-day.png" />
+  <img src="docs/screenshots/desktop-dark-day.png" width="100%" alt="PlanUI 3-column OLED Monochrome Bento desktop interface showing navigation rail, day timeline, routines, and Ready focus panel (Ukrainian UI)" />
+</picture>
 
-### Day
+<br />
 
-- Continuous **Day timeline** with scheduled tasks, events, current-time indicator, and **Jump to date**.
-- **Routines** panel supporting **Daily** and **Flexible weekly** routines with completion progress.
-- **Ready** drawer for unscheduled tasks with an **Energy** filter (**All**, **Low**, **Medium**, **High**) and drag-and-drop scheduling onto the timeline.
-- Swipeable week strip and **Month** view with timed, all-day, and recurring **Events**, plus reusable **Shifts** templates (including **Overnight** shifts).
+**PlanUI** unifies daily time-blocking, routines, shift calendars, dependency-driven project execution, strategic goals, a Wheel of Life balance tracker, and savings-backed wishlists into a single installable Progressive Web App. Every screen runs instantaneously off browser IndexedDB with zero telemetry, zero noise, and deterministic execution state.
 
-### Projects
+---
 
-- Nested **Folder**, **Project**, **Stage**, and **Task** hierarchy with **Active**, **Completed**, **Archive**, and **All** filters.
-- Project properties: **Status** (**Active**, **Scheduled**, **Queued**, **Someday**, **Completed**), **Priority** (1–3), **Start date**, **Deadline**, **Blocker**, and optional **Budget** link to a financial goal.
-- Progress tracked by completed tasks or a custom **Measure**; tasks support duration, **Energy**, and direct placement in **Ready**.
+## Why PlanUI
 
-### Goals
+- **Mission Dependency Graph — Zero Fake Gamification**: No XP, no streaks, no badges, and no subjective task energy filters. Pure domain graph logic computes `available`, `waiting`, `locked`, and `done` states, `unlockImpact` priority scores, and critical paths on the fly.
+- **Soft Lock Execution Discipline**: Blocked steps automatically stay out of your daily **Ready** focus list while project lifecycle modes (`Active`, `Limited`, `Queued`, `Frozen`, `Completed`) gate capacity. When real life changes order, you can still execute a locked step early with explicit confirmation.
+- **True OLED Dark + Monochrome Light Bento UI**: Built around a `#000000` pure black OLED canvas, `#0D0D10` floating surfaces, hairline borders, zero nested cards, zero decorative gradients, and bundled offline **Onest Variable** typography with `tabular-nums`.
+- **3-Column Desktop Workstation & Ergonomic Mobile PWA**: Desktop scales into a persistent navigation rail, live center canvas, contextual Right Inspector Rail, and `Ctrl/⌘ + K` instant Command Palette. Mobile adapts cleanly into bottom-sheet ergonomy and Workbox offline caching.
+- **Local-First Sovereignty**: All 16 domain tables persist locally in IndexedDB (`Dexie`) with atomic multi-step Undo, portable JSON backup export/import, and a one-click **Clear Local Database** control in Settings. Works 100% offline with no account required.
+- **Owner-Locked Cloud Sync & Opt-In BYOK Gemini AI**: Optional Google Sign-In syncs to single-owner `firestore.rules`, while the docked **Gemini Assistant** uses your own API key stored exclusively in `localStorage` and requires explicit **Apply** confirmation before mutating data.
+- **Bilingual & DST-Safe by Design**: Instant switching between **Ukrainian** (`uk`) and **English** (`en`), `@js-temporal/polyfill` timezone/DST arithmetic for overnight shifts, and multi-currency tracking (`₴ UAH`, `$ USD`, `€ EUR`, `£ GBP`, `zł PLN`).
 
-- Goals organized by life **Area** with a **Goals timeline**, **Deadline**, and pace indicators (**On track**, **Ahead**, **Behind**).
-- Four progress sources: **Manual**, **Folder**, **Project**, and **Finance** (saved, target, remaining amounts, and monthly pace).
-- Manual **Measure** options: **No measure**, currency, **pcs** (or custom unit), `%`, and **yes/no**.
-
-### Balance
-
-- Interactive **Balance wheel** for rating life areas from 1 to 10, viewing the average score, describing **What 10 means to me**, and reviewing rating **History**.
-- **Focus on** and **Maintain** highlight rows based on current ratings.
-- Custom life areas with accent colors, drag-to-reorder, and **Archive**.
-
-### Wishes
-
-- Nested folders and three item types: **Purchase**, **Obligation**, and **Leisure**.
-- **Price**, **Saved**, and **Remaining** tracking with progress bar, plus **Urgency** (**Timely**, **Seasonal**, **Flexible**, **Long term**).
-- Optional project links (**Blocked by project**, **Unlocks project**) and **Active** / **Received** / **All** filtering.
-
-### Settings
-
-- **Appearance**: language (**Ukrainian** / **English**) and **Theme** (**System**, **Light**, **Dark**).
-- **Date & time**: **First day of week** (**Monday**, **Sunday**, **Saturday**), **Time format** (**24h**, **12h (AM/PM)**), and **Currency** (`₴ UAH`, `$ USD`, `€ EUR`, `£ GBP`, `zł PLN`).
-- **Settings → Data & Account and Sync**: JSON **Export** and **Import**, last-backup status, browser persistent storage indicator, manual **Update app** prompt when a new PWA build is available, and optional Google Sign-In for **Cloud Firestore** sync (`Sync now`, pending/conflict status, conflict discard, and cloud data deletion).
+---
 
 ## Screenshots
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/en/add-task.png" width="240" alt="New task bottom sheet with title input, time picker, duration, and energy options" /><br /><sub>New task</sub></td>
-    <td align="center"><img src="docs/screenshots/en/month.png" width="240" alt="Monthly calendar view with work shifts and upcoming events drawer" /><br /><sub>Month and shifts</sub></td>
-    <td align="center"><img src="docs/screenshots/en/projects.png" width="240" alt="Projects screen with folders, project progress, and status indicators" /><br /><sub>Projects</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/en/goals.png" width="240" alt="Goals screen with timeline and progress cards grouped by life area" /><br /><sub>Goals</sub></td>
-    <td align="center"><img src="docs/screenshots/en/wishes-group.png" width="240" alt="Wish folder view showing item price, urgency pill, and savings progress bar" /><br /><sub>Wish folder</sub></td>
-    <td align="center"><img src="docs/screenshots/en/settings.png" width="240" alt="Settings bottom sheet with appearance, date and time, currency, and data controls" /><br /><sub>Settings</sub></td>
-  </tr>
-</table>
+> Screenshots below show the redesigned adaptive interface in Ukrainian (`uk`) mode; the complete English (`en`) dictionary ships out of the box and can be toggled in Settings.
 
-### Light theme
+### Dual Theme Architecture (`1440×900`)
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/en/light-day.png" width="240" alt="Day screen in light theme with routines card and daily timeline" /><br /><sub>Day (light theme)</sub></td>
-    <td align="center"><img src="docs/screenshots/en/light-balance.png" width="240" alt="Balance screen in light theme with Wheel of Life and rated life areas" /><br /><sub>Balance (light theme)</sub></td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark-day.png" width="100%" alt="PlanUI Day workspace in OLED Dark theme with week strip, shift overlay, timeline, routines accordion, and Ready panel" /><br />
+      <sub><strong>OLED Dark (Default)</strong> — <code>#000000</code> canvas, 3-column Bento layout &amp; live day timeline</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-light-day.png" width="100%" alt="PlanUI Day workspace in Monochrome Light theme with crisp paper cards and high-contrast typography" /><br />
+      <sub><strong>Monochrome Light</strong> — <code>#F4F4F5</code> canvas &amp; crisp daylight paper contrast</sub>
+    </td>
   </tr>
 </table>
 
-See [docs/screenshots/README.md](docs/screenshots/README.md) for screenshot capture instructions.
+### Core Workspace Modules
 
-## Tech stack
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark-projects.png" width="100%" alt="Projects screen with lifecycle mode filter pills, folder hierarchy, and summary counters in the right inspector" /><br />
+      <sub><strong>Projects &amp; Mission Graph</strong> — Lifecycle modes, blockers, critical path &amp; inspector summary</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark-month.png" width="100%" alt="Month calendar with color-coded work shifts including overnight 20:00–08:00 shift and upcoming events rail" /><br />
+      <sub><strong>Month &amp; Overnight Shifts</strong> — Reusable shift patterns, overnight tracking &amp; events rail</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark-goals.png" width="100%" alt="Strategy Goals view with horizontal timeline Gantt bars, area groupings, and deadline rail" /><br />
+      <sub><strong>Strategy · Goals Timeline</strong> — Area-grouped roadmap bars, deadlines &amp; automated pace math</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/desktop-dark-balance.png" width="100%" alt="Strategy Balance Wheel view with interactive life wheel, sphere ratings, and Focus On / Maintain chips" /><br />
+      <sub><strong>Strategy · Balance Wheel</strong> — Interactive Wheel of Life, scores &amp; focus recommendations</sub>
+    </td>
+  </tr>
+</table>
 
-- **React** and **TypeScript** — UI and application logic
-- **Tailwind CSS** (`@tailwindcss/vite`) — styling and theme tokens
-- **Dexie** and **dexie-react-hooks** — primary local-first IndexedDB storage and reactive queries
-- **Firebase Auth & Cloud Firestore** — owner-only multi-device sync via Google Sign-In
-- **@google/genai** — optional client-side BYOK Gemini planning assistant with user-approved plans and memory
-- **@js-temporal/polyfill** — timezone-aware date and time calculations
-- **Zod** — domain, sync, and backup schema validation
-- **Vite** and **vite-plugin-pwa** (Workbox) — static PWA bundle scoped for `/planui/` on GitHub Pages
+### Power Workflows & AI Assistant
 
-## Getting started
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/desktop-dark-wishes.png" width="100%" alt="Wishes screen with nested folders, budget summaries, and seasonal filters" /><br />
+      <sub><strong>Wishes &amp; Budgets</strong> — Folders, savings progress &amp; project unlocks</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/desktop-dark-cmdk.png" width="100%" alt="Global Command Palette triggered with Ctrl+K searching across tasks, projects, and goals" /><br />
+      <sub><strong>Command Palette (<code>Ctrl/⌘ + K</code>)</strong> — Instant navigation across tasks, missions &amp; goals</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/desktop-dark-assistant.png" width="100%" alt="Docked 400px AI Assistant right drawer on OLED Dark desktop" /><br />
+      <sub><strong>Docked AI Assistant</strong> — Context-aware BYOK Gemini drawer</sub>
+    </td>
+  </tr>
+</table>
 
-Requirements: **Node.js 24.12+** (tested on **Node.js 26 LTS**).
+### Mobile PWA (`390×844`)
+
+<p align="center">
+  <img src="docs/screenshots/mobile-dark-day.png" width="240" alt="Mobile PWA Day view in OLED Dark with top routines bar, timeline, collapsible Ready sheet, and week strip" />
+  <img src="docs/screenshots/mobile-dark-month.png" width="240" alt="Mobile PWA Month view with shift calendar and collapsible Events drawer" />
+  <img src="docs/screenshots/mobile-light-day.png" width="240" alt="Mobile PWA Day view in Monochrome Light theme" />
+</p>
+
+---
+
+## Modules
+
+### Day & Ready
+- Continuous **Day Timeline** with scheduled tasks, calendar events, shift interval overlays, current-time indicator, and **Jump to date**.
+- **Routines** accordion supporting **Daily** and **Flexible weekly** cadences with visual completion progress.
+- **Ready** focus queue surfacing unblocked (`available`), active-mode tasks with `unlockImpact` priority badges, background/optional task toggle, and drag-and-drop scheduling straight onto the timeline.
+- Desktop **Right Inspector Rail** for editing task title, schedule, duration, dependencies, and subtasks without leaving your current view.
+
+### Month & Shifts
+- Full **Month Calendar** showing timed, all-day, and recurring **Events**.
+- Reusable **Shift Templates** (including **Overnight** cross-midnight shifts handled safely via `Temporal`).
+- Quick upcoming events panel integrated into the desktop right rail and mobile bottom drawer.
+
+### Projects & Mission Graph
+- Nested **Folder → Project → Stage → Task** hierarchy with live dependency state evaluation (`available`, `waiting`, `locked`, `done`), computed exclusively in pure domain functions (`src/domain/mission-graph.ts`).
+- Five lifecycle modes filtering execution visibility: **Active**, **Limited**, **Queued**, **Frozen**, and **Completed**.
+- Priority (`1–3`), start date, deadline, dependency links (`blockedBy` / `unlocks`), optional financial **Budget** goal binding, custom **Measure** progress, and **Soft Lock** confirmation when completing prerequisite-blocked items early.
+
+### Strategy (Goals & Balance Wheel)
+- **Goals**: Grouped by life **Area** with interactive timeline bars, deadline tracking, pace calculation (**On track**, **Ahead**, **Behind**), four progress sources (**Manual**, **Folder**, **Project**, **Finance**), and unit measures (`none`, currency, `pcs`/custom unit, `%`, `yes/no`).
+- **Balance Wheel**: Interactive SVG Wheel of Life rating spheres from `1` to `10`, live average score, **"What 10 means to me"** reflections, historical snapshots, and automatic **Focus on** / **Maintain** chips.
+
+### Wishes & Budgets
+- Nested wish folders with three item types (**Purchase**, **Obligation**, **Leisure**).
+- Tracks **Price**, **Saved**, and **Remaining** amounts with seasonal/urgency filters and optional mission links (**Blocked by project** / **Unlocks project**).
+
+### Settings & Data Controls
+- **Appearance**: Language (**Українська** / **English**) and Theme (**OLED Dark**, **Monochrome Light**, **System**).
+- **Locale & Finance**: First day of week (**Monday**, **Sunday**, **Saturday**), time format (`24h` / `12h AM/PM`), and active currency (`₴ UAH`, `$ USD`, `€ EUR`, `£ GBP`, `zł PLN`).
+- **Data Sovereignty**: Full JSON **Export** and **Import**, last-backup timestamp, persistent browser storage status, manual PWA **Update app** trigger, Google **Cloud Firestore** sync controls (`Sync now`, pending queue, conflict resolution, cloud purge), and **Clear Local Database**.
+
+---
+
+## Privacy, Sync, and AI
+
+- **Local-First IndexedDB Storage**: All 16 domain tables live locally in browser **IndexedDB** (`planui:db`). UI state, active theme (`theme`), and your optional Gemini API key remain strictly in browser `localStorage` and never sync to Firestore.
+- **Owner-Locked Firestore Sync**: When you sign in with Google, incremental local mutations, deletion tombstones, and assistant history sync to `users/{uid}/{table}/{id}`. Access is enforced in depth at both the client UX layer (`src/config/access.ts`) and database level (`firestore.rules`).
+- **Opt-In BYOK Gemini Assistant**: Disabled by default. When activated with your own API key, a compact planner digest, profile notes, saved memories, and recent dialog messages go directly from your browser to the Gemini API. Structured planner mutations (`Proposed changes`) never run silently—they preview clearly and execute only after explicit **Apply** confirmation with atomic Undo.
+
+---
+
+## Tech Stack
+
+| Layer | Technology | Version | Purpose |
+| :--- | :--- | :--- | :--- |
+| **UI & Language** | React & TypeScript | `19.3.1` / `7.0.2` | Component architecture, strict domain typing |
+| **Styling & Design System** | Tailwind CSS + Custom Tokens | `4.3.5` | OLED Dark / Light Monochrome Bento primitives (`src/ds/`) |
+| **Typography** | `@fontsource-variable/onest` | `5.3.1` | Bundled offline-ready Latin + Cyrillic variable font |
+| **Local Database** | Dexie & `dexie-react-hooks` | `4.4.7` / `4.4.0` | Reactive local-first IndexedDB storage (16 tables) |
+| **Validation** | Zod | `4.6.7` | Domain schemas, sync payloads, JSON backup migration |
+| **Date & Time** | `@js-temporal/polyfill` | `0.5.1` | Timezone & DST-safe scheduling and overnight shifts |
+| **Build & PWA** | Vite & `vite-plugin-pwa` | `8.4.1` / `2.0.0` | Workbox offline precaching scoped for `/planui/` |
+| **Cloud Sync (Optional)** | Firebase Auth & Firestore | `13.4.0` | Owner-only cross-device synchronization |
+| **AI Assistant (Optional)** | `@google/genai` | `3.7.0` | Client-side BYOK Gemini planning & mutation previews |
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js `24.12+`** (CI & production builds verified on **Node.js `26 LTS`**)
+
+### Run Locally
 
 ```bash
 npm install
@@ -99,7 +202,15 @@ npm run dev
 
 Open `http://localhost:3000/`.
 
-To typecheck, run tests, build the static GitHub Pages bundle, and preview locally:
+To launch the local dev server pre-populated with realistic sample projects, shifts, dependencies, and wishes without affecting production builds, append `?demo=1`:
+
+```text
+http://localhost:3000/?demo=1
+```
+
+*(The demo seed module lives in `src/dev/demo-seed.ts` under `import.meta.env.DEV` and is completely stripped from production bundles.)*
+
+### Verify & Preview Production Build
 
 ```bash
 npm run typecheck
@@ -108,65 +219,75 @@ npm run build
 npm run preview
 ```
 
-### Changing the owner email
+### Changing the Owner Account
 
-PlanUI enforces single-owner access in depth:
+Single-owner access is enforced in two places:
 
 1. `firestore.rules` — update `request.auth.token.email.lower() == "..."` inside `isOwnerAccount()`.
 2. `src/config/access.ts` — update `OWNER_EMAIL`.
 
-### Firebase client config
+### Firebase Client Configuration
 
-Public Firebase web app config lives in `firebase-applet-config.json` (protected by `firestore.rules`), and can optionally be overridden with `VITE_FIREBASE_*` environment variables. Add `zlbvskr.github.io` (and `localhost`) under **Firebase Console → Authentication → Settings → Authorized domains**.
+Public Firebase client settings reside in `firebase-applet-config.json` (guarded by `firestore.rules`) and can be overridden via `VITE_FIREBASE_*` environment variables. Be sure to whitelist `zlbvskr.github.io` and `localhost` under **Firebase Console → Authentication → Settings → Authorized domains**.
 
-## Data, sync, and assistant privacy
+---
 
-- **Local-first by default**: all planner records are stored locally in browser **IndexedDB** (`planui:db`), while UI state, `theme`, and your optional BYOK Gemini API key live strictly in **localStorage** (never synced to Firestore). PlanUI works completely offline without an account.
-- **Owner-only Firestore sync**: when signed in with the owner Google account, dirty domain records, deletion tombstones, and assistant threads/messages/memory sync to `users/{uid}/{table}/{id}` under `firestore.rules` (using memory cache only in Firestore SDK since Dexie is the offline store).
-- **BYOK Gemini assistant**: disabled by default. When enabled and you send a message, a compact planner profile, your "About me", saved memory notes, and the recent thread messages are sent directly from your browser to the Gemini API using your own API key. Proposed planner edits and memory updates are never applied silently — you review and approve them with **Apply** (with full atomic rollback and undo).
-
-## Project structure
+## Project Structure
 
 ```text
 .
-├── docs/screenshots/             # README screenshots and capture guide
-├── public/                       # Static PWA icons and favicon
+├── .github/workflows/deploy.yml   # GitHub Actions CI build & Pages deployment
+├── docs/
+│   ├── design-refs/               # Bento design reference
+│   └── screenshots/               # Verified desktop & mobile screenshots for README
+├── public/                        # Static PWA icons and favicon.svg
+├── scripts/                       # Verification & test runner (scripts/test.mjs)
 ├── src/
-│   ├── backup/                   # JSON backup validation, migration, and reminders
-│   ├── balance/                  # Balance wheel, life areas, and focus blocks
-│   ├── data/                     # Dexie IndexedDB schema, sync tracking hooks, commands, coordination
-│   ├── domain/                   # Types, Zod schemas, integrity rules, progress, money
-│   ├── drag/                     # Timeline drag scheduling and drag-to-reorder
-│   ├── ds/                       # Design system tokens, icons, sheets, rows, pickers
-│   ├── goals/                    # Goals timeline, cards, and editor
-│   ├── i18n/                     # Ukrainian and English dictionaries and Intl formatters
-│   ├── month/                    # Monthly calendar, events, and shift templates
-│   ├── projects/                 # Folders, projects, stages, tasks, status controls
-│   ├── pwa/                      # Service worker updates, base path, storage health
-│   ├── ready/                    # Ready drawer, energy filter, and task scheduling
-│   ├── routines/                 # Daily and flexible weekly routines panel and editor
-│   ├── settings/                 # Theme, week start, time format, and currency preferences
-│   ├── sync/                     # Firestore sync engine, repairDataset, first-sign-in reconciliation
-│   ├── time/                     # Temporal intervals, DST handling, events, and shifts
-│   ├── timeline/                 # Continuous daily timeline and date jump controls
-│   ├── ui/                       # Settings/data/sync panel, navigation state, undo toast
-│   └── wishes/                   # Wish folders, wish rows, savings progress, editors
-├── firebase-applet-config.json   # Firebase web app and Firestore database config
-├── firestore.rules               # Owner-only Firestore security rules
-├── index.html                    # Entry document and initial theme bootstrap
-├── package.json                  # Scripts and dependencies
-├── server.ts                     # Express full-stack server (/healthz, Vite dev, dist SPA fallback)
-└── vite.config.ts                # Vite and root-scoped Workbox PWA configuration
+│   ├── assistant/                 # Docked BYOK Gemini drawer, memory, action previews
+│   ├── auth/                      # Google Sign-In state & owner gate
+│   ├── backup/                    # JSON backup validation & migration
+│   ├── balance/                   # Wheel of Life SVG chart, spheres & focus panels
+│   ├── config/                    # Owner access & Firebase runtime configuration
+│   ├── data/                      # Dexie database, reactive hooks, commands & local reset
+│   ├── dev/                       # Dev-only demo seed (?demo=1) excluded from prod builds
+│   ├── domain/                    # Mission dependency graph, Zod schemas, integrity, money
+│   ├── drag/                      # Timeline drag scheduling & list reordering
+│   ├── ds/                        # Bento shell, Cmd+K palette, tokens, sheets, primitives
+│   ├── goals/                     # Goals timeline, area groups & editor
+│   ├── i18n/                      # Ukrainian (uk) & English (en) dictionaries + Intl utils
+│   ├── month/                     # Month calendar, events & shift templates
+│   ├── projects/                  # Folders, missions, stages, tasks & lifecycle filters
+│   ├── pwa/                       # Service worker lifecycle, base path, storage health
+│   ├── ready/                     # Daily Ready focus queue & quick task capture
+│   ├── routines/                  # Daily & weekly routine cards and editor
+│   ├── settings/                  # Appearance, locale, currency & sync preferences
+│   ├── sync/                      # Firestore sync engine, repairDataset & reconciliation
+│   ├── time/                      # Temporal intervals, DST safety & overnight shifts
+│   ├── timeline/                  # Continuous daily timeline & time navigation
+│   ├── ui/                        # Centered Settings dialog, modals & Undo toast
+│   └── wishes/                    # Wish folders, savings progress & project unlock links
+├── DESIGN.md                      # OLED Monochrome Bento visual specification
+├── PRODUCT.md                     # Product architecture & scope specification
+├── firebase-applet-config.json    # Firebase web app & Firestore target configuration
+├── firestore.rules                # Owner-only Firestore security rules
+├── firestore.rules.test.ts        # Security rules test suite
+├── index.html                     # Root HTML shell & zero-flash theme initialization
+├── package.json                   # Scripts & dependencies
+└── vite.config.ts                 # Vite + Workbox PWA build pipeline (/planui/)
 ```
+
+---
 
 ## Deployment (GitHub Pages)
 
-PlanUI is a static PWA deployed via `.github/workflows/deploy.yml` on push to `main`:
+PlanUI deploys automatically via `.github/workflows/deploy.yml` on every push to `main`:
 
-1. **Build**: `npm run build` typechecks and outputs the `/planui/`-scoped PWA bundle to `dist/`.
-2. **Deploy**: GitHub Actions uploads `dist/` and publishes it to `https://zlbvskr.github.io/planui/`.
-3. **Firebase setup**: deploy `firestore.rules` to your Firebase project and add `zlbvskr.github.io` to **Firebase Authentication → Authorized domains**.
+1. **Build**: Runs `npm ci` and `VITE_BASE=/planui/ npm run build` on Node.js `26` to generate `dist/` including `dist/sw.js` and `manifest.webmanifest`.
+2. **Publish**: Uploads `dist/` as a GitHub Pages artifact and deploys live to `https://zlbvskr.github.io/planui/`.
+3. **Firebase Rules**: Deploy `firestore.rules` to your Firebase project and verify Authorized Domains include `zlbvskr.github.io`.
+
+---
 
 ## License
 
-PlanUI is distributed under the [MIT License](LICENSE).
+PlanUI is open-source software distributed under the [MIT License](LICENSE).

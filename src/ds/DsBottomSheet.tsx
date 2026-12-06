@@ -19,6 +19,7 @@ export function DsBottomSheet({
   title,
   ariaLabel,
   dirty = false,
+  variant = 'sheet',
   footer,
   onClose,
   children,
@@ -27,6 +28,7 @@ export function DsBottomSheet({
   title?: string
   ariaLabel?: string
   dirty?: boolean
+  variant?: 'sheet' | 'drawer'
   footer?: ReactNode
   onClose: () => void
   children: ReactNode
@@ -151,6 +153,18 @@ export function DsBottomSheet({
   useEffect(() => {
     if (!dirty && confirmingDiscard) setConfirmingDiscard(false)
   }, [dirty, confirmingDiscard])
+
+  // Escape key closes the open dialog/sheet on desktop & keyboard workflows
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      requestClose(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
 
   // Track visualViewport so sheet lifts cleanly above iOS software keyboard
   useEffect(() => {
@@ -372,6 +386,7 @@ export function DsBottomSheet({
     <div
       ref={backdropRef}
       className="ds-sheet-backdrop"
+      data-variant={variant}
       data-state={phase}
       data-hidden={closingHidden ? 'true' : undefined}
       data-dragging={dragging || springing ? 'true' : undefined}
@@ -384,6 +399,7 @@ export function DsBottomSheet({
       <div
         ref={sheetRef}
         className="ds-sheet"
+        data-variant={variant}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}

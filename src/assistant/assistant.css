@@ -10,12 +10,24 @@
   overflow: hidden;
 }
 
-@media (min-width: 48rem) {
-  .assistant-screen {
-    width: min(100%, 30rem);
-    margin-inline: auto;
-    box-shadow: var(--ds-shadow-lg);
-  }
+.assistant-screen[data-docked='true'] {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  height: 100%;
+  width: 100%;
+  background: transparent;
+}
+
+.assistant-screen[data-docked='true'] .assistant-header {
+  padding: 12px 16px;
+  min-height: 52px;
+  background: transparent;
+}
+
+.assistant-screen[data-docked='true'] .assistant-composer {
+  padding: 10px 14px 14px 14px;
+  background: transparent;
 }
 
 .assistant-header {
@@ -188,7 +200,7 @@
 }
 
 .assistant-plan-item-memory .assistant-plan-dot {
-  background: #8B7CF6;
+  background: var(--ds-memory);
 }
 
 .assistant-error-banner {

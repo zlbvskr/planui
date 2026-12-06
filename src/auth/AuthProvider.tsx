@@ -38,14 +38,15 @@ export interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const isDevDemo = import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
   const [user, setUser] = useState<User | null>(() => {
     const current = firebaseAuth.currentUser
     return evaluateAuthUser(current) === 'owner' ? current : null
   })
-  const [loading, setLoading] = useState<boolean>(() => firebaseAuth.currentUser === null)
+  const [loading, setLoading] = useState<boolean>(() => !isDevDemo && firebaseAuth.currentUser === null)
   const [accessDenied, setAccessDenied] = useState(false)
   const [deniedEmail, setDeniedEmail] = useState<string | null>(null)
-  const [localMode, setLocalMode] = useState<boolean>(() => readLocalItem(LOCAL_MODE_KEY) === '1')
+  const [localMode, setLocalMode] = useState<boolean>(() => isDevDemo || readLocalItem(LOCAL_MODE_KEY) === '1')
   const [authError, setAuthError] = useState<string | null>(null)
   const rejectingNonOwnerRef = useRef(false)
 

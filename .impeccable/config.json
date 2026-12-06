@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-color",
+        "value": "#000000",
+        "createdAt": "2026-12-06T07:33:48.279Z",
+        "reason": "user confirmed: pure OLED dark canvas"
+      }
+    ]
+  }
+}

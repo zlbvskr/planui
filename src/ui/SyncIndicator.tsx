@@ -3,7 +3,13 @@ import { t, useLocale } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
 import { useFirstSignInState, useSyncStatus } from '../sync'
 
-export function SyncIndicator({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function SyncIndicator({
+  onOpenSettings,
+  compact = false,
+}: {
+  onOpenSettings: () => void
+  compact?: boolean
+}) {
   const locale = useLocale()
   const syncStatus = useSyncStatus()
   const firstSignIn = useFirstSignInState()
@@ -41,6 +47,7 @@ export function SyncIndicator({ onOpenSettings }: { onOpenSettings: () => void }
       type="button"
       className="sync-indicator-pill"
       data-sync-state={stateAttr}
+      data-compact={compact ? 'true' : undefined}
       aria-label={ariaLabel}
       title={ariaLabel}
       onClick={onOpenSettings}

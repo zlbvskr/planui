@@ -8,12 +8,15 @@ import { readBalanceSnapshot } from '../data/balance'
 import { balanceFocusLists } from '../domain/balance'
 import type { LifeArea } from '../domain/types'
 import {
+  DsBadge,
   DsButton,
   DsCard,
   DsChip,
   DsEmptyState,
   DsIcon,
+  DsInspectorSlot,
   DsRow,
+  useIsDesktopLayout,
 } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
 import { useNewItemIds } from '../ds/useNewItemIds'
@@ -45,7 +48,8 @@ export function BalanceView({
   isActive?: boolean
   resetRequest?: number
 }) {
-  useLocale()
+  const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   const cmd = usePlannerCommands(db)
   const result = useLiveQuery(() => attempt(() => readBalanceSnapshot(db)), [db])
   const [mode, setMode] = useState<BalanceMode>('active')
@@ -112,11 +116,13 @@ export function BalanceView({
             <p className="ds-t-meta balance-status" role="status">{t('common.loading')}</p>
           </section>
         </div>
-        <BottomDockPortal active={isActive}>
-          <div className="day-dock">
-            <div className="ds-filter-dock" aria-hidden="true" />
-          </div>
-        </BottomDockPortal>
+        {!isDesktopLayout && (
+          <BottomDockPortal active={isActive}>
+            <div className="day-dock">
+              <div className="ds-filter-dock" aria-hidden="true" />
+            </div>
+          </BottomDockPortal>
+        )}
       </>
     )
   }
@@ -204,6 +210,25 @@ export function BalanceView({
     <>
       <div className="section-scroll" ref={scrollRef}>
         <section className="balance-view" aria-label={t('nav.balance')}>
+          {isDesktopLayout && (
+            <div className="bento-inline-toolbar">
+              <div className="bento-month-toolbar-group">
+                {BALANCE_FILTER_OPTIONS.map(option => (
+                  <DsChip
+                    key={option.value}
+                    active={mode === option.value}
+                    onClick={() => setMode(option.value)}
+                  >
+                    {t(option.labelKey, undefined, locale)}
+                  </DsChip>
+                ))}
+              </div>
+              <DsChip active onClick={() => setCreating(true)}>
+                <DsIcon name="plus" size={14} />
+                <span>{t('common.add', undefined, locale)}</span>
+              </DsChip>
+            </div>
+          )}
           {error && (
             <p className="ds-field-error" role="alert">
               {error}
@@ -227,14 +252,16 @@ export function BalanceView({
                   onSelect={sphereId => setSelectedSheet({ sphereId })}
                 />
 
-                {snapshot.latestBySphere.size === 0 ? (
-                  <p className="ds-t-meta balance-rate-hint">{t('balance.rateHint')}</p>
-                ) : (
-                  <BalanceFocus
-                    boost={focus.boost}
-                    keep={focus.keep}
-                    onSelect={sphereId => setSelectedSheet({ sphereId })}
-                  />
+                {!isDesktopLayout && (
+                  snapshot.latestBySphere.size === 0 ? (
+                    <p className="ds-t-meta balance-rate-hint">{t('balance.rateHint')}</p>
+                  ) : (
+                    <BalanceFocus
+                      boost={focus.boost}
+                      keep={focus.keep}
+                      onSelect={sphereId => setSelectedSheet({ sphereId })}
+                    />
+                  )
                 )}
 
                 <DsCard flush>
@@ -310,51 +337,73 @@ export function BalanceView({
       </div>
 
       {/* Single bottom layer above nav */}
-      <BottomDockPortal active={isActive}>
-        <div className="day-dock">
-          <div className="ds-filter-dock">
-            <div className="ds-filter-anchor" ref={filterAnchorRef}>
-              <DsChip
-                active={mode !== 'active'}
-                aria-haspopup="menu"
-                aria-expanded={filterMenuOpen}
-                onClick={() => setFilterMenuOpen(open => !open)}
-              >
-                <span>{filterLabel}</span>
-                <DsIcon name="chevronDown" size={14} />
-              </DsChip>
-              {filterMenuOpen && (
-                <div className="ds-filter-menu" role="menu" aria-label={t('balance.filterAria')}>
-                  {BALANCE_FILTER_OPTIONS.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={mode === option.value}
-                      className="ds-filter-option"
-                      onClick={() => {
-                        setMode(option.value)
-                        setFilterMenuOpen(false)
-                      }}
-                    >
-                      <span>{t(option.labelKey)}</span>
-                      {mode === option.value && <DsIcon name="check" size={16} />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+      {!isDesktopLayout && (
+        <BottomDockPortal active={isActive}>
+          <div className="day-dock">
+            <div className="ds-filter-dock">
+              <div className="ds-filter-anchor" ref={filterAnchorRef}>
+                <DsChip
+                  active={mode !== 'active'}
+                  aria-haspopup="menu"
+                  aria-expanded={filterMenuOpen}
+                  onClick={() => setFilterMenuOpen(open => !open)}
+                >
+                  <span>{filterLabel}</span>
+                  <DsIcon name="chevronDown" size={14} />
+                </DsChip>
+                {filterMenuOpen && (
+                  <div className="ds-filter-menu" role="menu" aria-label={t('balance.filterAria')}>
+                    {BALANCE_FILTER_OPTIONS.map(option => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={mode === option.value}
+                        className="ds-filter-option"
+                        onClick={() => {
+                          setMode(option.value)
+                          setFilterMenuOpen(false)
+                        }}
+                      >
+                        <span>{t(option.labelKey)}</span>
+                        {mode === option.value && <DsIcon name="check" size={16} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-            <DsButton
-              variant="fab"
-              aria-label={t('balance.addSphereAria')}
-              onClick={() => setCreating(true)}
-            >
-              <DsIcon name="plus" size={22} />
-            </DsButton>
+              <DsButton
+                variant="fab"
+                aria-label={t('balance.addSphereAria')}
+                onClick={() => setCreating(true)}
+              >
+                <DsIcon name="plus" size={22} />
+              </DsButton>
+            </div>
           </div>
-        </div>
-      </BottomDockPortal>
+        </BottomDockPortal>
+      )}
+
+      {isDesktopLayout && (
+        <DsInspectorSlot active={isActive}>
+          <section className="ds-stack-3" aria-label={t('nav.balance', undefined, locale)}>
+            <div className="bento-inspector-head">
+              <h2 className="ds-t-card">{t('nav.balance', undefined, locale)}</h2>
+              <DsBadge tone="outline" numeric>{orderedActiveSpheres.length}</DsBadge>
+            </div>
+            {snapshot.latestBySphere.size === 0 ? (
+              <p className="ds-t-meta balance-rate-hint">{t('balance.rateHint', undefined, locale)}</p>
+            ) : (
+              <BalanceFocus
+                boost={focus.boost}
+                keep={focus.keep}
+                onSelect={sphereId => setSelectedSheet({ sphereId })}
+              />
+            )}
+          </section>
+        </DsInspectorSlot>
+      )}
 
       {creating && (
         <SphereCreateOverlay

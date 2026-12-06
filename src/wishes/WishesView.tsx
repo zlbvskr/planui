@@ -9,14 +9,17 @@ import { buildMissionGraph } from '../domain/mission-graph'
 import { formatWishPrice, fromMinorUnits, wishFolderPath, wishFolderTotals } from '../domain/wishes'
 import type { Wish, WishFolder } from '../domain/types'
 import {
+  DsBadge,
   DsButton,
   DsCard,
   DsChip,
   DsEmptyState,
   DsIcon,
   DsIconButton,
+  DsInspectorSlot,
   DsRow,
   DsStackTransition,
+  useIsDesktopLayout,
 } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
 import { InlineContentsButton } from '../ds/InlineContentsButton'
@@ -66,6 +69,7 @@ export function WishesView({
   resetRequest?: number
 }) {
   const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   useCurrency()
   const commands = usePlannerCommands(db)
   const result = useLiveQuery(() => attempt(() => readWishesSnapshot(db)), [db])
@@ -192,11 +196,13 @@ export function WishesView({
             <p className="ds-t-meta wish-status" role="status">{t('common.loading')}</p>
           </section>
         </div>
-        <BottomDockPortal active={isActive}>
-          <div className="day-dock">
-            <div className="ds-filter-dock" aria-hidden="true" />
-          </div>
-        </BottomDockPortal>
+        {!isDesktopLayout && (
+          <BottomDockPortal active={isActive}>
+            <div className="day-dock">
+              <div className="ds-filter-dock" aria-hidden="true" />
+            </div>
+          </BottomDockPortal>
+        )}
       </>
     )
   }
@@ -321,11 +327,12 @@ export function WishesView({
     if (!saved.ok) setActionError(saved.error.message)
   }
 
-  const renderWishRows = (wishes: Wish[], accentColor?: string) => (
+  const renderWishRows = (wishes: Wish[], accentColor?: string, flat = false) => (
     <WishPriorityList
       wishes={wishes}
       scrollerRef={scrollRef}
       busy={reordering || busyId !== null}
+      flat={flat}
       onReorder={ids => void reorderWishes(ids)}
       renderWish={(wish, reorder) => {
         const isBusy = busyId === wish.id
@@ -356,8 +363,8 @@ export function WishesView({
     />
   )
 
-  const renderFolderRows = (folders: readonly WishFolder[]) => folders.length > 0 && filter !== 'received' && (
-    <DsCard flush>
+  const renderFolderRows = (folders: readonly WishFolder[], nestedContainer = false) => folders.length > 0 && filter !== 'received' && (() => {
+    const listMarkup = (
       <ul className="ds-row-list wish-folder-list">
         {folders.map(folder => {
           const wishes = sortWishes(data.wishes.filter(wish => wish.wishFolderId === folder.id && filterMatches(wish)))
@@ -391,8 +398,8 @@ export function WishesView({
               <div id={contentsId} className="inline-contents wish-folder-contents" hidden={!expanded}>
                 {expanded && (nested.length || wishes.length ? (
                   <div className="inline-preview-groups">
-                    {renderFolderRows(nested)}
-                    {renderWishGroups(wishes, color)}
+                    {renderFolderRows(nested, true)}
+                    {renderWishGroups(wishes, color, true)}
                   </div>
                 ) : <p className="ds-t-meta">{t('wishes.emptyFolder', undefined, locale)}</p>)}
               </div>
@@ -400,17 +407,18 @@ export function WishesView({
           )
         })}
       </ul>
-    </DsCard>
-  )
+    )
+    return nestedContainer ? <div className="ds-panel-inset">{listMarkup}</div> : <DsCard flush>{listMarkup}</DsCard>
+  })()
 
-  const renderWishGroups = (wishes: Wish[], accentColor?: string) => {
+  const renderWishGroups = (wishes: Wish[], accentColor?: string, flat = false) => {
     const general = wishes.filter(wish => wish.kind !== 'obligation')
     const obligations = wishes.filter(wish => wish.kind === 'obligation')
     return <>
-      {general.length > 0 && renderWishRows(general, accentColor)}
+      {general.length > 0 && renderWishRows(general, accentColor, flat)}
       {obligations.length > 0 && <section aria-label={t('wishes.obligations')}>
         <h2 className="ds-t-meta">{t('wishes.obligations')}</h2>
-        {renderWishRows(obligations, accentColor)}
+        {renderWishRows(obligations, accentColor, flat)}
       </section>}
     </>
   }
@@ -424,6 +432,38 @@ export function WishesView({
       >
         <div ref={scrollRef} className="section-scroll wish-scroll">
           <section className="wish-view" aria-label={t('nav.wishes')}>
+            {isDesktopLayout && (
+              <div className="bento-inline-toolbar">
+                <div className="bento-month-toolbar-group">
+                  {(['active', 'available', 'received', 'all'] as const).map(value => {
+                    const opt = WISH_FILTER_OPTIONS.find(o => o.value === value)
+                    if (!opt) return null
+                    return (
+                      <DsChip
+                        key={value}
+                        active={filter === value}
+                        onClick={() => setFilter(value)}
+                      >
+                        {t(opt.labelKey, undefined, locale)}
+                      </DsChip>
+                    )
+                  })}
+                  {(['all', 'winter', 'warm'] as const).map(value => (
+                    <DsChip
+                      key={value}
+                      active={season === value && value !== 'all'}
+                      onClick={() => setSeason(value)}
+                    >
+                      {t(`wishes.season.${value}`, undefined, locale)}
+                    </DsChip>
+                  ))}
+                </div>
+                <DsChip active onClick={() => setCreateOpen(true)}>
+                  <DsIcon name="plus" size={14} />
+                  <span>{t('common.add', undefined, locale)}</span>
+                </DsChip>
+              </div>
+            )}
             {actionError && (
               <p role="alert" className="ds-field-error">
                 {actionError}
@@ -494,64 +534,116 @@ export function WishesView({
       </DsStackTransition>
 
       {/* Single bottom layer above nav */}
-      <BottomDockPortal active={isActive}>
-        <div className="day-dock">
-          <div className="ds-filter-dock">
-            <div className="ds-filter-anchor" ref={filterAnchorRef}>
-              <DsChip
-                active={filter !== 'active' || season !== 'all'}
-                aria-haspopup="menu"
-                aria-expanded={filterMenuOpen}
-                onClick={() => setFilterMenuOpen(open => !open)}
-              >
-                <span>{filterLabel}</span>
-                <DsIcon name="chevronDown" size={14} />
-              </DsChip>
-              {filterMenuOpen && (
-                <div className="ds-filter-menu" role="menu" aria-label={t('wishes.filterAria')}>
-                  <div className="wish-filter-group" role="group" aria-label={t('wishes.missionStateFilter')}>
-                    {WISH_FILTER_OPTIONS.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={filter === option.value}
-                      className="ds-filter-option"
-                      onClick={() => {
-                        setFilter(option.value)
-                        setFilterMenuOpen(false)
-                      }}
-                    >
-                      <span>{t(option.labelKey)}</span>
-                      {filter === option.value && <DsIcon name="check" size={16} />}
-                    </button>
-                    ))}
-                  </div>
-                  <div className="wish-filter-group" role="group" aria-label={t('wishes.seasonFilter')}>
-                    {(['all', 'any', 'winter', 'warm'] as const).map(value => (
-                      <button key={value} type="button" role="menuitemradio" className="ds-filter-option" aria-checked={season === value} onClick={() => {
-                        setSeason(value)
-                        setFilterMenuOpen(false)
-                      }}>
-                        <span>{t(`wishes.season.${value}`)}</span>
-                        {season === value && <DsIcon name="check" size={16} />}
+      {!isDesktopLayout && (
+        <BottomDockPortal active={isActive}>
+          <div className="day-dock">
+            <div className="ds-filter-dock">
+              <div className="ds-filter-anchor" ref={filterAnchorRef}>
+                <DsChip
+                  active={filter !== 'active' || season !== 'all'}
+                  aria-haspopup="menu"
+                  aria-expanded={filterMenuOpen}
+                  onClick={() => setFilterMenuOpen(open => !open)}
+                >
+                  <span>{filterLabel}</span>
+                  <DsIcon name="chevronDown" size={14} />
+                </DsChip>
+                {filterMenuOpen && (
+                  <div className="ds-filter-menu" role="menu" aria-label={t('wishes.filterAria')}>
+                    <div className="wish-filter-group" role="group" aria-label={t('wishes.missionStateFilter')}>
+                      {WISH_FILTER_OPTIONS.map(option => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={filter === option.value}
+                        className="ds-filter-option"
+                        onClick={() => {
+                          setFilter(option.value)
+                          setFilterMenuOpen(false)
+                        }}
+                      >
+                        <span>{t(option.labelKey)}</span>
+                        {filter === option.value && <DsIcon name="check" size={16} />}
                       </button>
-                    ))}
+                      ))}
+                    </div>
+                    <div className="wish-filter-group" role="group" aria-label={t('wishes.seasonFilter')}>
+                      {(['all', 'any', 'winter', 'warm'] as const).map(value => (
+                        <button key={value} type="button" role="menuitemradio" className="ds-filter-option" aria-checked={season === value} onClick={() => {
+                          setSeason(value)
+                          setFilterMenuOpen(false)
+                        }}>
+                          <span>{t(`wishes.season.${value}`)}</span>
+                          {season === value && <DsIcon name="check" size={16} />}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
 
-            <DsButton
-              variant="fab"
-              aria-label={t('common.add')}
-              onClick={() => setCreateOpen(true)}
-            >
-              <DsIcon name="plus" size={22} />
-            </DsButton>
+              <DsButton
+                variant="fab"
+                aria-label={t('common.add')}
+                onClick={() => setCreateOpen(true)}
+              >
+                <DsIcon name="plus" size={22} />
+              </DsButton>
+            </div>
           </div>
-        </div>
-      </BottomDockPortal>
+        </BottomDockPortal>
+      )}
+
+      {isDesktopLayout && (
+        <DsInspectorSlot active={isActive}>
+          <section className="ds-stack-3" aria-label={t('nav.wishes', undefined, locale)}>
+            <div className="bento-inspector-head">
+              <h2 className="ds-t-card">{currentFolder?.title ?? t('nav.wishes', undefined, locale)}</h2>
+              <DsBadge tone="outline" numeric>
+                {data.wishes.filter(w => !w.purchasedAt).length}
+              </DsBadge>
+            </div>
+            <div className="ds-panel-inset">
+              <div className="bento-inspector-metrics">
+                <div className="bento-metric-cell">
+                  <span className="ds-t-tertiary">{t('mission.state.available', undefined, locale)}</span>
+                  <strong className="ds-t-card ds-num">
+                    {data.wishes.filter(w => !w.purchasedAt && graph.wish(w.id).state === 'available').length}
+                  </strong>
+                </div>
+                <div className="bento-metric-cell">
+                  <span className="ds-t-tertiary">{t('filter.received', undefined, locale)}</span>
+                  <strong className="ds-t-card ds-num">
+                    {data.wishes.filter(w => Boolean(w.purchasedAt)).length}
+                  </strong>
+                </div>
+              </div>
+            </div>
+            {foldersSorted.length > 0 && (
+              <div className="ds-panel-inset ds-stack-1">
+                <span className="ds-t-tertiary">{t('shell.foldersHeading', undefined, locale)}</span>
+                <div className="ds-divider-list">
+                  {foldersSorted.slice(0, 6).map(folder => (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      className="bento-inspector-milestone-btn"
+                      onClick={() => navigate(folder.id)}
+                    >
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {folder.title}
+                      </span>
+                      <span className="ds-t-meta ds-num">{folderTotal(folder.id) || pluralWishes(data.wishes.filter(w => w.wishFolderId === folder.id && !w.purchasedAt).length, locale)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <p className="ds-t-meta">{t('inspector.wishesHint', undefined, locale)}</p>
+          </section>
+        </DsInspectorSlot>
+      )}
 
       {createOpen && <WishCreateSheet
         links={data}

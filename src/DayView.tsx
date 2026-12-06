@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Temporal, weekDates } from './calendar'
-import { DsChip, DsIcon } from './ds/components'
+import { DsChip, DsIcon, DsInspectorSlot, useIsDesktopLayout } from './ds/components'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { database } from './data/client'
 import { readTaskBoard } from './data/task-board'
@@ -49,6 +49,7 @@ export function DayView({
   todayRequest,
   monthTodayRequest,
   scheduleTaskRequest,
+  openTaskRequest,
 }: {
   timeZone: string
   db?: PlannerDatabase
@@ -62,8 +63,10 @@ export function DayView({
   todayRequest?: number
   monthTodayRequest?: number
   scheduleTaskRequest?: { id: string; serial: number }
+  openTaskRequest?: { taskId: string; serial: number }
 }) {
   const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   const weekStart = useWeekStart()
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
@@ -98,6 +101,13 @@ export function DayView({
   const [readyCollapseRequest, setReadyCollapseRequest] = useState(0)
   const [dayOverlayEl, setDayOverlayEl] = useState<HTMLElement | null>(null)
   const [actionError, setActionError] = useState('')
+  const prevOpenTaskSerialRef = useRef(0)
+
+  useEffect(() => {
+    if (!openTaskRequest || openTaskRequest.serial === prevOpenTaskSerialRef.current) return
+    prevOpenTaskSerialRef.current = openTaskRequest.serial
+    setTaskId(openTaskRequest.taskId)
+  }, [openTaskRequest])
   const [busy, setBusy] = useState(false)
   const prevTodayIsoRef = useRef(currentIso)
   const week = weekDates(selected, locale, weekStart)
@@ -337,30 +347,72 @@ export function DayView({
         aria-label={mode === 'day' ? t('nav.day', undefined, locale) : t('day.month', undefined, locale)}
       >
         {mode === 'day' ? (
-          <>
-          <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
-          <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
-          <ContinuousTimeline
-            taskDrag={taskDrag}
-            db={db}
-            zone={timeZone}
-            jump={jump}
-            onActive={date => {
-              manualDateSelectionRef.current = date !== currentIso
-              setSelected(Temporal.PlainDate.from(date))
-            }}
-            onAnchorChange={
-              initialDate ? undefined : anchor => saveNavPatch({ dayAnchor: anchor })
-            }
-            onTask={setTaskId}
-            onCompleteTask={id => { void complete(id) }}
-            canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
-            onEvent={id => setEventEditor({ id, date: selected.toString() })}
-            onEmpty={instant =>
-              setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
-            }
-          />
-          </>
+          isDesktopLayout ? (
+            <>
+              <div className="bento-day-week-card">
+                <WeekStrip
+                  week={week}
+                  current={current}
+                  selected={selected}
+                  weekShiftLabels={weekShiftLabels}
+                  weekStripRef={weekStripRef}
+                  weekSwipeDragging={weekSwipeDragging}
+                  weekSwipeOffset={weekSwipeOffset}
+                  onDragStart={handleDragStart}
+                  onClickCapture={handleClickCapture}
+                  onSelectDate={chooseDate}
+                />
+              </div>
+              <div className="bento-timeline-surface">
+                <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
+                <ContinuousTimeline
+                  taskDrag={taskDrag}
+                  db={db}
+                  zone={timeZone}
+                  jump={jump}
+                  onActive={date => {
+                    manualDateSelectionRef.current = date !== currentIso
+                    setSelected(Temporal.PlainDate.from(date))
+                  }}
+                  onAnchorChange={
+                    initialDate ? undefined : anchor => saveNavPatch({ dayAnchor: anchor })
+                  }
+                  onTask={setTaskId}
+                  onCompleteTask={id => { void complete(id) }}
+                  canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
+                  onEvent={id => setEventEditor({ id, date: selected.toString() })}
+                  onEmpty={instant =>
+                    setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
+                  }
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
+              <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
+              <ContinuousTimeline
+                taskDrag={taskDrag}
+                db={db}
+                zone={timeZone}
+                jump={jump}
+                onActive={date => {
+                  manualDateSelectionRef.current = date !== currentIso
+                  setSelected(Temporal.PlainDate.from(date))
+                }}
+                onAnchorChange={
+                  initialDate ? undefined : anchor => saveNavPatch({ dayAnchor: anchor })
+                }
+                onTask={setTaskId}
+                onCompleteTask={id => { void complete(id) }}
+                canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
+                onEvent={id => setEventEditor({ id, date: selected.toString() })}
+                onEmpty={instant =>
+                  setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
+                }
+              />
+            </>
+          )
         ) : (
           <MonthView
             db={db}
@@ -374,6 +426,16 @@ export function DayView({
             animateState={monthExiting ? 'exit' : 'enter'}
             upcomingExpanded={upcomingExpanded}
             onUpcomingExpandedChange={setUpcomingExpanded}
+            onToggleShifts={() => {
+              if (shiftsOverlayOpen) {
+                setShiftsOverlayOpen(false)
+                setShiftTool(null)
+              } else {
+                setUpcomingExpanded(false)
+                setShiftsOverlayOpen(true)
+              }
+            }}
+            onJumpToday={smoothScrollMonthToToday}
             onNewEvent={() => {
               setShiftsOverlayOpen(false)
               setShiftTool(null)
@@ -436,7 +498,54 @@ export function DayView({
         )}
       </section>
 
-      {mode === 'day' && (
+      {mode === 'day' && isDesktopLayout && (
+        <DsInspectorSlot active={isActive && mode === 'day'}>
+          {taskId ? (
+            <TaskDetails
+              inline
+              key={taskId}
+              db={db}
+              id={taskId}
+              zone={timeZone}
+              close={() => setTaskId(null)}
+              schedule={schedule}
+              openMissionRef={ref => {
+                if (ref.kind !== 'tasks') return false
+                setTaskId(ref.id)
+              }}
+            />
+          ) : (
+            <div className="ds-stack-2">
+              {taskDrag.error && (
+                <p role="alert" className="drag-feedback">
+                  {taskDrag.error}
+                </p>
+              )}
+              {shifts && !shifts.ok && <p role="alert" className="drag-feedback">{shifts.error.message}</p>}
+              <ReadyPanel
+                desktopInline
+                taskDrag={taskDrag}
+                overlayTarget={dayOverlayEl}
+                items={board?.ok ? board.value.ready : []}
+                limitedItems={board?.ok ? board.value.limited : []}
+                waitingItems={board?.ok ? board.value.waiting : []}
+                loading={!board}
+                error={board && !board.ok ? board.error.message : actionError}
+                busy={busy}
+                collapseRequest={readyCollapseRequest}
+                add={() => setAddOpen(true)}
+                openTask={setTaskId}
+                complete={id => { void complete(id) }}
+                clearWaiting={id => { void clearWaiting(id) }}
+                remove={id => { void removeTask(id) }}
+              />
+              <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
+            </div>
+          )}
+        </DsInspectorSlot>
+      )}
+
+      {mode === 'day' && !isDesktopLayout && (
         <BottomDockPortal active={isActive}>
           <div className="day-dock">
             <ReadyPanel
@@ -488,7 +597,7 @@ export function DayView({
           close={() => setAddOpen(false)}
         />
       )}
-      {taskId && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
+      {taskId && (!isDesktopLayout || mode !== 'day') && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
         if (ref.kind !== 'tasks') return false
         setTaskId(ref.id)
       }} />}

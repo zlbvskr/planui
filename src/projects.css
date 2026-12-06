@@ -803,11 +803,25 @@
 }
 
 .proj-task-item[data-mission-state='locked'] .ds-row-surface {
-  opacity: 0.56;
+  background: var(--ds-surface-0);
+  opacity: 0.72;
 }
 
 .proj-task-item[data-mission-state='waiting'] .ds-row-surface {
-  opacity: 0.8;
+  opacity: 0.86;
+}
+
+@media (min-width: 900px) {
+  .bento-shell .proj-card-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+
+  .bento-shell .proj-view .inline-contents {
+    background: var(--ds-surface-0);
+  }
 }
 
 .mission-editor-gates {
@@ -916,7 +930,7 @@
 }
 
 .mission-map-edge[data-tone='incoming'] {
-  stroke: #D6B65A;
+  stroke: var(--ds-warning);
   stroke-width: 2.25;
 }
 
@@ -934,7 +948,7 @@
 }
 
 .mission-map-arrow-incoming {
-  fill: #D6B65A;
+  fill: var(--ds-warning);
 }
 
 .mission-map-arrow-outgoing {
@@ -1016,7 +1030,7 @@
 }
 
 .mission-map-node[data-path='incoming'] .mission-map-node-box {
-  stroke: #D6B65A;
+  stroke: var(--ds-warning);
   stroke-width: 2;
 }
 

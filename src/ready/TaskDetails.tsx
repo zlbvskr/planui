@@ -6,7 +6,7 @@ import type { PlannerDatabase } from '../data/database'
 import { readTaskBoard } from '../data/task-board'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
-import { DsBottomSheet, DsButton, DsDateField, DsField, DsFormGroup, DsTextArea } from '../ds/components'
+import { DsBottomSheet, DsButton, DsDateField, DsField, DsFormGroup, DsIcon, DsIconButton, DsTextArea } from '../ds/components'
 import { formatNumericDate, t, useLocale } from '../i18n'
 import { formatClockTime, useTimeFormat, type TimeFormatPreference } from '../settings/preferences'
 import { TaskFocusFields, type TaskFocus } from './TaskFocusFields'
@@ -42,6 +42,7 @@ export function TaskDetails({
   close,
   schedule,
   openMissionRef,
+  inline = false,
 }: {
   db: PlannerDatabase
   id: string
@@ -49,6 +50,7 @@ export function TaskDetails({
   close: () => void
   schedule: (id: string) => void
   openMissionRef?: (ref: MissionRef) => boolean | void
+  inline?: boolean
 }) {
   const locale = useLocale()
   const timeFormat = useTimeFormat()
@@ -92,21 +94,14 @@ export function TaskDetails({
   }
 
   const formId = `task-details-${id}`
+  const saveButton = dirty && view ? (
+    <DsButton type="submit" form={formId} variant="primary" disabled={busy || !currentTitle.trim()}>
+      {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
+    </DsButton>
+  ) : null
 
-  return (
-    <DsBottomSheet
-      open
-      title={t('common.edit', undefined, locale)}
-      dirty={dirty}
-      onClose={() => { if (!busy) close() }}
-      footer={
-        dirty && view ? (
-          <DsButton type="submit" form={formId} variant="primary" disabled={busy || !currentTitle.trim()}>
-            {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
-          </DsButton>
-        ) : undefined
-      }
-    >
+  const bodyContent = (
+    <>
       {result && !result.ok ? (
         <p className="ds-field-error" role="alert">{result.error.message}</p>
       ) : !view ? (
@@ -261,6 +256,39 @@ export function TaskDetails({
           )}
         </div>
       )}
+    </>
+  )
+
+  if (inline) {
+    return (
+      <section className="bento-inspector-details" aria-label={t('common.edit', undefined, locale)}>
+        <div className="bento-inspector-head">
+          <h2 className="ds-t-card">{t('common.edit', undefined, locale)}</h2>
+          <DsIconButton
+            variant="subtle"
+            aria-label={t('common.close', undefined, locale)}
+            onClick={() => { if (!busy) close() }}
+          >
+            <DsIcon name="close" size={16} />
+          </DsIconButton>
+        </div>
+        <div className="bento-inspector-details-body">
+          {bodyContent}
+          {saveButton}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <DsBottomSheet
+      open
+      title={t('common.edit', undefined, locale)}
+      dirty={dirty}
+      onClose={() => { if (!busy) close() }}
+      footer={saveButton}
+    >
+      {bodyContent}
     </DsBottomSheet>
   )
 }

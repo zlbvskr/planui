@@ -53,6 +53,7 @@
   position: relative;
   min-width: 100%;
   overflow: visible;
+  padding-right: 2.25rem;
   padding-bottom: 0.25rem;
 }
 
@@ -78,6 +79,12 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.goals-axis > div.goals-tick:last-of-type {
+  overflow: visible;
+  width: auto;
+  padding-right: 0.75rem;
 }
 
 /* Today vertical line sits BEHIND goal bars so it never crosses over bar text */

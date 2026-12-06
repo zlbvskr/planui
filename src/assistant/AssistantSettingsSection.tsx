@@ -17,7 +17,6 @@ import { readDataset } from '../data/repository'
 import {
   DsBottomSheet,
   DsButton,
-  DsCard,
   DsField,
   DsIcon,
   DsIconButton,
@@ -221,7 +220,7 @@ export function AssistantSettingsSection({
         )}
 
         {wipeStep === 1 && (
-          <DsCard className="ds-stack-2" role="alertdialog">
+          <div className="ds-panel-inset ds-stack-2" role="alertdialog">
             <h4 className="ds-t-card">{t('assistant.settings.wipeStep1Title', undefined, locale)}</h4>
             <p className="ds-t-meta">{t('assistant.settings.wipeStep1Body', undefined, locale)}</p>
             <div className="ds-data-actions-grid">
@@ -232,11 +231,11 @@ export function AssistantSettingsSection({
                 {t('sync.deleteCloudStep1Confirm', undefined, locale)}
               </DsButton>
             </div>
-          </DsCard>
+          </div>
         )}
 
         {wipeStep === 2 && (
-          <DsCard className="ds-stack-2" role="alertdialog">
+          <div className="ds-panel-inset ds-stack-2" role="alertdialog">
             <h4 className="ds-t-card">{t('assistant.settings.wipeStep2Title', undefined, locale)}</h4>
             <p className="ds-t-meta">{t('assistant.settings.wipeStep2Body', undefined, locale)}</p>
             <div className="ds-data-actions-grid">
@@ -249,7 +248,7 @@ export function AssistantSettingsSection({
                   : t('assistant.settings.wipeConfirm', undefined, locale)}
               </DsButton>
             </div>
-          </DsCard>
+          </div>
         )}
 
         {notice && <p className="ds-t-meta" role="status">{notice}</p>}
@@ -294,7 +293,7 @@ export function AssistantSettingsSection({
           ) : (
             <div className="ds-stack-1">
               {notes.map(note => (
-                <DsCard key={note.id} className="ds-stack-1 assistant-memory-note-card">
+                <div key={note.id} className="ds-panel-inset ds-stack-1 assistant-memory-note-card">
                   {editingNoteId === note.id ? (
                     <form
                       className="assistant-thread-rename-form"
@@ -345,7 +344,7 @@ export function AssistantSettingsSection({
                       </div>
                     </div>
                   )}
-                </DsCard>
+                </div>
               ))}
             </div>
           )}

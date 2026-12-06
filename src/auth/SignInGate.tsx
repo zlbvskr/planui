@@ -23,7 +23,15 @@ export function SignInGate() {
       <div className="auth-gate-inner">
         <div className="auth-gate-brand">
           <div className="auth-gate-emblem" aria-hidden="true">
-            <DsIcon name={accessDenied ? 'lock' : 'day'} size={24} />
+            {accessDenied ? (
+              <DsIcon name="lock" size={24} />
+            ) : (
+              <svg width="24" height="24" viewBox="0 0 16 16" fill="none">
+                <rect x="2" y="2" width="5" height="12" rx="1.5" fill="currentColor" />
+                <rect x="9" y="2" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.85" />
+                <rect x="9" y="9" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.55" />
+              </svg>
+            )}
           </div>
           <h1 className="ds-t-screen auth-gate-title">
             {accessDenied ? t('auth.deniedTitle', undefined, locale) : t('app.title', undefined, locale)}

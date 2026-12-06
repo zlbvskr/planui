@@ -3,7 +3,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { database } from '../data/client'
 import { attempt } from '../data/errors'
 import { listSyncConflicts, type SyncConflictRow } from '../data/sync'
-import { DsButton, DsCard, DsIcon } from '../ds/components'
+import { DsButton, DsIcon } from '../ds/components'
 import { formatInstantDateTime, formatNumber, t, useLocale } from '../i18n'
 import { usePreferences } from '../settings/preferences'
 import {
@@ -168,7 +168,7 @@ export function AccountSyncSection({
             <p className="ds-t-meta" role="status">{t('sync.checkingAccount', undefined, locale)}</p>
           )}
 
-          <DsCard className="ds-stack-2 sync-status-card">
+          <div className="ds-panel-inset ds-stack-2 sync-status-card">
             <div className="sync-account-header">
               {user.photoURL ? (
                 <img
@@ -207,10 +207,10 @@ export function AccountSyncSection({
                 <dd className="ds-t-body ds-num">{formatNumber(syncStatus.conflictCount, undefined, locale)}</dd>
               </div>
             </dl>
-          </DsCard>
+          </div>
 
           {conflicts.length > 0 && (
-            <DsCard className="ds-stack-2" aria-label={t('sync.conflictsListAria', undefined, locale)}>
+            <div className="ds-panel-inset ds-stack-2" aria-label={t('sync.conflictsListAria', undefined, locale)}>
               <p className="ds-t-meta">{t('sync.conflictsLabel', undefined, locale)}</p>
               <ul className="sync-conflicts-list">
                 {conflicts.slice(0, 5).map(item => (
@@ -230,7 +230,7 @@ export function AccountSyncSection({
                   </li>
                 ))}
               </ul>
-            </DsCard>
+            </div>
           )}
 
           <div className="ds-data-actions-grid">
@@ -269,7 +269,7 @@ export function AccountSyncSection({
           )}
 
           {deleteStep === 1 && (
-            <DsCard className="ds-stack-2" role="alertdialog" aria-label={t('sync.deleteCloudStep1Title', undefined, locale)}>
+            <div className="ds-panel-inset ds-stack-2" role="alertdialog" aria-label={t('sync.deleteCloudStep1Title', undefined, locale)}>
               <div className="ds-stack-1">
                 <h4 className="ds-t-card">{t('sync.deleteCloudStep1Title', undefined, locale)}</h4>
                 <p className="ds-t-meta">{t('sync.deleteCloudStep1Body', undefined, locale)}</p>
@@ -282,11 +282,11 @@ export function AccountSyncSection({
                   {t('sync.deleteCloudStep1Confirm', undefined, locale)}
                 </DsButton>
               </div>
-            </DsCard>
+            </div>
           )}
 
           {deleteStep === 2 && (
-            <DsCard className="ds-stack-2" role="alertdialog" aria-label={t('sync.deleteCloudStep2Title', undefined, locale)}>
+            <div className="ds-panel-inset ds-stack-2" role="alertdialog" aria-label={t('sync.deleteCloudStep2Title', undefined, locale)}>
               <div className="ds-stack-1">
                 <h4 className="ds-t-card">{t('sync.deleteCloudStep2Title', undefined, locale)}</h4>
                 <p className="ds-t-meta">{t('sync.deleteCloudStep2Body', undefined, locale)}</p>
@@ -305,7 +305,7 @@ export function AccountSyncSection({
                     : t('sync.deleteCloudStep2Confirm', undefined, locale)}
                 </DsButton>
               </div>
-            </DsCard>
+            </div>
           )}
         </div>
       )}

@@ -11,8 +11,10 @@ import {
   DsButton,
   DsChip,
   DsIcon,
+  DsInspectorSlot,
   DsPrimaryButton,
   DsStackTransition,
+  useIsDesktopLayout,
 } from './ds/components'
 import { haptic } from './ds/haptic'
 import { useDismissMenu } from './ds/useDismissMenu'
@@ -53,14 +55,17 @@ export function ProjectsView({
   resetRequest = 0,
   onScheduleTask,
   timeZone,
+  folderJumpRequest,
 }: {
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
   isActive?: boolean
   resetRequest?: number
   onScheduleTask?: (id: string) => void
   timeZone?: string
+  folderJumpRequest?: { folderId: string | null; projectId?: string | null; taskId?: string | null; serial: number }
 } = {}) {
   const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   useCurrency()
   const result = useLiveQuery(() => attempt(() => repository.snapshot()), [])
   const [location, setLocation] = useState<ProjectLocation>(() => loadNavState().projectsLocation)
@@ -77,6 +82,23 @@ export function ProjectsView({
   const filterAnchorRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const prevResetRequestRef = useRef(resetRequest)
+  const prevJumpSerialRef = useRef(0)
+
+  useEffect(() => {
+    if (!folderJumpRequest || folderJumpRequest.serial === prevJumpSerialRef.current) return
+    prevJumpSerialRef.current = folderJumpRequest.serial
+    setFilterMenuOpen(false)
+    setCreateOpen(false)
+    setEditor(null)
+    setTaskDetailsId(folderJumpRequest.taskId ?? null)
+    if (folderJumpRequest.projectId) {
+      setLocation({ kind: 'projects', id: folderJumpRequest.projectId })
+    } else if (folderJumpRequest.folderId) {
+      setLocation({ kind: 'folders', id: folderJumpRequest.folderId })
+    } else {
+      setLocation({ kind: 'root' })
+    }
+  }, [folderJumpRequest])
   const [suppressNavAnim, setSuppressNavAnim] = useState(false)
   const prevNavKeyRef = useRef<string | null>(null)
   const pushedHistoryIdsRef = useRef<string[]>([])
@@ -407,11 +429,13 @@ export function ProjectsView({
             <p className="ds-t-meta proj-status" role="status">{t('common.loading')}</p>
           </section>
         </div>
-        <BottomDockPortal active={isActive}>
-          <div className="day-dock">
-            <div className="ds-filter-dock" aria-hidden="true" />
-          </div>
-        </BottomDockPortal>
+        {!isDesktopLayout && (
+          <BottomDockPortal active={isActive}>
+            <div className="day-dock">
+              <div className="ds-filter-dock" aria-hidden="true" />
+            </div>
+          </BottomDockPortal>
+        )}
       </>
     )
   }
@@ -886,6 +910,15 @@ export function ProjectsView({
       >
         <div ref={scrollRef} className="section-scroll proj-scroll">
           <section className="proj-view" aria-label={t('nav.projects')}>
+            {isDesktopLayout && (
+              <div className="bento-inline-toolbar">
+                <span className="ds-t-meta">{activeProject?.title ?? activeFolder?.title ?? ''}</span>
+                <DsChip active onClick={() => setCreateOpen(true)}>
+                  <DsIcon name="plus" size={14} />
+                  <span>{t('common.add')}</span>
+                </DsChip>
+              </div>
+            )}
             {error && (
               <p role="alert" className="ds-field-error">
                 {error}
@@ -1028,51 +1061,100 @@ export function ProjectsView({
       </DsStackTransition>
 
       {/* Single bottom layer above nav */}
-      <BottomDockPortal active={isActive}>
-        <div className="day-dock">
-          <div className="ds-filter-dock">
-            <div className="ds-filter-anchor" ref={filterAnchorRef}>
-              <DsChip
-                active={filter !== 'active'}
-                aria-haspopup="menu"
-                aria-expanded={filterMenuOpen}
-                onClick={() => setFilterMenuOpen(open => !open)}
-              >
-                <span>{filterLabel}</span>
-                <DsIcon name="chevronDown" size={14} />
-              </DsChip>
-              {filterMenuOpen && (
-                <div className="ds-filter-menu" role="menu" aria-label={t('projects.filterAria')}>
-                  {LIFECYCLE_FILTER_OPTIONS.map(option => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={filter === option.value}
-                      className="ds-filter-option"
-                      onClick={() => {
-                        setFilter(option.value)
-                        setFilterMenuOpen(false)
-                      }}
-                    >
-                      <span>{t(option.labelKey)} · {dockLifecycleCounts[option.value]}</span>
-                      {filter === option.value && <DsIcon name="check" size={16} />}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+      {!isDesktopLayout && (
+        <BottomDockPortal active={isActive}>
+          <div className="day-dock">
+            <div className="ds-filter-dock">
+              <div className="ds-filter-anchor" ref={filterAnchorRef}>
+                <DsChip
+                  active={filter !== 'active'}
+                  aria-haspopup="menu"
+                  aria-expanded={filterMenuOpen}
+                  onClick={() => setFilterMenuOpen(open => !open)}
+                >
+                  <span>{filterLabel}</span>
+                  <DsIcon name="chevronDown" size={14} />
+                </DsChip>
+                {filterMenuOpen && (
+                  <div className="ds-filter-menu" role="menu" aria-label={t('projects.filterAria')}>
+                    {LIFECYCLE_FILTER_OPTIONS.map(option => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={filter === option.value}
+                        className="ds-filter-option"
+                        onClick={() => {
+                          setFilter(option.value)
+                          setFilterMenuOpen(false)
+                        }}
+                      >
+                        <span>{t(option.labelKey)} · {dockLifecycleCounts[option.value]}</span>
+                        {filter === option.value && <DsIcon name="check" size={16} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-            <DsButton
-              variant="fab"
-              aria-label={t('common.add')}
-              onClick={() => setCreateOpen(true)}
-            >
-              <DsIcon name="plus" size={22} />
-            </DsButton>
+              <DsButton
+                variant="fab"
+                aria-label={t('common.add')}
+                onClick={() => setCreateOpen(true)}
+              >
+                <DsIcon name="plus" size={22} />
+              </DsButton>
+            </div>
           </div>
-        </div>
-      </BottomDockPortal>
+        </BottomDockPortal>
+      )}
+
+      {isDesktopLayout && (
+        <DsInspectorSlot active={isActive}>
+          {taskDetailsId ? (
+            <TaskDetails
+              inline
+              key={taskDetailsId}
+              db={database}
+              id={taskDetailsId}
+              zone={plannerZone}
+              close={() => setTaskDetailsId(null)}
+              schedule={id => {
+                setTaskDetailsId(null)
+                onScheduleTask?.(id)
+              }}
+              openMissionRef={handleOpenMissionRef}
+            />
+          ) : (
+            <section className="ds-stack-3" aria-label={t('inspector.quickSummary')}>
+              <div className="bento-inspector-head">
+                <h2 className="ds-t-card">{activeProject?.title ?? activeFolder?.title ?? t('nav.projects')}</h2>
+              </div>
+              <div className="ds-panel-inset ds-stack-2">
+                <div className="bento-inspector-metrics">
+                  <div className="bento-metric-cell">
+                    <span className="ds-t-tertiary">{t('mission.lifecycle.active')}</span>
+                    <strong className="ds-t-card ds-num">{dockLifecycleCounts.active}</strong>
+                  </div>
+                  <div className="bento-metric-cell">
+                    <span className="ds-t-tertiary">{t('mission.lifecycle.limited')}</span>
+                    <strong className="ds-t-card ds-num">{dockLifecycleCounts.limited}</strong>
+                  </div>
+                  <div className="bento-metric-cell">
+                    <span className="ds-t-tertiary">{t('mission.lifecycle.queued')}</span>
+                    <strong className="ds-t-card ds-num">{dockLifecycleCounts.queued}</strong>
+                  </div>
+                  <div className="bento-metric-cell">
+                    <span className="ds-t-tertiary">{t('filter.completed')}</span>
+                    <strong className="ds-t-card ds-num">{dockLifecycleCounts.completed}</strong>
+                  </div>
+                </div>
+              </div>
+              <p className="ds-t-meta">{t('inspector.projectsHint')}</p>
+            </section>
+          )}
+        </DsInspectorSlot>
+      )}
 
       <ProjectCreateSheet
         open={Boolean(createOpen)}
@@ -1099,7 +1181,7 @@ export function ProjectsView({
         />
       )}
 
-      {taskDetailsId && (
+      {taskDetailsId && !isDesktopLayout && (
         <TaskDetails
           key={taskDetailsId}
           db={database}

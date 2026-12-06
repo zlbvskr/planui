@@ -1,61 +1,85 @@
 /* Design System v3 — OLED black & mirrored light, unified geometry */
 
 :root {
-  --ds-bg: #000000;
-  --ds-surface-1: #0E0E10;
-  --ds-surface-2: #17171A;
-  --ds-surface-3: #212126;
-  --ds-dock: var(--ds-surface-1);
-  --ds-card: var(--ds-surface-1);
-  --ds-elevated: var(--ds-surface-2);
-  --ds-field-bg: var(--ds-surface-2);
-  --ds-active-surface: var(--ds-surface-3);
+  --bg-canvas: #000000;
+  --bg-surface: #0D0D10;
+  --bg-surface-elevated: #141418;
+  --bg-surface-recessed: #070709;
+  --bg-subtle: #18181D;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #F2F2F5;
+  --text-secondary: #9A9AA3;
+  --text-muted: #878792;
+  --text-dim: #5E5E68;
+  --accent-solid-bg: #F2F2F5;
+  --accent-solid-fg: #000000;
 
-  --ds-line: rgba(255, 255, 255, 0.06);
-  --ds-line-strong: rgba(255, 255, 255, 0.14);
-  --ds-border-selected: rgba(255, 255, 255, 0.28);
-  --ds-field-focus-border: rgba(255, 255, 255, 0.28);
+  --ds-font: 'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --ds-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
-  --ds-text: #F5F5F7;
-  --ds-meta: rgba(245, 245, 247, 0.62);
-  --ds-tertiary: rgba(245, 245, 247, 0.40);
-  --ds-placeholder: rgba(245, 245, 247, 0.38);
+  --ds-bg: var(--bg-canvas);
+  --ds-surface-0: var(--bg-surface-recessed);
+  --ds-surface-1: var(--bg-surface);
+  --ds-surface-2: var(--bg-surface-elevated);
+  --ds-surface-3: var(--bg-subtle);
+  --ds-dock: var(--bg-surface);
+  --ds-card: var(--bg-surface);
+  --ds-elevated: var(--bg-surface-elevated);
+  --ds-field-bg: var(--bg-subtle);
+  --ds-active-surface: var(--bg-subtle);
+
+  --ds-line: var(--border-subtle);
+  --ds-line-strong: var(--border-strong);
+  --ds-border-selected: rgba(242, 242, 245, 0.28);
+  --ds-field-focus-border: rgba(242, 242, 245, 0.34);
+
+  --ds-text: var(--text-primary);
+  --ds-meta: var(--text-secondary);
+  --ds-tertiary: var(--text-muted);
+  --ds-placeholder: var(--text-muted);
 
   --ds-disabled-bg: rgba(255, 255, 255, 0.08);
-  --ds-disabled-text: rgba(245, 245, 247, 0.35);
-  --ds-focus-ring: rgba(245, 245, 247, 0.55);
+  --ds-disabled-text: rgba(242, 242, 245, 0.42);
+  --ds-focus-ring: rgba(242, 242, 245, 0.56);
 
-  --ds-danger: #D96B5F;
-  --ds-complete: #8FB89A;
+  --ds-danger: #F87171;
+  --ds-warning: #F59E0B;
+  --ds-complete: #22C55E;
+  --ds-memory: #8B7CF6;
   --ds-on-danger: #000000;
-  --ds-on-swatch: #0E0E10;
+  --ds-on-swatch: #0D0D10;
 
-  --ds-backdrop: rgba(0, 0, 0, 0.64);
-  --ds-drawer-backdrop: rgba(0, 0, 0, 0.52);
+  --ds-backdrop: rgba(0, 0, 0, 0.70);
+  --ds-drawer-backdrop: rgba(0, 0, 0, 0.58);
   --ds-scrim: #000000;
-  --ds-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.72);
-  --ds-shadow-toast: 0 12px 28px rgba(0, 0, 0, 0.78);
-  --ds-shadow-stack: -8px 0 24px rgba(0, 0, 0, 0.55);
-  --ds-shadow-drag: 0 14px 32px rgba(0, 0, 0, 0.78);
-  --ds-shadow-drag-settle: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --ds-hover: #212126;
+  --ds-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --ds-shadow-toast: 0 10px 24px rgba(0, 0, 0, 0.60);
+  --ds-shadow-stack: -8px 0 24px rgba(0, 0, 0, 0.50);
+  --ds-shadow-drag: 0 12px 28px rgba(0, 0, 0, 0.65);
+  --ds-shadow-drag-settle: 0 4px 12px rgba(0, 0, 0, 0.30);
+  --ds-hover: var(--bg-subtle);
   --ds-press-overlay: rgba(255, 255, 255, 0.08);
-  --ds-rail: rgba(255, 255, 255, 0.08);
-  --ds-selection: #36363E;
-  --ds-drag-target-bg: rgba(245, 245, 247, 0.12);
-  --ds-unassessed-fill: #0E0E10;
+  --ds-rail: rgba(255, 255, 255, 0.10);
+  --ds-selection: #2C2C36;
+  --ds-drag-target-bg: rgba(242, 242, 245, 0.12);
+  --ds-unassessed-fill: #0D0D10;
   --ds-unassessed-stroke: #2A2A32;
-  --ds-switch-off: #2E2E36;
-  --ds-switch-on: #F5F5F7;
-  --ds-switch-thumb-off: #D6D6DC;
-  --ds-switch-thumb-on: #0E0E10;
+  --ds-switch-off: #27272E;
+  --ds-switch-on: var(--accent-solid-bg);
+  --ds-switch-thumb-off: #D4D4DC;
+  --ds-switch-thumb-on: var(--accent-solid-fg);
 
-  /* Radii: chips 999, fields 14, cards 20, sheets 28 */
-  --ds-r-chip: 999px;
-  --ds-r-field: 14px;
-  --ds-r-control: 14px;
-  --ds-r-card: 20px;
-  --ds-r-sheet: 28px;
+  /* Radii: xs 6, sm 8, md 12, card 16, xl 20, sheet 24, chip 9999 */
+  --ds-r-xs: 6px;
+  --ds-r-sm: 8px;
+  --ds-r-md: 12px;
+  --ds-r-chip: 9999px;
+  --ds-r-field: 12px;
+  --ds-r-control: 12px;
+  --ds-r-card: 16px;
+  --ds-r-xl: 20px;
+  --ds-r-sheet: 24px;
   --ds-r-circle: 9999px;
 
   /* Spacing scale */
@@ -64,15 +88,15 @@
   --ds-s-3: 24px;
   --ds-s-4: 32px;
 
-  --ds-score-gradient: linear-gradient(90deg, #D96B5F 0%, #D6B65A 50%, #6FBF73 100%);
+  --ds-score-gradient: linear-gradient(90deg, #F87171 0%, #F59E0B 50%, #22C55E 100%);
   --motion-sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-sheet-open: 220ms;
   --motion-sheet-close: 190ms;
   --motion-small-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-small-open: 200ms;
-  --motion-small-close: 180ms;
-  --motion-pop-ease: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --motion-nav-pop: 200ms;
+  --motion-small-open: 180ms;
+  --motion-small-close: 160ms;
+  --motion-pop-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-nav-pop: 180ms;
   --motion-press: 80ms;
   --motion-press-release: 150ms;
   --motion-tab-fade: 140ms;
@@ -89,55 +113,72 @@
 
 /* Mirrored Light Theme */
 :root[data-theme='light'] {
-  --ds-bg: #F5F5F7;
-  --ds-surface-1: #FFFFFF;
-  --ds-surface-2: #EFEFF4;
-  --ds-surface-3: #E3E3EA;
-  --ds-dock: var(--ds-surface-1);
-  --ds-card: var(--ds-surface-1);
-  --ds-elevated: var(--ds-surface-2);
-  --ds-field-bg: var(--ds-surface-2);
-  --ds-active-surface: var(--ds-surface-3);
+  --bg-canvas: #F4F4F5;
+  --bg-surface: #FFFFFF;
+  --bg-surface-elevated: #FAFAFB;
+  --bg-surface-recessed: #EBEBEF;
+  --bg-subtle: #EFEFF1;
+  --border-subtle: rgba(17, 17, 19, 0.08);
+  --border-strong: rgba(17, 17, 19, 0.16);
+  --text-primary: #111113;
+  --text-secondary: #5A5A63;
+  --text-muted: #666670;
+  --text-dim: #767680;
+  --accent-solid-bg: #111113;
+  --accent-solid-fg: #FFFFFF;
 
-  --ds-line: rgba(0, 0, 0, 0.07);
-  --ds-line-strong: rgba(0, 0, 0, 0.14);
-  --ds-border-selected: rgba(0, 0, 0, 0.28);
-  --ds-field-focus-border: rgba(0, 0, 0, 0.30);
+  --ds-bg: var(--bg-canvas);
+  --ds-surface-0: var(--bg-surface-recessed);
+  --ds-surface-1: var(--bg-surface);
+  --ds-surface-2: var(--bg-surface-elevated);
+  --ds-surface-3: var(--bg-subtle);
+  --ds-dock: var(--bg-surface);
+  --ds-card: var(--bg-surface);
+  --ds-elevated: var(--bg-surface-elevated);
+  --ds-field-bg: var(--bg-subtle);
+  --ds-active-surface: var(--bg-subtle);
 
-  --ds-text: #111114;
-  --ds-meta: rgba(17, 17, 20, 0.60);
-  --ds-tertiary: rgba(17, 17, 20, 0.42);
-  --ds-placeholder: rgba(17, 17, 20, 0.38);
+  --ds-line: var(--border-subtle);
+  --ds-line-strong: var(--border-strong);
+  --ds-border-selected: rgba(17, 17, 19, 0.28);
+  --ds-field-focus-border: rgba(17, 17, 19, 0.34);
 
-  --ds-disabled-bg: rgba(0, 0, 0, 0.06);
-  --ds-disabled-text: rgba(17, 17, 20, 0.35);
-  --ds-focus-ring: rgba(17, 17, 20, 0.45);
+  --ds-text: var(--text-primary);
+  --ds-meta: var(--text-secondary);
+  --ds-tertiary: var(--text-muted);
+  --ds-placeholder: var(--text-muted);
 
-  --ds-danger: #C23B30;
-  --ds-complete: #276E3E;
+  --ds-disabled-bg: rgba(17, 17, 19, 0.06);
+  --ds-disabled-text: rgba(17, 17, 19, 0.42);
+  --ds-focus-ring: rgba(17, 17, 19, 0.45);
+
+  --ds-danger: #B91C1C;
+  --ds-warning: #B45309;
+  --ds-complete: #15803D;
+  --ds-memory: #5B46E5;
   --ds-on-danger: #FFFFFF;
-  --ds-on-swatch: #111114;
+  --ds-on-swatch: #111113;
 
-  --ds-backdrop: rgba(17, 17, 20, 0.38);
-  --ds-drawer-backdrop: rgba(17, 17, 20, 0.30);
-  --ds-scrim: #111114;
-  --ds-shadow-lg: 0 12px 32px rgba(17, 17, 20, 0.14);
-  --ds-shadow-toast: 0 10px 26px rgba(17, 17, 20, 0.16);
-  --ds-shadow-stack: -8px 0 24px rgba(17, 17, 20, 0.14);
-  --ds-shadow-drag: 0 14px 32px rgba(17, 17, 20, 0.18);
-  --ds-shadow-drag-settle: 0 4px 12px rgba(17, 17, 20, 0.10);
-  --ds-hover: #E8E8EE;
-  --ds-press-overlay: rgba(17, 17, 20, 0.06);
-  --ds-rail: rgba(17, 17, 20, 0.10);
-  --ds-selection: #D8D8E2;
-  --ds-drag-target-bg: rgba(17, 17, 20, 0.08);
-  --ds-unassessed-fill: #EFEFF4;
+  --ds-backdrop: rgba(17, 17, 19, 0.38);
+  --ds-drawer-backdrop: rgba(17, 17, 19, 0.30);
+  --ds-scrim: #111113;
+  --ds-shadow-lg: 0 12px 32px rgba(17, 17, 19, 0.14);
+  --ds-shadow-toast: 0 10px 26px rgba(17, 17, 19, 0.16);
+  --ds-shadow-stack: -8px 0 24px rgba(17, 17, 19, 0.14);
+  --ds-shadow-drag: 0 14px 32px rgba(17, 17, 19, 0.18);
+  --ds-shadow-drag-settle: 0 4px 12px rgba(17, 17, 19, 0.10);
+  --ds-hover: var(--bg-subtle);
+  --ds-press-overlay: rgba(17, 17, 19, 0.06);
+  --ds-rail: rgba(17, 17, 19, 0.10);
+  --ds-selection: #DDDDE6;
+  --ds-drag-target-bg: rgba(17, 17, 19, 0.08);
+  --ds-unassessed-fill: #EFEFF1;
   --ds-unassessed-stroke: #C8C8D2;
   --ds-switch-off: #D2D2DC;
-  --ds-switch-on: #111114;
+  --ds-switch-on: var(--accent-solid-bg);
   --ds-switch-thumb-off: #FFFFFF;
-  --ds-switch-thumb-on: #FFFFFF;
-  --ds-score-gradient: linear-gradient(90deg, #C75246 0%, #C29A34 50%, #4E9A54 100%);
+  --ds-switch-thumb-on: var(--accent-solid-fg);
+  --ds-score-gradient: linear-gradient(90deg, #B91C1C 0%, #B45309 50%, #15803D 100%);
 }
 
 /* Typography — strictly 4 sizes in rem with unitless 1.3 line-height */
@@ -161,15 +202,15 @@
 .ds-t-body {
   font-size: 0.9375rem;
   font-weight: 400;
-  line-height: 1.3;
-  letter-spacing: 0.005em;
+  line-height: 1.45;
+  letter-spacing: 0.002em;
   color: var(--ds-text);
 }
 
 .ds-t-meta {
   font-size: 0.8125rem;
   font-weight: 400;
-  line-height: 1.3;
+  line-height: 1.4;
   color: var(--ds-meta);
 }
 
@@ -414,13 +455,15 @@
   padding-right: var(--page-pr);
 }
 
-/* Stripe overlays the left edge (3px) and NEVER shifts text inset (16px / 56px) */
+/* Compact folder indicator dot (replaces legacy vertical bar stripe without shifting text inset) */
 .ds-row-stripe {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
+  left: 6px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: 9999px;
   background: var(--ds-stripe-color);
   pointer-events: none;
   z-index: 2;
@@ -580,7 +623,7 @@
   width: 100%;
   height: 100%;
   border-radius: var(--ds-r-control);
-  background: var(--ds-entity-color, #8FA8C8);
+  background: var(--ds-entity-color, var(--ds-meta));
   transform-origin: left center;
   transform: scaleX(var(--ds-progress, 0));
   transition: transform var(--motion-progress) var(--motion-sheet-ease);

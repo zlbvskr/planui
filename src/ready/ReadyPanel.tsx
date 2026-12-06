@@ -33,6 +33,7 @@ export function ReadyPanel({
   taskDrag,
   overlayTarget,
   collapseRequest = 0,
+  desktopInline = false,
 }: {
   items: TaskView[]
   limitedItems: TaskView[]
@@ -48,6 +49,7 @@ export function ReadyPanel({
   taskDrag?: TaskDrag
   overlayTarget?: HTMLElement | null
   collapseRequest?: number
+  desktopInline?: boolean
 }) {
   const locale = useLocale()
   const root = useRef<HTMLDivElement>(null)
@@ -124,6 +126,144 @@ export function ReadyPanel({
     liveHeight !== null ? Math.max(0, liveHeight - READY_COLLAPSED_HEIGHT) : null
   const closingPreview = showBody && liveHeight !== null && liveHeight <= READY_CLOSE_THRESHOLD
 
+  const readyListContent = (
+    <>
+      {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
+      {!loading && (
+        <div className="ready-tools">
+          <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
+            {t('ready.showLimited', undefined, locale)}
+          </DsChip>
+          <details className="ready-filters">
+            <summary className="ds-t-meta">{t('ready.filters', undefined, locale)}{(selectedContext || stepSize) && ' ·'}</summary>
+            <div className="ready-filter-fields">
+              <DsSelect
+                label={t('mission.context', undefined, locale)}
+                value={selectedContext}
+                onChange={setContext}
+                options={[{ value: '', label: t('filter.all', undefined, locale) }, ...contexts.map(value => ({ value, label: taskContextLabel(value, locale) }))]}
+              />
+              <DsSelect<'' | StepSize>
+                label={t('mission.stepSize', undefined, locale)}
+                value={stepSize}
+                onChange={setStepSize}
+                options={[{ value: '', label: t('filter.all', undefined, locale) }, ...TASK_STEP_SIZES.map(value => ({ value, label: t(`mission.stepSize.${value}`, undefined, locale) }))]}
+              />
+            </div>
+          </details>
+        </div>
+      )}
+      {loading ? (
+        <p className="ds-t-meta ready-status-copy">{t('common.loadingAlt', undefined, locale)}</p>
+      ) : visible.length ? (
+        <ul className="ds-row-list">
+          {visible.map(view => {
+            const sub = countSubtasks(view.task.subtasks)
+            const meta = [
+              view.context,
+              sub.total > 0 ? t('task.subtasksMeta', { done: sub.done, total: sub.total }, locale) : null,
+              view.task.context ? taskContextLabel(view.task.context, locale) : null,
+              view.task.stepSize ? t(`mission.stepSize.${view.task.stepSize}`, undefined, locale) : null,
+              view.deadline ? t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale) : null,
+              `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+            return (
+              <DsRow
+                key={view.task.id}
+                checkbox
+                entering={newItemIds.has(view.task.id)}
+                collapseOnComplete
+                collapseOnSwipeLeft
+                longPressMs={DRAG_LONG_PRESS_MS}
+                stripeColor={view.color ?? undefined}
+                title={view.task.title}
+                meta={meta}
+                checkDisabled={busy}
+                trailingAction={view.unlockImpact > 0 ? (
+                  <span className="ready-unlock-note ds-t-meta">
+                    {t('ready.unlockImpact', { count: view.unlockImpact }, locale)}
+                  </span>
+                ) : undefined}
+                onToggleCheck={() => {
+                  if (!busy) complete(view.task.id)
+                }}
+                onTap={() => openTask(view.task.id)}
+                onSwipeLeft={view.task.projectId ? undefined : () => {
+                  if (!busy) remove(view.task.id)
+                }}
+                onLongPress={
+                  taskDrag && !busy
+                    ? nativeEvent => {
+                        taskDrag.start(nativeEvent, {
+                          taskId: view.task.id,
+                          title: view.task.title,
+                          minutes: view.task.defaultDurationMinutes,
+                        })
+                      }
+                    : undefined
+                }
+              />
+            )
+          })}
+        </ul>
+      ) : (
+        <DsEmptyState icon="day" message={t('ready.empty', undefined, locale)} />
+      )}
+      {waiting.length > 0 && (
+        <details className="ready-waiting">
+          <summary className="ds-t-meta">{t('ready.waiting', { count: waiting.length }, locale)}</summary>
+          <ul className="ds-row-list">
+            {waiting.map(view => {
+              const { task } = view
+              const dateGate = view.mission.blockedBy.find(
+                (blocker): blocker is Exclude<BlockerRef, { id: string }> => blocker.kind === 'date',
+              )
+              const unlockDate = dateGate?.date
+              const external = view.mission.blockedBy.find(blocker => blocker.kind === 'external')
+              const meta = [view.context, external?.title,
+                unlockDate ? `${t('mission.unlockAt', undefined, locale)} · ${formatNumericDate(unlockDate)}` : null,
+                task.followUpAt ? `${t('mission.followUpAt', undefined, locale)} · ${formatNumericDate(task.followUpAt)}` : null,
+              ].filter(Boolean).join(' · ')
+              return (
+                <DsRow
+                  key={task.id}
+                  title={task.title}
+                  meta={meta}
+                  onTap={() => openTask(task.id)}
+                  trailingAction={task.waitingOn || (task.unlockAt && task.unlockAt === unlockDate) ? (
+                    <DsChip disabled={busy} onClick={() => clearWaiting(task.id)}>{t('ready.clearWait', undefined, locale)}</DsChip>
+                  ) : undefined}
+                />
+              )
+            })}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+
+  if (desktopInline) {
+    return (
+      <section className="bento-ready-inline" aria-label={t('ready.title', undefined, locale)}>
+        <div className="bento-inspector-head">
+          <div className="bento-inspector-title-row">
+            <h2 className="ds-t-card">{t('ready.title', undefined, locale)}</h2>
+            <span className="bento-inspector-count ds-num">
+              {loading ? '…' : <DsAnimatedNumber value={available.length} />}
+            </span>
+          </div>
+          <DsChip active onClick={add} aria-label={t('ready.addTaskAria', undefined, locale)}>
+            <DsIcon name="plus" size={14} />
+            <span>{t('common.add', undefined, locale)}</span>
+          </DsChip>
+        </div>
+        <div className="bento-ready-inline-list">{readyListContent}</div>
+      </section>
+    )
+  }
+
   return (
     <div
       ref={root}
@@ -179,119 +319,7 @@ export function ReadyPanel({
         }}
         onEscape={closeDrawer}
       >
-        {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
-        {!loading && (
-          <div className="ready-tools">
-            <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
-              {t('ready.showLimited', undefined, locale)}
-            </DsChip>
-            <details className="ready-filters">
-              <summary className="ds-t-meta">{t('ready.filters', undefined, locale)}{(selectedContext || stepSize) && ' ·'}</summary>
-              <div className="ready-filter-fields">
-                <DsSelect
-                  label={t('mission.context', undefined, locale)}
-                  value={selectedContext}
-                  onChange={setContext}
-                  options={[{ value: '', label: t('filter.all', undefined, locale) }, ...contexts.map(value => ({ value, label: taskContextLabel(value, locale) }))]}
-                />
-                <DsSelect<'' | StepSize>
-                  label={t('mission.stepSize', undefined, locale)}
-                  value={stepSize}
-                  onChange={setStepSize}
-                  options={[{ value: '', label: t('filter.all', undefined, locale) }, ...TASK_STEP_SIZES.map(value => ({ value, label: t(`mission.stepSize.${value}`, undefined, locale) }))]}
-                />
-              </div>
-            </details>
-          </div>
-        )}
-        {loading ? (
-          <p className="ds-t-meta ready-status-copy">{t('common.loadingAlt', undefined, locale)}</p>
-        ) : visible.length ? (
-          <ul className="ds-row-list">
-            {visible.map(view => {
-              const sub = countSubtasks(view.task.subtasks)
-              const meta = [
-                view.context,
-                sub.total > 0 ? t('task.subtasksMeta', { done: sub.done, total: sub.total }, locale) : null,
-                view.task.context ? taskContextLabel(view.task.context, locale) : null,
-                view.task.stepSize ? t(`mission.stepSize.${view.task.stepSize}`, undefined, locale) : null,
-                view.deadline ? t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale) : null,
-                `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-              return (
-                <DsRow
-                  key={view.task.id}
-                  checkbox
-                  entering={newItemIds.has(view.task.id)}
-                  collapseOnComplete
-                  collapseOnSwipeLeft
-                  longPressMs={DRAG_LONG_PRESS_MS}
-                  stripeColor={view.color ?? undefined}
-                  title={view.task.title}
-                  meta={meta}
-                  checkDisabled={busy}
-                  trailingAction={view.unlockImpact > 0 ? (
-                    <span className="ready-unlock-note ds-t-meta">
-                      {t('ready.unlockImpact', { count: view.unlockImpact }, locale)}
-                    </span>
-                  ) : undefined}
-                  onToggleCheck={() => {
-                    if (!busy) complete(view.task.id)
-                  }}
-                  onTap={() => openTask(view.task.id)}
-                  onSwipeLeft={view.task.projectId ? undefined : () => {
-                    if (!busy) remove(view.task.id)
-                  }}
-                  onLongPress={
-                    taskDrag && !busy
-                      ? nativeEvent => {
-                          taskDrag.start(nativeEvent, {
-                            taskId: view.task.id,
-                            title: view.task.title,
-                            minutes: view.task.defaultDurationMinutes,
-                          })
-                        }
-                      : undefined
-                  }
-                />
-              )
-            })}
-          </ul>
-        ) : (
-          <DsEmptyState icon="day" message={t('ready.empty', undefined, locale)} />
-        )}
-        {waiting.length > 0 && (
-          <details className="ready-waiting">
-            <summary className="ds-t-meta">{t('ready.waiting', { count: waiting.length }, locale)}</summary>
-            <ul className="ds-row-list">
-              {waiting.map(view => {
-                const { task } = view
-                const dateGate = view.mission.blockedBy.find(
-                  (blocker): blocker is Exclude<BlockerRef, { id: string }> => blocker.kind === 'date',
-                )
-                const unlockDate = dateGate?.date
-                const external = view.mission.blockedBy.find(blocker => blocker.kind === 'external')
-                const meta = [view.context, external?.title,
-                  unlockDate ? `${t('mission.unlockAt', undefined, locale)} · ${formatNumericDate(unlockDate)}` : null,
-                  task.followUpAt ? `${t('mission.followUpAt', undefined, locale)} · ${formatNumericDate(task.followUpAt)}` : null,
-                ].filter(Boolean).join(' · ')
-                return (
-                  <DsRow
-                    key={task.id}
-                    title={task.title}
-                    meta={meta}
-                    onTap={() => openTask(task.id)}
-                    trailingAction={task.waitingOn || (task.unlockAt && task.unlockAt === unlockDate) ? (
-                      <DsChip disabled={busy} onClick={() => clearWaiting(task.id)}>{t('ready.clearWait', undefined, locale)}</DsChip>
-                    ) : undefined}
-                  />
-                )
-              })}
-            </ul>
-          </details>
-        )}
+        {readyListContent}
       </DsDetentDrawer>
 
       <header className="ready-panel-header">

@@ -1,6 +1,6 @@
 import { signOut } from 'firebase/auth'
 import { commands } from '../data/client'
-import { DsBottomSheet, DsButton, DsCard } from '../ds/components'
+import { DsBottomSheet, DsButton } from '../ds/components'
 import { formatNumber, t, useLocale } from '../i18n'
 import {
   firebaseAuth,
@@ -51,7 +51,7 @@ export function FirstSignInSheet() {
         </div>
 
         <div className="ds-stack-2">
-          <DsCard className="ds-stack-1">
+          <div className="ds-panel-inset ds-stack-1">
             <DsButton
               variant="primary"
               disabled={busy}
@@ -60,9 +60,9 @@ export function FirstSignInSheet() {
               {busy ? t('sync.applyingChoice', undefined, locale) : t('sync.choiceMerge', undefined, locale)}
             </DsButton>
             <p className="ds-t-tertiary">{t('sync.choiceMergeHint', undefined, locale)}</p>
-          </DsCard>
+          </div>
 
-          <DsCard className="ds-stack-1">
+          <div className="ds-panel-inset ds-stack-1">
             <DsButton
               variant="secondary"
               disabled={busy}
@@ -71,9 +71,9 @@ export function FirstSignInSheet() {
               {t('sync.choiceReplaceDevice', undefined, locale)}
             </DsButton>
             <p className="ds-t-tertiary">{t('sync.choiceReplaceDeviceHint', undefined, locale)}</p>
-          </DsCard>
+          </div>
 
-          <DsCard className="ds-stack-1">
+          <div className="ds-panel-inset ds-stack-1">
             <DsButton
               variant="danger"
               disabled={busy}
@@ -82,7 +82,7 @@ export function FirstSignInSheet() {
               {t('sync.choiceReplaceCloud', undefined, locale)}
             </DsButton>
             <p className="ds-t-tertiary">{t('sync.choiceReplaceCloudHint', undefined, locale)}</p>
-          </DsCard>
+          </div>
         </div>
 
         {state.error && (

@@ -12,10 +12,11 @@ export type WishReorderRow = {
   handle: ReactNode
 }
 
-export function WishPriorityList({ wishes, scrollerRef, busy, onReorder, renderWish }: {
+export function WishPriorityList({ wishes, scrollerRef, busy, flat = false, onReorder, renderWish }: {
   wishes: readonly Wish[]
   scrollerRef: RefObject<HTMLDivElement | null>
   busy: boolean
+  flat?: boolean
   onReorder: (ids: string[]) => void
   renderWish: (wish: Wish, reorder?: WishReorderRow) => ReactNode
 }) {
@@ -39,11 +40,10 @@ export function WishPriorityList({ wishes, scrollerRef, busy, onReorder, renderW
     cancel(pointerId)
   }
 
-  return (
-    <DsCard flush className={dragState ? 'wish-priority-card' : undefined}>
-      <ul
-        ref={listRef}
-        className="ds-row-list"
+  const listNode = (
+    <ul
+      ref={listRef}
+      className="ds-row-list"
         onPointerMove={event => {
           if (pointer.current === event.pointerId) move(event.pointerId, event.clientY)
         }}
@@ -93,6 +93,13 @@ export function WishPriorityList({ wishes, scrollerRef, busy, onReorder, renderW
           })
         })}
       </ul>
+  )
+
+  return flat ? (
+    <div className="ds-panel-inset">{listNode}</div>
+  ) : (
+    <DsCard flush className={dragState ? 'wish-priority-card' : undefined}>
+      {listNode}
     </DsCard>
   )
 }

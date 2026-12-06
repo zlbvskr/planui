@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 2,
+  "product": "PlanUI",
+  "direction": "oled-monochrome-bento",
+  "defaultTheme": "dark",
+  "tokens": {
+    "colors": {
+      "dark": {
+        "canvas": "#000000",
+        "surface": "#0D0D10",
+        "surfaceElevated": "#141418",
+        "surfaceRecessed": "#070709",
+        "subtle": "#18181D",
+        "borderSubtle": "rgba(255, 255, 255, 0.08)",
+        "borderStrong": "rgba(255, 255, 255, 0.16)",
+        "textPrimary": "#F2F2F5",
+        "textSecondary": "#9A9AA3",
+        "textMuted": "#878792",
+        "textDim": "#5E5E68",
+        "accentSolidBg": "#F2F2F5",
+        "accentSolidFg": "#000000",
+        "danger": "#F87171",
+        "warning": "#F59E0B",
+        "success": "#22C55E",
+        "memory": "#8B7CF6"
+      },
+      "light": {
+        "canvas": "#F4F4F5",
+        "surface": "#FFFFFF",
+        "surfaceElevated": "#FAFAFB",
+        "surfaceRecessed": "#EBEBEF",
+        "subtle": "#EFEFF1",
+        "borderSubtle": "rgba(17, 17, 19, 0.08)",
+        "borderStrong": "rgba(17, 17, 19, 0.16)",
+        "textPrimary": "#111113",
+        "textSecondary": "#5A5A63",
+        "textMuted": "#666670",
+        "accentSolidBg": "#111113",
+        "accentSolidFg": "#FFFFFF",
+        "danger": "#B91C1C",
+        "warning": "#B45309",
+        "success": "#15803D",
+        "memory": "#5B46E5"
+      },
+      "tonalRamp": [
+        "#000000",
+        "#070709",
+        "#0D0D10",
+        "#141418",
+        "#18181D",
+        "#5E5E68",
+        "#878792",
+        "#9A9AA3",
+        "#F2F2F5",
+        "#F4F4F5",
+        "#FFFFFF",
+        "#FAFAFB",
+        "#EBEBEF",
+        "#EFEFF1",
+        "#111113",
+        "#5A5A63",
+        "#666670",
+        "#F87171",
+        "#B91C1C",
+        "#F59E0B",
+        "#B45309",
+        "#22C55E",
+        "#15803D",
+        "#8B7CF6",
+        "#5B46E5"
+      ]
+    },
+    "typography": {
+      "display": "'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif",
+      "sans": "'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif",
+      "mono": "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace",
+      "scale": {
+        "hero": "1.75rem",
+        "h1": "1.5rem",
+        "h2": "1.0625rem",
+        "cardTitle": "0.9375rem",
+        "body": "0.9375rem",
+        "caption": "0.8125rem",
+        "micro": "0.6875rem"
+      }
+    },
+    "radii": {
+      "xs": "6px",
+      "sm": "8px",
+      "md": "12px",
+      "lg": "16px",
+      "xl": "20px",
+      "pill": "9999px"
+    },
+    "spacing": {
+      "unit": 4,
+      "cardPad": "16px",
+      "bentoGap": "16px",
+      "bentoGapDesktop": "24px",
+      "sidebarWidth": "240px",
+      "railWidth": "320px",
+      "maxShellWidth": "1440px"
+    },
+    "motion": {
+      "easing": "cubic-bezier(0.22, 1, 0.36, 1)",
+      "durationFast": "160ms",
+      "durationBase": "220ms",
+      "pressScale": 0.98
+    }
+  }
+}

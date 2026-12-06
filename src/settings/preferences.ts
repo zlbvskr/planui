@@ -17,7 +17,7 @@ export interface UserPreferences {
 }
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
-  theme: 'system',
+  theme: 'dark',
   weekStart: 'monday',
   timeFormat: '24h',
   currency: 'UAH',
@@ -30,7 +30,7 @@ export const CURRENCY_CACHE_KEY = 'planui:ui.currency.v1'
 
 export const THEME_BG_COLOR: Record<ResolvedTheme, string> = {
   dark: '#000000',
-  light: '#F5F5F7',
+  light: '#F4F4F5',
 }
 
 export const CURRENCY_META: Record<CurrencyCode, { code: CurrencyCode; symbol: string; label: string }> = {

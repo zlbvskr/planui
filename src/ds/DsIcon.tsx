@@ -173,6 +173,26 @@ const DS_ICON_PATHS = {
       <path d="M6.6 6.6C3.9 8.5 2 12 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.8" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4.5 4.5" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </>
+  ),
+  moon: <path d="M20.4 14.5A8.5 8.5 0 0 1 9.5 3.6a8.5 8.5 0 1 0 10.9 10.9Z" />,
+  panelRight: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  arrowRight: <path d="M5 12h14m-5-5 5 5-5 5" />,
 } as const
 
 export type DsIconName = keyof typeof DS_ICON_PATHS

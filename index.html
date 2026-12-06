@@ -32,11 +32,14 @@
             }
           }
           var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-          var resolved = stored === 'light' || stored === 'dark' ? stored : (sysLight ? 'light' : 'dark');
+          var isDevHost = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+          var devTheme = isDevHost ? (window.location.search.indexOf('theme=light') !== -1 ? 'light' : (window.location.search.indexOf('theme=dark') !== -1 ? 'dark' : null)) : null;
+          var effectiveStored = devTheme || stored;
+          var resolved = effectiveStored === 'light' || effectiveStored === 'dark' ? effectiveStored : (effectiveStored === 'system' ? (sysLight ? 'light' : 'dark') : 'dark');
           var root = document.documentElement;
           root.dataset.theme = resolved;
           root.style.colorScheme = resolved;
-          var bg = resolved === 'light' ? '#F5F5F7' : '#000000';
+          var bg = resolved === 'light' ? '#F4F4F5' : '#000000';
           var tc = document.querySelector('meta[name="theme-color"]');
           if (tc) tc.setAttribute('content', bg);
           var cs = document.querySelector('meta[name="color-scheme"]');

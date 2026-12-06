@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ProjectKind } from '../domain/project-tree'
 import type { Dataset } from '../domain/types'
-import { DsCard, DsIcon } from '../ds/components'
+import { DsIcon } from '../ds/components'
 import { haptic } from '../ds/haptic'
 import { t, useLocale } from '../i18n'
 import { buildMoveDestinationTree } from './moveTree'
@@ -60,7 +60,7 @@ export function MoveDestinationPicker({
       {tree.kind === 'projects' ? (
         <div className="ds-stack-2">
           {!query.trim() && (
-            <DsCard flush>
+            <div className="ds-panel-inset">
               <button
                 type="button"
                 role="radio"
@@ -81,7 +81,7 @@ export function MoveDestinationPicker({
                   {value === '' && <DsIcon name="check" size={16} />}
                 </span>
               </button>
-            </DsCard>
+            </div>
           )}
 
           {tree.folders.length > 0 ? (
@@ -89,7 +89,7 @@ export function MoveDestinationPicker({
               <div className="proj-move-group-head">
                 <span className="ds-field-label">{t('projects.moveFoldersGroup', undefined, locale)}</span>
               </div>
-              <DsCard flush>
+              <div className="ds-panel-inset">
                 <div className="proj-move-list">
                   {tree.folders.map(folder => {
                     const selected = value === folder.value
@@ -121,7 +121,7 @@ export function MoveDestinationPicker({
                     )
                   })}
                 </div>
-              </DsCard>
+              </div>
             </div>
           ) : (
             query.trim() && <p className="ds-t-meta">{t('projects.moveNoMatches', undefined, locale)}</p>
@@ -130,7 +130,7 @@ export function MoveDestinationPicker({
       ) : (
         <div className="ds-stack-2">
           {tree.includeRootOption && !query.trim() && (
-            <DsCard flush>
+            <div className="ds-panel-inset">
               <button
                 type="button"
                 role="radio"
@@ -151,7 +151,7 @@ export function MoveDestinationPicker({
                   {value === '' && <DsIcon name="check" size={16} />}
                 </span>
               </button>
-            </DsCard>
+            </div>
           )}
 
           {tree.groups.length > 0 ? (
@@ -166,7 +166,7 @@ export function MoveDestinationPicker({
                   </span>
                 </div>
 
-                <DsCard flush>
+                <div className="ds-panel-inset">
                   <div className="proj-move-list">
                     {group.projects.map(project => {
                       const projectSelected = value === project.value
@@ -250,7 +250,7 @@ export function MoveDestinationPicker({
                       )
                     })}
                   </div>
-                </DsCard>
+                </div>
               </div>
             ))
           ) : (

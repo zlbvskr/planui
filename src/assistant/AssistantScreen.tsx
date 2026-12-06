@@ -14,7 +14,6 @@ import { usePlannerCommands } from '../data/queries'
 import {
   DsBottomSheet,
   DsButton,
-  DsCard,
   DsEmptyState,
   DsIcon,
   DsIconButton,
@@ -31,11 +30,13 @@ import './assistant.css'
 
 export function AssistantScreen({
   open,
+  docked = false,
   timeZone,
   onClose,
   onOpenSettings,
 }: {
   open: boolean
+  docked?: boolean
   timeZone: string
   onClose: () => void
   onOpenSettings: () => void
@@ -98,6 +99,17 @@ export function AssistantScreen({
     if (!open) return
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [open, messages.length, pendingPlan])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || threadsSheetOpen) return
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, threadsSheetOpen, onClose])
 
   if (!open) return null
 
@@ -215,14 +227,20 @@ export function AssistantScreen({
   }
 
   return (
-    <div className="assistant-screen" role="dialog" aria-modal="true" aria-label={t('assistant.title', undefined, locale)}>
+    <div
+      className="assistant-screen"
+      data-docked={docked ? 'true' : undefined}
+      role={docked ? 'region' : 'dialog'}
+      aria-modal={docked ? undefined : true}
+      aria-label={t('assistant.title', undefined, locale)}
+    >
       <header className="assistant-header">
         <DsIconButton
           variant="ghost"
-          aria-label={t('common.back', undefined, locale)}
+          aria-label={docked ? t('common.close', undefined, locale) : t('common.back', undefined, locale)}
           onClick={onClose}
         >
-          <DsIcon name="arrowLeft" size={20} />
+          <DsIcon name={docked ? 'close' : 'arrowLeft'} size={20} />
         </DsIconButton>
 
         <button
@@ -256,7 +274,7 @@ export function AssistantScreen({
 
       <div className="assistant-messages-scroll">
         {needsSetup && (
-          <DsCard className="ds-stack-2 assistant-setup-card">
+          <div className="ds-panel-inset ds-stack-2 assistant-setup-card">
             <div className="ds-stack-1">
               <h2 className="ds-t-card">{t('assistant.setupRequiredTitle', undefined, locale)}</h2>
               <p className="ds-t-meta">{t('assistant.setupRequiredBody', undefined, locale)}</p>
@@ -264,7 +282,7 @@ export function AssistantScreen({
             <DsButton variant="primary" onClick={onOpenSettings}>
               {t('assistant.openSettings', undefined, locale)}
             </DsButton>
-          </DsCard>
+          </div>
         )}
 
         {!online && (
@@ -298,7 +316,7 @@ export function AssistantScreen({
         )}
 
         {pendingPlan && (
-          <DsCard className="ds-stack-2 assistant-plan-card" role="region" aria-label={t('assistant.planTitle', undefined, locale)}>
+          <div className="ds-panel-inset ds-stack-2 assistant-plan-card" role="region" aria-label={t('assistant.planTitle', undefined, locale)}>
             <h3 className="ds-t-card">{t('assistant.planTitle', undefined, locale)}</h3>
             <ul className="assistant-plan-list">
               {pendingPlan.items.map(item => (
@@ -331,7 +349,7 @@ export function AssistantScreen({
                 {t('assistant.applyPlan', undefined, locale)}
               </DsButton>
             </div>
-          </DsCard>
+          </div>
         )}
 
         {errorMsg && (

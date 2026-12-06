@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { AssistantSettingsSection } from '../assistant/AssistantSettingsSection'
 import { AccountSyncSection } from './AccountSyncSection'
-import { DsButton, DsCard, DsChip, DsIcon, DsSegmented } from '../ds/components'
+import { DsButton, DsChip, DsIcon, DsSegmented } from '../ds/components'
 import { useAppSettings, useDatabase } from '../data/queries'
 import { attempt } from '../data/errors'
 import { canShareBackupFile, downloadBackup, shareBackup } from '../data/download'
@@ -471,8 +471,8 @@ export function DataPanel({
                   <span>{t('data.clearLocalDb', undefined, locale)}</span>
                 </DsButton>
               ) : (
-                <DsCard
-                  className="ds-stack-2"
+                <div
+                  className="ds-panel-inset ds-stack-2"
                   role="alertdialog"
                   aria-label={t('data.clearLocalDbTitle', undefined, locale)}
                 >
@@ -500,13 +500,13 @@ export function DataPanel({
                       </span>
                     </DsButton>
                   </div>
-                </DsCard>
+                </div>
               )}
             </>
           )}
 
           {staged && (
-            <DsCard className="ds-stack-2" aria-label={t('data.restorePreviewAria', undefined, locale)}>
+            <div className="ds-panel-inset ds-stack-2" aria-label={t('data.restorePreviewAria', undefined, locale)}>
               <div className="ds-stack-1">
                 <h3 className="ds-t-card">{staged.fileName}</h3>
                 <p className="ds-t-meta ds-num">
@@ -599,7 +599,7 @@ export function DataPanel({
                   {t('common.cancel', undefined, locale)}
                 </DsButton>
               </div>
-            </DsCard>
+            </div>
           )}
         </div>
       </section>

@@ -15,8 +15,8 @@ export const MOTION = {
     closeMs: 135, // 75% of openMs
   },
   pop: {
-    ease: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-    ms: 240,
+    ease: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    ms: 200,
   },
   pressMs: 80,
   pressReleaseMs: 150,

@@ -9,7 +9,7 @@ import { GoalContents } from './GoalContents'
 import type { GoalView } from '../data/goals'
 import { scoreColor, scoreInkColor } from '../domain/balance'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
-import { DsAnimatedNumber, DsButton, DsChip, DsEmptyState, DsIcon } from '../ds/components'
+import { DsAnimatedNumber, DsBadge, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
 import { useNewItemIds } from '../ds/useNewItemIds'
 import { useToday } from '../useToday'
@@ -44,6 +44,7 @@ export function GoalsView({
   resetRequest?: number
 }) {
   const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   const commands = usePlannerCommands(db)
   const today = useToday(timeZone).toString()
   const result = useLiveQuery(() => attempt(() => readGoalsSnapshot(db)), [db])
@@ -152,11 +153,13 @@ export function GoalsView({
             <p className="ds-t-meta goals-status" role="status">{t('common.loading')}</p>
           </section>
         </div>
-        <BottomDockPortal active={isActive}>
-          <div className="day-dock">
-            <div className="ds-filter-dock" aria-hidden="true" />
-          </div>
-        </BottomDockPortal>
+        {!isDesktopLayout && (
+          <BottomDockPortal active={isActive}>
+            <div className="day-dock">
+              <div className="ds-filter-dock" aria-hidden="true" />
+            </div>
+          </BottomDockPortal>
+        )}
       </>
     )
   }
@@ -203,6 +206,30 @@ export function GoalsView({
     <>
       <div className="section-scroll" ref={scrollRef}>
         <section className="goals-view" aria-label={t('nav.goals')}>
+          {isDesktopLayout && (
+            <div className="bento-inline-toolbar">
+              <div className="bento-month-toolbar-group">
+                {GOAL_FILTER_OPTIONS.map(option => (
+                  <DsChip
+                    key={option.value}
+                    active={filter === option.value}
+                    onClick={() => setFilter(option.value)}
+                  >
+                    {t(option.labelKey, undefined, locale)}
+                  </DsChip>
+                ))}
+                {dated.length > 0 && !todayInView && (
+                  <DsChip onClick={() => setScrollToTodayRequest(c => c + 1)}>
+                    {t('common.today', undefined, locale)}
+                  </DsChip>
+                )}
+              </div>
+              <DsChip active onClick={() => setEditor({})}>
+                <DsIcon name="plus" size={14} />
+                <span>{t('common.add', undefined, locale)}</span>
+              </DsChip>
+            </div>
+          )}
           {actionError && <p className="ds-field-error" role="alert">{actionError}</p>}
 
           {dated.length > 0 && (
@@ -287,59 +314,109 @@ export function GoalsView({
       </div>
 
       {/* Single bottom layer above nav */}
-      <BottomDockPortal active={isActive}>
-        <div className="day-dock">
-          <div className="ds-filter-dock">
-            <div className="goals-dock-left">
-              <div className="ds-filter-anchor" ref={filterAnchorRef}>
-                <DsChip
-                  active={filter !== 'active'}
-                  aria-haspopup="menu"
-                  aria-expanded={filterMenuOpen}
-                  onClick={() => setFilterMenuOpen(open => !open)}
-                >
-                  <span>{filterLabel}</span>
-                  <DsIcon name="chevronDown" size={14} />
-                </DsChip>
-                {filterMenuOpen && (
-                  <div className="ds-filter-menu" role="menu" aria-label={t('goals.filterAria')}>
-                    {GOAL_FILTER_OPTIONS.map(option => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={filter === option.value}
-                        className="ds-filter-option"
-                        onClick={() => {
-                          setFilter(option.value)
-                          setFilterMenuOpen(false)
-                        }}
-                      >
-                        <span>{t(option.labelKey)}</span>
-                        {filter === option.value && <DsIcon name="check" size={16} />}
-                      </button>
-                    ))}
-                  </div>
+      {!isDesktopLayout && (
+        <BottomDockPortal active={isActive}>
+          <div className="day-dock">
+            <div className="ds-filter-dock">
+              <div className="goals-dock-left">
+                <div className="ds-filter-anchor" ref={filterAnchorRef}>
+                  <DsChip
+                    active={filter !== 'active'}
+                    aria-haspopup="menu"
+                    aria-expanded={filterMenuOpen}
+                    onClick={() => setFilterMenuOpen(open => !open)}
+                  >
+                    <span>{filterLabel}</span>
+                    <DsIcon name="chevronDown" size={14} />
+                  </DsChip>
+                  {filterMenuOpen && (
+                    <div className="ds-filter-menu" role="menu" aria-label={t('goals.filterAria')}>
+                      {GOAL_FILTER_OPTIONS.map(option => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={filter === option.value}
+                          className="ds-filter-option"
+                          onClick={() => {
+                            setFilter(option.value)
+                            setFilterMenuOpen(false)
+                          }}
+                        >
+                          <span>{t(option.labelKey)}</span>
+                          {filter === option.value && <DsIcon name="check" size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {dated.length > 0 && !todayInView && (
+                  <DsChip onClick={() => setScrollToTodayRequest(c => c + 1)}>
+                    {t('common.today')}
+                  </DsChip>
                 )}
               </div>
 
-              {dated.length > 0 && !todayInView && (
-                <DsChip onClick={() => setScrollToTodayRequest(c => c + 1)}>
-                  {t('common.today')}
-                </DsChip>
-              )}
+              <DsButton
+                variant="fab"
+                aria-label={t('goals.addAria')}
+                onClick={() => setEditor({})}
+              >
+                <DsIcon name="plus" size={22} />
+              </DsButton>
             </div>
-
-            <DsButton
-              variant="fab"
-              aria-label={t('goals.addAria')}
-              onClick={() => setEditor({})}
-            >
-              <DsIcon name="plus" size={22} />
-            </DsButton>
           </div>
-        </div>
-      </BottomDockPortal>
+        </BottomDockPortal>
+      )}
+
+      {isDesktopLayout && (
+        <DsInspectorSlot active={isActive}>
+          <section className="ds-stack-3" aria-label={t('inspector.quickSummary', undefined, locale)}>
+            <div className="bento-inspector-head">
+              <h2 className="ds-t-card">{t('nav.goals', undefined, locale)}</h2>
+              <DsBadge tone="outline" numeric>{visible.length}</DsBadge>
+            </div>
+            <div className="ds-panel-inset">
+              <div className="bento-inspector-metrics">
+                <div className="bento-metric-cell">
+                  <span className="ds-t-tertiary">{t('filter.active', undefined, locale)}</span>
+                  <strong className="ds-t-card ds-num">
+                    {snapshot.views.filter(v => !v.goal.archivedAt && !v.goal.completedAt).length}
+                  </strong>
+                </div>
+                <div className="bento-metric-cell">
+                  <span className="ds-t-tertiary">{t('filter.completed', undefined, locale)}</span>
+                  <strong className="ds-t-card ds-num">
+                    {snapshot.views.filter(v => Boolean(v.goal.completedAt)).length}
+                  </strong>
+                </div>
+              </div>
+            </div>
+            {dated.length > 0 && (
+              <div className="ds-panel-inset ds-stack-1">
+                <span className="ds-t-tertiary">{t('common.deadline', undefined, locale)}</span>
+                <div className="ds-divider-list">
+                  {dated.slice(0, 5).map(view => (
+                    <button
+                      key={view.goal.id}
+                      type="button"
+                      className="bento-inspector-milestone-btn"
+                      onClick={() => setEditor({ goalId: view.goal.id })}
+                    >
+                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {view.goal.title}
+                      </span>
+                      <span className="ds-t-meta ds-num">{view.goal.deadline}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <p className="ds-t-meta">{t('inspector.goalsHint', undefined, locale)}</p>
+          </section>
+        </DsInspectorSlot>
+      )}
 
       {editor !== null && (
         <GoalEditor

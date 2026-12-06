@@ -9,6 +9,7 @@ import { readMissionCalendar, readMonth, readShiftTemplates, readUpcoming } from
 import { attempt } from '../data/errors'
 import { inspectShiftBatch, previewMonthData } from '../time/shifts'
 import type { AmbiguousShiftDate, PaintTool } from '../time/shifts'
+import { DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { BottomDockPortal } from '../ui/BottomDockContext'
 import { MonthPaintController } from './paint'
@@ -23,6 +24,7 @@ import {
   baseMondayForToday,
   buildMonthCellEventVisuals,
   buildMonthDayEntries,
+  formatUpcomingEventLine,
   headerMonthForScrollTop,
   isWeekendColumn,
   monthKey,
@@ -53,6 +55,8 @@ export function MonthView({
   upcomingExpanded,
   onUpcomingExpandedChange,
   onNewEvent,
+  onToggleShifts,
+  onJumpToday,
   shiftsOpen = false,
   onCloseShifts,
   tool,
@@ -73,6 +77,8 @@ export function MonthView({
   upcomingExpanded: boolean
   onUpcomingExpandedChange: (expanded: boolean | ((prev: boolean) => boolean)) => void
   onNewEvent: () => void
+  onToggleShifts?: () => void
+  onJumpToday?: () => void
   shiftsOpen?: boolean
   onCloseShifts?: () => void
   tool: PaintTool | null
@@ -83,6 +89,7 @@ export function MonthView({
   dockRow?: ReactNode
 }) {
   const locale = useLocale()
+  const isDesktopLayout = useIsDesktopLayout()
   const weekStart = useWeekStart()
   const timeFormat = useTimeFormat()
   const weekdayLabels = useMemo(() => getWeekdayLabels(locale, weekStart), [locale, weekStart])
@@ -449,6 +456,43 @@ export function MonthView({
         {templatesResult && !templatesResult.ok && <p className="ds-field-error" role="alert">{templatesResult.error.message}</p>}
         {missionCalendar && !missionCalendar.ok && <p className="ds-field-error" role="alert">{missionCalendar.error.message}</p>}
 
+        {isDesktopLayout && (
+          <div className="bento-month-toolbar">
+            <div className="bento-month-toolbar-group">
+              {onJumpToday && (
+                <DsChip onClick={onJumpToday}>{t('common.today', undefined, locale)}</DsChip>
+              )}
+              {onToggleShifts && (
+                <DsChip active={shiftsOpen} onClick={onToggleShifts}>
+                  <DsIcon name="shifts" size={16} />
+                  <span>{t('day.shifts', undefined, locale)}</span>
+                </DsChip>
+              )}
+            </div>
+            <DsChip active onClick={onNewEvent}>
+              <DsIcon name="plus" size={15} />
+              <span>{t('month.newEvent', undefined, locale)}</span>
+            </DsChip>
+          </div>
+        )}
+
+        {isDesktopLayout && shiftsOpen && (
+          <ShiftsOverlay
+            templates={templates}
+            tool={tool}
+            paintError={paintError}
+            onSelectTemplate={selectTemplate}
+            onSelectEraser={selectEraser}
+            onExit={exitShiftsOverlay}
+            onOpenTemplateEditor={onTemplateEditorChange}
+            onReorderTemplates={finalOrderIds => {
+              void attempt(() => commands.reorderShiftTemplates(finalOrderIds)).then(res => {
+                if (!res.ok) setPaintError(res.error.message)
+              })
+            }}
+          />
+        )}
+
         <div className="month-weekdays" aria-hidden="true">
           {weekdayLabels.map((letter, index) => (
             <span key={index} className={isWeekendColumn(index, locale, weekStart) ? 'month-weekday-weekend' : undefined}>
@@ -484,72 +528,123 @@ export function MonthView({
         }}
       />
 
-      <UpcomingDrawerPanel
-        open={showUpcomingBody && !shiftsOpen}
-        panelRef={upcomingPanelRef}
-        bodyRef={upcomingBodyRef}
-        drawerDragging={drawerDragging}
-        liveDrawerHeight={liveDrawerHeight}
-        upcomingBodyLiveH={upcomingBodyLiveH}
-        backdropProgress={drawerBackdropProgress}
-        drawerDetent={drawerDetent}
-        upcoming={upcoming}
-        visible={visible}
-        onShowMore={() => setVisible(n => n + 50)}
-        onBeginDrag={beginDrawerDrag}
-        onMoveDrag={moveDrawerDrag}
-        onEndDrag={endDrawerDrag}
-        onCancelDrag={cancelDrawerDrag}
-        onClose={() => {
-          if (consumeUpcomingSuppressedClick()) return
-          closeDrawer()
-        }}
-        onSelectDate={date => {
-          snapDrawerTo('collapsed', 0)
-          chooseDate(date)
-        }}
-      />
+      {!isDesktopLayout && (
+        <UpcomingDrawerPanel
+          open={showUpcomingBody && !shiftsOpen}
+          panelRef={upcomingPanelRef}
+          bodyRef={upcomingBodyRef}
+          drawerDragging={drawerDragging}
+          liveDrawerHeight={liveDrawerHeight}
+          upcomingBodyLiveH={upcomingBodyLiveH}
+          backdropProgress={drawerBackdropProgress}
+          drawerDetent={drawerDetent}
+          upcoming={upcoming}
+          visible={visible}
+          onShowMore={() => setVisible(n => n + 50)}
+          onBeginDrag={beginDrawerDrag}
+          onMoveDrag={moveDrawerDrag}
+          onEndDrag={endDrawerDrag}
+          onCancelDrag={cancelDrawerDrag}
+          onClose={() => {
+            if (consumeUpcomingSuppressedClick()) return
+            closeDrawer()
+          }}
+          onSelectDate={date => {
+            snapDrawerTo('collapsed', 0)
+            chooseDate(date)
+          }}
+        />
+      )}
 
-      <BottomDockPortal active={isActive}>
-        <div className="day-dock month-dock">
-          {/* Layer 1: Upcoming Events trigger bar + Shifts overlay inside the same layer slot */}
-          <div className="month-dock-layer1">
-            <UpcomingDrawerBar
-              showUpcomingBody={showUpcomingBody}
-              shiftsOpen={shiftsOpen}
-              upcomingCount={upcomingCount}
-              onBeginDrag={beginDrawerDrag}
-              onMoveDrag={moveDrawerDrag}
-              onEndDrag={endDrawerDrag}
-              onCancelDrag={cancelDrawerDrag}
-              onToggle={() => {
-                if (consumeUpcomingSuppressedClick()) return
-                snapDrawerTo(drawerDetent === 'collapsed' ? 'half' : 'collapsed', 0)
-              }}
-              onNewEvent={onNewEvent}
-            />
-
-            {shiftsOpen && (
-              <ShiftsOverlay
-                templates={templates}
-                tool={tool}
-                paintError={paintError}
-                onSelectTemplate={selectTemplate}
-                onSelectEraser={selectEraser}
-                onExit={exitShiftsOverlay}
-                onOpenTemplateEditor={onTemplateEditorChange}
-                onReorderTemplates={finalOrderIds => {
-                  void attempt(() => commands.reorderShiftTemplates(finalOrderIds)).then(res => {
-                    if (!res.ok) setPaintError(res.error.message)
-                  })
-                }}
-              />
-            )}
+      <DsInspectorSlot active={isActive}>
+        <section className="ds-stack-2" aria-label={t('month.upcomingEventsAria', undefined, locale)}>
+          <div className="bento-inspector-head">
+            <div className="bento-inspector-title-row">
+              <h2 className="ds-t-card">{t('month.eventsTitle', undefined, locale)}</h2>
+              <span className="bento-inspector-count ds-num">{upcomingCount}</span>
+            </div>
+            <DsChip active onClick={onNewEvent}>
+              <DsIcon name="plus" size={14} />
+              <span>{t('common.add', undefined, locale)}</span>
+            </DsChip>
           </div>
 
-          {dockRow}
-        </div>
-      </BottomDockPortal>
+          {!upcoming ? (
+            <p role="status" className="ds-t-meta">{t('common.loading', undefined, locale)}</p>
+          ) : !upcoming.ok ? (
+            <p role="alert" className="ds-field-error">{upcoming.error.message}</p>
+          ) : !upcoming.value.length ? (
+            <DsEmptyState compact icon="calendar" message={t('month.noEvents', undefined, locale)} />
+          ) : (
+            <>
+              <ul className="bento-upcoming-list">
+                {upcoming.value.slice(0, visible).map(event => (
+                  <li key={event.id}>
+                    <button
+                      type="button"
+                      className="month-upcoming-row"
+                      onClick={() => chooseDate(Temporal.PlainDate.from(event.date))}
+                    >
+                      <span className="data-dot" style={{ background: event.color }} />
+                      <span className="month-upcoming-line ds-t-body ds-num">
+                        {formatUpcomingEventLine(event, locale, timeFormat)}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {upcoming.value.length > visible && (
+                <DsButton variant="secondary" onClick={() => setVisible(n => n + 50)}>
+                  {t('common.showMore', undefined, locale)}
+                </DsButton>
+              )}
+            </>
+          )}
+        </section>
+      </DsInspectorSlot>
+
+      {!isDesktopLayout && (
+        <BottomDockPortal active={isActive}>
+          <div className="day-dock month-dock">
+            {/* Layer 1: Upcoming Events trigger bar + Shifts overlay inside the same layer slot */}
+            <div className="month-dock-layer1">
+              <UpcomingDrawerBar
+                showUpcomingBody={showUpcomingBody}
+                shiftsOpen={shiftsOpen}
+                upcomingCount={upcomingCount}
+                onBeginDrag={beginDrawerDrag}
+                onMoveDrag={moveDrawerDrag}
+                onEndDrag={endDrawerDrag}
+                onCancelDrag={cancelDrawerDrag}
+                onToggle={() => {
+                  if (consumeUpcomingSuppressedClick()) return
+                  snapDrawerTo(drawerDetent === 'collapsed' ? 'half' : 'collapsed', 0)
+                }}
+                onNewEvent={onNewEvent}
+              />
+
+              {shiftsOpen && (
+                <ShiftsOverlay
+                  templates={templates}
+                  tool={tool}
+                  paintError={paintError}
+                  onSelectTemplate={selectTemplate}
+                  onSelectEraser={selectEraser}
+                  onExit={exitShiftsOverlay}
+                  onOpenTemplateEditor={onTemplateEditorChange}
+                  onReorderTemplates={finalOrderIds => {
+                    void attempt(() => commands.reorderShiftTemplates(finalOrderIds)).then(res => {
+                      if (!res.ok) setPaintError(res.error.message)
+                    })
+                  }}
+                />
+              )}
+            </div>
+
+            {dockRow}
+          </div>
+        </BottomDockPortal>
+      )}
 
       {templateEditor && (
         <ShiftTemplateEditor

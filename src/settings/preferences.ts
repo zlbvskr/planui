@@ -29,8 +29,8 @@ export const TIME_FORMAT_CACHE_KEY = 'planui:ui.timeFormat.v1'
 export const CURRENCY_CACHE_KEY = 'planui:ui.currency.v1'
 
 export const THEME_BG_COLOR: Record<ResolvedTheme, string> = {
-  dark: '#000000',
-  light: '#F4F4F5',
+  dark: '#0F1114',
+  light: '#F2F1EE',
 }
 
 export const CURRENCY_META: Record<CurrencyCode, { code: CurrencyCode; symbol: string; label: string }> = {

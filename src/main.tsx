@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/onest'
+import '@fontsource-variable/literata'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthProvider'
 import { initAppServiceWorker } from './pwa/sw'

@@ -14,12 +14,15 @@
     "preview": "vite preview --host 0.0.0.0 --port 4173"
   },
   "dependencies": {
+    "@fontsource-variable/literata": "5.3.1",
     "@fontsource-variable/onest": "5.3.1",
     "@google/genai": "3.7.0",
+    "@gsap/react": "2.1.2",
     "@js-temporal/polyfill": "0.5.1",
     "dexie": "4.4.7",
     "dexie-react-hooks": "4.4.0",
     "firebase": "13.4.0",
+    "gsap": "3.15.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tsx": "4.23.15",

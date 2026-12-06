@@ -39,8 +39,8 @@ export default defineConfig(({ command }) => {
           scope: rootScope,
           display: 'standalone',
           orientation: 'portrait',
-          background_color: '#000000',
-          theme_color: '#000000',
+          background_color: '#0F1114',
+          theme_color: '#0F1114',
           icons: [
             { src: `${assetPrefix}icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
             { src: `${assetPrefix}icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
@@ -63,6 +63,7 @@ export default defineConfig(({ command }) => {
         output: {
           manualChunks(id) {
             if (id.includes('@js-temporal/polyfill')) return 'vendor-temporal'
+            if (id.includes('/node_modules/gsap') || id.includes('/node_modules/@gsap/')) return 'vendor-gsap'
             if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/')) return 'vendor-react'
             if (id.includes('/node_modules/dexie')) return 'vendor-dexie'
             if (id.includes('/node_modules/zod/')) return 'vendor-zod'

@@ -1,28 +1,29 @@
 @import "tailwindcss";
 
 @theme {
-  --color-canvas: #000000;
-  --color-surface: #0D0D10;
-  --color-raised: #141418;
-  --color-ink: #F2F2F5;
-  --color-muted: #9A9AA3;
-  --color-line: #18181D;
-  --radius-card: 16px;
+  --color-canvas: #0F1114;
+  --color-surface: #16191E;
+  --color-raised: #1E2229;
+  --color-ink: #ECEEF2;
+  --color-muted: #9CA3B0;
+  --color-line: #242932;
+  --radius-card: 14px;
+  --font-display: 'Literata Variable', Literata, Georgia, 'Times New Roman', serif;
   --font-sans: 'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
 :root {
   color-scheme: dark;
   font-family: var(--ds-font, var(--font-sans));
-  --color-canvas: var(--ds-bg, #000000);
-  --color-surface: var(--ds-card, #0D0D10);
-  --color-raised: var(--ds-elevated, #141418);
-  --color-ink: var(--ds-text, #F2F2F5);
-  --color-muted: var(--ds-meta, #9A9AA3);
-  --color-line: var(--ds-line, rgba(255, 255, 255, 0.08));
+  --color-canvas: var(--ds-bg, #0F1114);
+  --color-surface: var(--ds-card, #16191E);
+  --color-raised: var(--ds-elevated, #1E2229);
+  --color-ink: var(--ds-text, #ECEEF2);
+  --color-muted: var(--ds-meta, #9CA3B0);
+  --color-line: var(--ds-line, rgba(232, 235, 240, 0.08));
   --time-gutter: 3.75rem;
-  color: var(--ds-text, #F2F2F5);
-  background: var(--ds-bg, #000000);
+  color: var(--ds-text, #ECEEF2);
+  background: var(--ds-bg, #0F1114);
 
   /* Unified horizontal column inset + FAB anchor */
   --page-px: 20px;

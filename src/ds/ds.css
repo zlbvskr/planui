@@ -1,20 +1,23 @@
-/* Design System v3 — OLED black & mirrored light, unified geometry */
+/* Design System v4 — Archival Folio: Evening Slate (dark) & Cotton Alabaster (light) */
 
 :root {
-  --bg-canvas: #000000;
-  --bg-surface: #0D0D10;
-  --bg-surface-elevated: #141418;
-  --bg-surface-recessed: #070709;
-  --bg-subtle: #18181D;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text-primary: #F2F2F5;
-  --text-secondary: #9A9AA3;
-  --text-muted: #878792;
-  --text-dim: #5E5E68;
-  --accent-solid-bg: #F2F2F5;
-  --accent-solid-fg: #000000;
+  --bg-canvas: #0F1114;
+  --bg-surface: #16191E;
+  --bg-surface-elevated: #1E2229;
+  --bg-surface-recessed: #0B0D10;
+  --bg-subtle: #242932;
+  --border-subtle: rgba(232, 235, 240, 0.08);
+  --border-strong: rgba(232, 235, 240, 0.17);
+  --text-primary: #ECEEF2;
+  --text-secondary: #9CA3B0;
+  --text-muted: #858D9B;
+  --text-dim: #636B78;
+  --accent-solid-bg: #D8E2EC;
+  --accent-solid-fg: #11161C;
+  --accent-ink: #9AB7D0;
+  --accent-wash: rgba(154, 183, 208, 0.12);
 
+  --ds-font-display: 'Literata Variable', Literata, Georgia, 'Times New Roman', serif;
   --ds-font: 'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --ds-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
 
@@ -31,101 +34,122 @@
 
   --ds-line: var(--border-subtle);
   --ds-line-strong: var(--border-strong);
-  --ds-border-selected: rgba(242, 242, 245, 0.28);
-  --ds-field-focus-border: rgba(242, 242, 245, 0.34);
+  --ds-border-selected: rgba(216, 226, 236, 0.34);
+  --ds-field-focus-border: rgba(139, 176, 205, 0.58);
 
   --ds-text: var(--text-primary);
   --ds-meta: var(--text-secondary);
   --ds-tertiary: var(--text-muted);
   --ds-placeholder: var(--text-muted);
 
-  --ds-disabled-bg: rgba(255, 255, 255, 0.08);
-  --ds-disabled-text: rgba(242, 242, 245, 0.42);
-  --ds-focus-ring: rgba(242, 242, 245, 0.56);
+  --ds-disabled-bg: rgba(232, 235, 240, 0.08);
+  --ds-disabled-text: rgba(236, 238, 242, 0.44);
+  --ds-focus-ring: #8BB0CD;
 
-  --ds-danger: #F87171;
-  --ds-warning: #F59E0B;
-  --ds-complete: #22C55E;
-  --ds-memory: #8B7CF6;
-  --ds-on-danger: #000000;
-  --ds-on-swatch: #0D0D10;
+  --ds-danger: #E06C65;
+  --ds-warning: #E0A44A;
+  --ds-complete: #5BB87B;
+  --ds-memory: #8D9BE8;
+  --ds-on-danger: #0F1114;
+  --ds-on-swatch: #11161C;
 
-  --ds-backdrop: rgba(0, 0, 0, 0.70);
-  --ds-drawer-backdrop: rgba(0, 0, 0, 0.58);
-  --ds-scrim: #000000;
-  --ds-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
-  --ds-shadow-toast: 0 10px 24px rgba(0, 0, 0, 0.60);
+  --ds-backdrop: rgba(8, 10, 14, 0.68);
+  --ds-drawer-backdrop: rgba(8, 10, 14, 0.54);
+  --ds-scrim: #080A0E;
+  --ds-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --ds-shadow-surface: none;
+  --ds-shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --ds-shadow-toast: 0 12px 28px rgba(0, 0, 0, 0.52);
   --ds-shadow-stack: -8px 0 24px rgba(0, 0, 0, 0.50);
-  --ds-shadow-drag: 0 12px 28px rgba(0, 0, 0, 0.65);
-  --ds-shadow-drag-settle: 0 4px 12px rgba(0, 0, 0, 0.30);
+  --ds-shadow-drag: 0 14px 32px rgba(0, 0, 0, 0.60);
+  --ds-shadow-drag-settle: 0 4px 14px rgba(0, 0, 0, 0.32);
   --ds-hover: var(--bg-subtle);
-  --ds-press-overlay: rgba(255, 255, 255, 0.08);
-  --ds-rail: rgba(255, 255, 255, 0.10);
-  --ds-selection: #2C2C36;
-  --ds-drag-target-bg: rgba(242, 242, 245, 0.12);
-  --ds-unassessed-fill: #0D0D10;
-  --ds-unassessed-stroke: #2A2A32;
-  --ds-switch-off: #27272E;
+  --ds-press-overlay: rgba(232, 235, 240, 0.07);
+  --ds-rail: rgba(232, 235, 240, 0.11);
+  --ds-selection: #2C3947;
+  --ds-drag-target-bg: rgba(154, 183, 208, 0.14);
+  --ds-unassessed-fill: #16191E;
+  --ds-unassessed-stroke: #2E3440;
+  --ds-switch-off: #2D333E;
   --ds-switch-on: var(--accent-solid-bg);
-  --ds-switch-thumb-off: #D4D4DC;
+  --ds-switch-thumb-off: #D6DBE2;
   --ds-switch-thumb-on: var(--accent-solid-fg);
 
-  /* Radii: xs 6, sm 8, md 12, card 16, xl 20, sheet 24, chip 9999 */
-  --ds-r-xs: 6px;
+  /* Layered Radii: xs 5, sm 8, md 10, card 14, xl 18, sheet 22, chip 9999 */
+  --ds-r-xs: 5px;
   --ds-r-sm: 8px;
-  --ds-r-md: 12px;
+  --ds-r-md: 10px;
   --ds-r-chip: 9999px;
-  --ds-r-field: 12px;
-  --ds-r-control: 12px;
-  --ds-r-card: 16px;
-  --ds-r-xl: 20px;
-  --ds-r-sheet: 24px;
+  --ds-r-field: 10px;
+  --ds-r-control: 10px;
+  --ds-r-card: 14px;
+  --ds-r-xl: 18px;
+  --ds-r-sheet: 22px;
   --ds-r-circle: 9999px;
 
-  /* Spacing scale */
+  /* Spacing scale (4px base unit) */
+  --ds-s-0: 4px;
   --ds-s-1: 8px;
+  --ds-s-1-5: 12px;
   --ds-s-2: 16px;
+  --ds-s-2-5: 20px;
   --ds-s-3: 24px;
   --ds-s-4: 32px;
 
-  --ds-score-gradient: linear-gradient(90deg, #F87171 0%, #F59E0B 50%, #22C55E 100%);
-  --motion-sheet-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-sheet-open: 220ms;
-  --motion-sheet-close: 190ms;
-  --motion-small-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-small-open: 180ms;
-  --motion-small-close: 160ms;
-  --motion-pop-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-nav-pop: 180ms;
-  --motion-press: 80ms;
-  --motion-press-release: 150ms;
-  --motion-tab-fade: 140ms;
-  --motion-check-pop: 140ms;
-  --motion-row: 200ms;
-  --motion-row-slide: 200ms;
-  --motion-progress: 320ms;
-  --motion-score-color: 240ms;
-  --motion-month-open: 220ms;
-  --motion-month-close: 190ms;
+  --ds-score-gradient: linear-gradient(90deg, #E06C65 0%, #E0A44A 50%, #5BB87B 100%);
+
+  /* Motion Tokens — strong deceleration curves & strict frequency budgets */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-instant: 90ms;
+  --dur-fast: 150ms;
+  --dur-ui: 180ms;
+  --dur-sheet-open: 300ms;
+  --dur-sheet-close: 250ms;
+  --dur-toast: 280ms;
+  --dur-setpiece: 480ms;
+  --dur-reduced: 120ms;
+
+  --motion-sheet-ease: var(--ease-drawer);
+  --motion-sheet-open: var(--dur-sheet-open);
+  --motion-sheet-close: var(--dur-sheet-close);
+  --motion-small-ease: var(--ease-out);
+  --motion-small-open: var(--dur-ui);
+  --motion-small-close: var(--dur-fast);
+  --motion-pop-ease: var(--ease-out);
+  --motion-nav-pop: 160ms;
+  --motion-press: var(--dur-instant);
+  --motion-press-release: var(--dur-fast);
+  --motion-tab-fade: 150ms;
+  --motion-check-pop: 160ms;
+  --motion-row: 190ms;
+  --motion-row-slide: 190ms;
+  --motion-progress: 450ms;
+  --motion-score-color: 260ms;
+  --motion-month-open: 280ms;
+  --motion-month-close: 240ms;
   --motion-day-pulse: 160ms;
-  --motion-reduced-fade: 120ms;
+  --motion-reduced-fade: var(--dur-reduced);
 }
 
-/* Mirrored Light Theme */
+/* Cotton Alabaster Light Theme */
 :root[data-theme='light'] {
-  --bg-canvas: #F4F4F5;
-  --bg-surface: #FFFFFF;
-  --bg-surface-elevated: #FAFAFB;
-  --bg-surface-recessed: #EBEBEF;
-  --bg-subtle: #EFEFF1;
-  --border-subtle: rgba(17, 17, 19, 0.08);
-  --border-strong: rgba(17, 17, 19, 0.16);
-  --text-primary: #111113;
-  --text-secondary: #5A5A63;
-  --text-muted: #666670;
-  --text-dim: #767680;
-  --accent-solid-bg: #111113;
-  --accent-solid-fg: #FFFFFF;
+  --bg-canvas: #F2F1EE;
+  --bg-surface: #FAF9F7;
+  --bg-surface-elevated: #FFFFFF;
+  --bg-surface-recessed: #EAE8E3;
+  --bg-subtle: #E6E4DE;
+  --border-subtle: rgba(24, 26, 31, 0.09);
+  --border-strong: rgba(24, 26, 31, 0.18);
+  --text-primary: #181A1F;
+  --text-secondary: #4F545E;
+  --text-muted: #5C626E;
+  --text-dim: #737985;
+  --accent-solid-bg: #1F303D;
+  --accent-solid-fg: #FAF9F7;
+  --accent-ink: #1F303D;
+  --accent-wash: rgba(31, 48, 61, 0.08);
 
   --ds-bg: var(--bg-canvas);
   --ds-surface-0: var(--bg-surface-recessed);
@@ -140,55 +164,66 @@
 
   --ds-line: var(--border-subtle);
   --ds-line-strong: var(--border-strong);
-  --ds-border-selected: rgba(17, 17, 19, 0.28);
-  --ds-field-focus-border: rgba(17, 17, 19, 0.34);
+  --ds-border-selected: rgba(31, 48, 61, 0.34);
+  --ds-field-focus-border: rgba(45, 79, 104, 0.55);
 
   --ds-text: var(--text-primary);
   --ds-meta: var(--text-secondary);
   --ds-tertiary: var(--text-muted);
   --ds-placeholder: var(--text-muted);
 
-  --ds-disabled-bg: rgba(17, 17, 19, 0.06);
-  --ds-disabled-text: rgba(17, 17, 19, 0.42);
-  --ds-focus-ring: rgba(17, 17, 19, 0.45);
+  --ds-disabled-bg: rgba(24, 26, 31, 0.06);
+  --ds-disabled-text: rgba(24, 26, 31, 0.42);
+  --ds-focus-ring: #2D4F68;
 
-  --ds-danger: #B91C1C;
-  --ds-warning: #B45309;
-  --ds-complete: #15803D;
-  --ds-memory: #5B46E5;
-  --ds-on-danger: #FFFFFF;
-  --ds-on-swatch: #111113;
+  --ds-danger: #A82828;
+  --ds-warning: #945808;
+  --ds-complete: #1E6E42;
+  --ds-memory: #3D4FA3;
+  --ds-on-danger: #FAF9F7;
+  --ds-on-swatch: #181A1F;
 
-  --ds-backdrop: rgba(17, 17, 19, 0.38);
-  --ds-drawer-backdrop: rgba(17, 17, 19, 0.30);
-  --ds-scrim: #111113;
-  --ds-shadow-lg: 0 12px 32px rgba(17, 17, 19, 0.14);
-  --ds-shadow-toast: 0 10px 26px rgba(17, 17, 19, 0.16);
-  --ds-shadow-stack: -8px 0 24px rgba(17, 17, 19, 0.14);
-  --ds-shadow-drag: 0 14px 32px rgba(17, 17, 19, 0.18);
-  --ds-shadow-drag-settle: 0 4px 12px rgba(17, 17, 19, 0.10);
+  --ds-backdrop: rgba(24, 26, 31, 0.36);
+  --ds-drawer-backdrop: rgba(24, 26, 31, 0.28);
+  --ds-scrim: #181A1F;
+  --ds-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --ds-shadow-surface: 0 1px 2px rgba(24, 26, 31, 0.04), 0 4px 16px -6px rgba(24, 26, 31, 0.06);
+  --ds-shadow-lg: 0 18px 40px -8px rgba(24, 26, 31, 0.16), 0 2px 6px rgba(24, 26, 31, 0.06);
+  --ds-shadow-toast: 0 12px 28px -6px rgba(24, 26, 31, 0.18);
+  --ds-shadow-stack: -8px 0 24px rgba(24, 26, 31, 0.14);
+  --ds-shadow-drag: 0 14px 32px rgba(24, 26, 31, 0.18);
+  --ds-shadow-drag-settle: 0 4px 12px rgba(24, 26, 31, 0.10);
   --ds-hover: var(--bg-subtle);
-  --ds-press-overlay: rgba(17, 17, 19, 0.06);
-  --ds-rail: rgba(17, 17, 19, 0.10);
-  --ds-selection: #DDDDE6;
-  --ds-drag-target-bg: rgba(17, 17, 19, 0.08);
-  --ds-unassessed-fill: #EFEFF1;
-  --ds-unassessed-stroke: #C8C8D2;
-  --ds-switch-off: #D2D2DC;
+  --ds-press-overlay: rgba(24, 26, 31, 0.06);
+  --ds-rail: rgba(24, 26, 31, 0.10);
+  --ds-selection: #D3DFE9;
+  --ds-drag-target-bg: rgba(31, 48, 61, 0.09);
+  --ds-unassessed-fill: #EFECE6;
+  --ds-unassessed-stroke: #C8C4BA;
+  --ds-switch-off: #CBC8C0;
   --ds-switch-on: var(--accent-solid-bg);
   --ds-switch-thumb-off: #FFFFFF;
   --ds-switch-thumb-on: var(--accent-solid-fg);
-  --ds-score-gradient: linear-gradient(90deg, #B91C1C 0%, #B45309 50%, #15803D 100%);
+  --ds-score-gradient: linear-gradient(90deg, #A82828 0%, #945808 50%, #1E6E42 100%);
 }
 
-/* Typography — strictly 4 sizes in rem with unitless 1.3 line-height */
+/* Typography — Literata Variable editorial display + Onest Variable structured UI */
 .ds-t-screen {
-  font-size: 2rem;
-  font-weight: 700;
+  font-family: var(--ds-font-display);
+  font-size: 1.95rem;
+  font-weight: 500;
   line-height: 1.15;
-  letter-spacing: -0.028em;
+  letter-spacing: -0.025em;
+  font-optical-sizing: auto;
   color: var(--ds-text);
   text-wrap: balance;
+}
+
+.ds-t-editorial {
+  font-family: var(--ds-font-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-optical-sizing: auto;
 }
 
 .ds-t-card {

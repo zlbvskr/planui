@@ -391,14 +391,6 @@
   flex-shrink: 0;
 }
 
-.balance-wheel-avg-in {
-  animation: ds-fade-in var(--motion-small-open) var(--motion-small-ease) both;
-}
-
-.balance-wheel-avg-out {
-  animation: ds-fade-out var(--motion-small-open) var(--motion-small-ease) both;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .balance-sphere-item[data-entering='true'] {
     animation-name: ds-fade-in;

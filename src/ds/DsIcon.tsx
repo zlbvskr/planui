@@ -1,3 +1,6 @@
+import { useRef } from 'react'
+import { gsap, useGSAP, GSAP_EASE, isReducedMotion } from './gsap'
+
 /* Minimal affordance-only SVG icons */
 const DS_ICON_PATHS = {
   gear: (
@@ -235,8 +238,55 @@ export function DsIcon({ name, size = 20 }: { name: DsIconName; size?: number })
 }
 
 export function DsCheckCircle({ checked, iconSize = 16 }: { checked: boolean; iconSize?: number }) {
+  const scopeRef = useRef<HTMLSpanElement>(null)
+  const pathRef = useRef<SVGPathElement>(null)
+  const prevCheckedRef = useRef(checked)
+
+  useGSAP(
+    () => {
+      const scope = scopeRef.current
+      const path = pathRef.current
+      if (!scope || !path) return
+
+      const prev = prevCheckedRef.current
+      prevCheckedRef.current = checked
+
+      // Never animate on initial mount or identical Dexie live-query re-renders
+      if (prev === checked || isReducedMotion()) {
+        gsap.set(path, { strokeDashoffset: checked ? 0 : 1 })
+        gsap.set(scope, { scale: 1 })
+        return
+      }
+
+      if (checked) {
+        const tl = gsap.timeline({ overwrite: 'auto' })
+        tl.fromTo(
+          scope,
+          { scale: 1 },
+          { scale: 1.12, duration: 0.11, ease: GSAP_EASE.out },
+          0,
+        )
+          .to(scope, { scale: 1, duration: 0.15, ease: GSAP_EASE.settle }, 0.11)
+          .fromTo(
+            path,
+            { strokeDashoffset: 1 },
+            { strokeDashoffset: 0, duration: 0.22, ease: GSAP_EASE.out },
+            0.03,
+          )
+      } else {
+        gsap.to(path, {
+          strokeDashoffset: 1,
+          duration: 0.14,
+          ease: GSAP_EASE.settle,
+          overwrite: 'auto',
+        })
+      }
+    },
+    { dependencies: [checked], scope: scopeRef },
+  )
+
   return (
-    <span className="ds-check-circle" data-checked={checked ? 'true' : undefined} aria-hidden="true">
+    <span ref={scopeRef} className="ds-check-circle" data-checked={checked ? 'true' : undefined} aria-hidden="true">
       <svg
         className="ds-icon"
         width={iconSize}
@@ -251,7 +301,7 @@ export function DsCheckCircle({ checked, iconSize = 16 }: { checked: boolean; ic
         aria-hidden="true"
         focusable="false"
       >
-        <path className="ds-check-path" pathLength={1} d="m5 12 5 5L19 7" />
+        <path ref={pathRef} className="ds-check-path" pathLength={1} d="m5 12 5 5L19 7" />
       </svg>
     </span>
   )

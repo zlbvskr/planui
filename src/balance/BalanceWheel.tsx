@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef } from 'react'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
 import {
   averageBalanceScore,
@@ -7,17 +7,13 @@ import {
   ringSectorPath,
   scoreRadius,
 } from '../domain/balance'
-import { MOTION, prefersReducedMotion } from '../ds/motion'
+
+type WheelSectorLayout = ReturnType<typeof buildWheelSectors>[number]
+import { gsap, useGSAP, GSAP_EASE, isReducedMotion } from '../ds/gsap'
 import {
-  easeSheetCurve,
-  evaluateSectorIntroProgress,
   hasWheelIntroPlayed,
   interpolateHexColor,
-  interpolateNumber,
   markWheelIntroPlayed,
-  WHEEL_INTRO_DURATION_MS,
-  WHEEL_SECTOR_STAGGER_MS,
-  WHEEL_UPDATE_DURATION_MS,
 } from './wheelAnimation'
 import { formatNumber, t, useLocale } from '../i18n'
 
@@ -74,173 +70,173 @@ export function BalanceWheel({
     [sectors],
   )
 
-  const [renderedVisuals, setRenderedVisuals] = useState<Record<string, SectorVisual>>(() => {
-    if (!hasWheelIntroPlayed() && !prefersReducedMotion() && sectors.length > 0) {
-      const initial: Record<string, SectorVisual> = {}
-      for (const s of sectors) {
-        initial[s.sphere.id] = { radius: innerRadius, color: s.sphere.color }
-      }
-      return initial
-    }
-    return targetVisuals
-  })
-
-  const renderedRef = useRef<Record<string, SectorVisual>>(renderedVisuals)
-  renderedRef.current = renderedVisuals
-  const rafRef = useRef(0)
-  const didInitRef = useRef(false)
-
-  // Center average score crossfade
-  const [prevAverageLabel, setPrevAverageLabel] = useState<string | null>(null)
-  const [avgKey, setAvgKey] = useState(0)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const pathRefs = useRef(new Map<string, SVGPathElement>())
+  const renderedVisualsRef = useRef<Record<string, SectorVisual>>({})
+  const lastSignatureRef = useRef<string | null>(null)
+  const avgTextRef = useRef<SVGTextElement>(null)
   const lastAvgRef = useRef(averageLabel)
-  const avgTimerRef = useRef<number | null>(null)
 
-  useEffect(() => {
-    if (averageLabel === lastAvgRef.current) return
-    const prev = lastAvgRef.current
-    lastAvgRef.current = averageLabel
-    if (avgTimerRef.current !== null) {
-      window.clearTimeout(avgTimerRef.current)
-      avgTimerRef.current = null
-    }
-    if (prefersReducedMotion()) {
-      setPrevAverageLabel(null)
-      return
-    }
-    setPrevAverageLabel(prev)
-    setAvgKey(k => k + 1)
-    avgTimerRef.current = window.setTimeout(() => {
-      avgTimerRef.current = null
-      setPrevAverageLabel(null)
-    }, MOTION.small.openMs + 20)
-  }, [averageLabel])
+  const buildSectorPath = (sector: WheelSectorLayout, radius: number): string => {
+    if (radius <= innerRadius + 0.25) return ''
+    return sector.isFullCircle
+      ? fullRingPath(cx, cy, innerRadius, radius)
+      : ringSectorPath(cx, cy, innerRadius, radius, sector.startAngle, sector.endAngle)
+  }
 
-  useEffect(() => {
-    return () => {
-      if (avgTimerRef.current !== null) {
-        window.clearTimeout(avgTimerRef.current)
-        avgTimerRef.current = null
+  // Sector outward staggered intro (once per session, <=700ms) & rating update via direct SVG DOM mutation
+  useGSAP(
+    () => {
+      if (sectors.length === 0) return
+      if (lastSignatureRef.current === targetSignature) return
+
+      const isInitial = lastSignatureRef.current === null
+      lastSignatureRef.current = targetSignature
+      const reduced = isReducedMotion()
+
+      const applyImmediate = (sector: WheelSectorLayout, target: SectorVisual) => {
+        const path = pathRefs.current.get(sector.sphere.id)
+        renderedVisualsRef.current[sector.sphere.id] = target
+        if (!path) return
+        path.setAttribute('d', buildSectorPath(sector, target.radius))
+        path.setAttribute('fill', target.color)
+        gsap.set(path, { opacity: 1 })
       }
-    }
-  }, [])
 
-  // Sector outward staggered intro (once per session) & 300ms radius+color update animation
-  useEffect(() => {
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = 0
-    }
+      // Prune deleted spheres from visual snapshot
+      const activeIds = new Set(sectors.map(s => s.sphere.id))
+      for (const id of Object.keys(renderedVisualsRef.current)) {
+        if (!activeIds.has(id)) delete renderedVisualsRef.current[id]
+      }
 
-    if (sectors.length === 0) return
-
-    if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
-      didInitRef.current = true
-      markWheelIntroPlayed()
-      setRenderedVisuals(targetVisuals)
-      return
-    }
-
-    if (!didInitRef.current) {
-      didInitRef.current = true
-      if (!hasWheelIntroPlayed()) {
+      if (reduced) {
         markWheelIntroPlayed()
-        const start = performance.now()
-        const totalDuration =
-          (sectors.length - 1) * WHEEL_SECTOR_STAGGER_MS + WHEEL_INTRO_DURATION_MS
+        for (const sector of sectors) {
+          applyImmediate(sector, targetVisuals[sector.sphere.id]!)
+        }
+        if (avgTextRef.current) {
+          gsap.set(avgTextRef.current, { opacity: 1, scale: 1 })
+        }
+        return
+      }
 
-        const tickIntro = (now: number) => {
-          const elapsed = now - start
-          const next: Record<string, SectorVisual> = {}
-          for (let i = 0; i < sectors.length; i++) {
-            const s = sectors[i]!
-            const target = targetVisuals[s.sphere.id]!
-            const p = evaluateSectorIntroProgress(
-              elapsed,
-              i,
-              WHEEL_SECTOR_STAGGER_MS,
-              WHEEL_INTRO_DURATION_MS,
-            )
-            next[s.sphere.id] = {
-              radius: interpolateNumber(innerRadius, target.radius, p),
-              color: target.color,
+      if (isInitial) {
+        if (!hasWheelIntroPlayed()) {
+          markWheelIntroPlayed()
+          const stagger = Math.min(0.032, 0.22 / Math.max(1, sectors.length))
+          sectors.forEach((sector, i) => {
+            const target = targetVisuals[sector.sphere.id]!
+            const path = pathRefs.current.get(sector.sphere.id)
+            if (!path || target.radius <= innerRadius + 0.25) {
+              applyImmediate(sector, target)
+              return
             }
+            path.setAttribute('d', '')
+            path.setAttribute('fill', target.color)
+            renderedVisualsRef.current[sector.sphere.id] = { radius: innerRadius, color: target.color }
+
+            const proxy = { r: innerRadius }
+            gsap.to(proxy, {
+              r: target.radius,
+              duration: 0.38,
+              delay: i * stagger,
+              ease: GSAP_EASE.out,
+              overwrite: 'auto',
+              onUpdate: () => {
+                path.setAttribute('d', buildSectorPath(sector, proxy.r))
+                renderedVisualsRef.current[sector.sphere.id] = { radius: proxy.r, color: target.color }
+              },
+              onComplete: () => {
+                path.setAttribute('d', buildSectorPath(sector, target.radius))
+                renderedVisualsRef.current[sector.sphere.id] = target
+              },
+            })
+            gsap.fromTo(
+              path,
+              { opacity: 0 },
+              { opacity: 1, duration: 0.26, delay: i * stagger, ease: GSAP_EASE.out, overwrite: false },
+            )
+          })
+
+          if (avgTextRef.current) {
+            gsap.fromTo(
+              avgTextRef.current,
+              { opacity: 0, scale: 0.9, svgOrigin: `${cx} ${cy}` },
+              { opacity: 1, scale: 1, duration: 0.38, ease: GSAP_EASE.out, overwrite: 'auto' },
+            )
           }
-          setRenderedVisuals(next)
-          if (elapsed < totalDuration) {
-            rafRef.current = requestAnimationFrame(tickIntro)
-          } else {
-            rafRef.current = 0
-            setRenderedVisuals(targetVisuals)
-          }
+          return
         }
 
-        rafRef.current = requestAnimationFrame(tickIntro)
-        return () => {
-          if (rafRef.current) {
-            cancelAnimationFrame(rafRef.current)
-            rafRef.current = 0
-          }
+        for (const sector of sectors) {
+          applyImmediate(sector, targetVisuals[sector.sphere.id]!)
         }
+        return
       }
-      setRenderedVisuals(targetVisuals)
-      return
-    }
 
-    // Subsequent update: smoothly interpolate changed sectors' radius and color over 300ms
-    const fromSnapshot: Record<string, SectorVisual> = {}
-    let hasDelta = false
-    for (const s of sectors) {
-      const target = targetVisuals[s.sphere.id]!
-      const prev = renderedRef.current[s.sphere.id] ?? {
-        radius: innerRadius,
-        color: target.color,
-      }
-      fromSnapshot[s.sphere.id] = prev
-      if (Math.abs(prev.radius - target.radius) > 0.25 || prev.color !== target.color) {
-        hasDelta = true
-      }
-    }
-
-    if (!hasDelta) {
-      setRenderedVisuals(targetVisuals)
-      return
-    }
-
-    const start = performance.now()
-    const tickUpdate = (now: number) => {
-      const rawT = Math.min(1, Math.max(0, (now - start) / WHEEL_UPDATE_DURATION_MS))
-      const eased = easeSheetCurve(rawT)
-      const next: Record<string, SectorVisual> = {}
-      for (const s of sectors) {
-        const from = fromSnapshot[s.sphere.id]!
-        const target = targetVisuals[s.sphere.id]!
-        next[s.sphere.id] = {
-          radius: interpolateNumber(from.radius, target.radius, eased),
-          color: interpolateHexColor(from.color, target.color, eased),
+      // Subsequent rating or color change: smoothly interpolate changed sectors over 320ms
+      for (const sector of sectors) {
+        const target = targetVisuals[sector.sphere.id]!
+        const prev = renderedVisualsRef.current[sector.sphere.id] ?? {
+          radius: innerRadius,
+          color: target.color,
         }
-      }
-      setRenderedVisuals(next)
-      if (rawT < 1) {
-        rafRef.current = requestAnimationFrame(tickUpdate)
-      } else {
-        rafRef.current = 0
-        setRenderedVisuals(targetVisuals)
-      }
-    }
+        const path = pathRefs.current.get(sector.sphere.id)
+        if (!path) {
+          renderedVisualsRef.current[sector.sphere.id] = target
+          continue
+        }
+        if (Math.abs(prev.radius - target.radius) <= 0.25 && prev.color === target.color) {
+          applyImmediate(sector, target)
+          continue
+        }
 
-    rafRef.current = requestAnimationFrame(tickUpdate)
-    return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current)
-        rafRef.current = 0
+        gsap.set(path, { opacity: 1 })
+        const proxy = { p: 0 }
+        gsap.to(proxy, {
+          p: 1,
+          duration: 0.32,
+          ease: GSAP_EASE.out,
+          overwrite: 'auto',
+          onUpdate: () => {
+            const radius = prev.radius + (target.radius - prev.radius) * proxy.p
+            const color = interpolateHexColor(prev.color, target.color, proxy.p)
+            path.setAttribute('d', buildSectorPath(sector, radius))
+            path.setAttribute('fill', color)
+            renderedVisualsRef.current[sector.sphere.id] = { radius, color }
+          },
+          onComplete: () => {
+            path.setAttribute('d', buildSectorPath(sector, target.radius))
+            path.setAttribute('fill', target.color)
+            renderedVisualsRef.current[sector.sphere.id] = target
+          },
+        })
       }
-    }
-  }, [targetSignature])
+    },
+    { dependencies: [targetSignature], scope: svgRef },
+  )
+
+  // Center average pulse only when average readout changes
+  useGSAP(
+    () => {
+      const el = avgTextRef.current
+      if (lastAvgRef.current === averageLabel) return
+      lastAvgRef.current = averageLabel
+      if (!el || isReducedMotion()) return
+
+      gsap.fromTo(
+        el,
+        { opacity: 0.45, scale: 0.92, svgOrigin: `${cx} ${cy}` },
+        { opacity: 1, scale: 1, duration: 0.24, ease: GSAP_EASE.out, overwrite: 'auto' },
+      )
+    },
+    { dependencies: [averageLabel], scope: svgRef },
+  )
 
   return (
     <div className="balance-wheel-wrap">
       <svg
+        ref={svgRef}
         className="balance-wheel-svg"
         viewBox="0 0 340 340"
         role="img"
@@ -300,15 +296,6 @@ export function BalanceWheel({
           const label = `${sector.index}. ${sector.sphere.name}, ${
             sector.score !== null ? t('balance.scoreOutOfTen', { score: sector.score }) : t('balance.unassessed')
           }`
-          const visual = renderedVisuals[sector.sphere.id] ?? targetVisuals[sector.sphere.id]
-          const currentRadius = visual ? visual.radius : innerRadius
-          const currentColor = visual ? visual.color : sector.sphere.color
-          const animatedPath =
-            currentRadius > innerRadius + 0.25
-              ? sector.isFullCircle
-                ? fullRingPath(cx, cy, innerRadius, currentRadius)
-                : ringSectorPath(cx, cy, innerRadius, currentRadius, sector.startAngle, sector.endAngle)
-              : ''
 
           return (
             <g
@@ -341,16 +328,16 @@ export function BalanceWheel({
                 strokeWidth={isSelected ? 1.5 : 1}
               />
 
-              {/* Score-scaled colored sector (animated outward on first session mount & 300ms on score change) */}
-              {animatedPath && (
-                <path
-                  d={animatedPath}
-                  fill={currentColor}
-                  fillOpacity={0.92}
-                  stroke={isSelected ? 'var(--ds-text)' : 'var(--ds-bg)'}
-                  strokeWidth={isSelected ? 1.5 : 1.25}
-                />
-              )}
+              {/* Score-scaled colored sector (GSAP-driven radius + color) */}
+              <path
+                ref={node => {
+                  if (node) pathRefs.current.set(sector.sphere.id, node)
+                  else pathRefs.current.delete(sector.sphere.id)
+                }}
+                fillOpacity={0.92}
+                stroke={isSelected ? 'var(--ds-text)' : 'var(--ds-bg)'}
+                strokeWidth={isSelected ? 1.5 : 1.25}
+              />
 
               {/* Sphere number around the outer edge */}
               <text
@@ -389,26 +376,8 @@ export function BalanceWheel({
           strokeWidth={0.75}
           pointerEvents="none"
         />
-        {prevAverageLabel !== null && (
-          <text
-            key={`avg-out-${avgKey}`}
-            x={cx}
-            y={cy}
-            textAnchor="middle"
-            dominantBaseline="central"
-            fill="var(--ds-text)"
-            fontSize="20"
-            fontWeight="500"
-            style={{ fontFamily: 'var(--ds-font-display)' }}
-            className="ds-num ds-t-editorial balance-wheel-avg-out"
-            pointerEvents="none"
-            aria-hidden="true"
-          >
-            {prevAverageLabel}
-          </text>
-        )}
         <text
-          key={`avg-in-${avgKey}`}
+          ref={avgTextRef}
           x={cx}
           y={cy}
           textAnchor="middle"
@@ -417,7 +386,7 @@ export function BalanceWheel({
           fontSize="20"
           fontWeight="500"
           style={{ fontFamily: 'var(--ds-font-display)' }}
-          className={`ds-num ds-t-editorial ${prevAverageLabel !== null ? 'balance-wheel-avg-in' : ''}`.trim()}
+          className="ds-num ds-t-editorial"
           pointerEvents="none"
         >
           {averageLabel}

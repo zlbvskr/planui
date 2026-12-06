@@ -270,7 +270,7 @@ export function GoalsView({
                         }}
                         aria-label={t('goals.balanceScoreAria', { score: group.latestBalance.score })}
                       >
-                        <DsAnimatedNumber value={group.latestBalance.score} />
+                        <DsAnimatedNumber value={group.latestBalance.score} animateOnMount />
                       </span>
                     )}
                   </header>

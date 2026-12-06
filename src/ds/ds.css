@@ -570,31 +570,22 @@
   flex-shrink: 0;
   transition:
     background-color var(--motion-check-pop) var(--motion-small-ease),
-    border-color var(--motion-check-pop) var(--motion-small-ease),
-    transform var(--motion-check-pop) var(--motion-small-ease);
+    border-color var(--motion-check-pop) var(--motion-small-ease);
 }
 
 .ds-check-circle[data-checked='true'] {
   background: var(--ds-meta);
   border-color: var(--ds-meta);
   color: var(--ds-bg);
-  animation: ds-check-pop var(--motion-check-pop) var(--motion-small-ease);
 }
 
 .ds-check-path {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  transition: stroke-dashoffset var(--motion-small-open) var(--motion-small-ease);
 }
 
 .ds-check-circle[data-checked='true'] .ds-check-path {
   stroke-dashoffset: 0;
-}
-
-@keyframes ds-check-pop {
-  0% { transform: scale(1); }
-  55% { transform: scale(1.15); }
-  100% { transform: scale(1); }
 }
 
 .ds-row-hit {
@@ -663,7 +654,7 @@
   background: var(--ds-entity-color, var(--ds-meta));
   transform-origin: left center;
   transform: scaleX(var(--ds-progress, 0));
-  transition: transform var(--motion-progress) var(--motion-sheet-ease);
+  will-change: transform;
 }
 
 /* Fields — surface 2, 14px radius, 8px label->field, focus lightens border only */
@@ -2528,31 +2519,6 @@
   animation: ds-scrim-out var(--motion-sheet-open) var(--motion-sheet-ease) both;
 }
 
-/* Number crossfade without layout jump — even integer width, right-aligned */
-.ds-num-crossfade {
-  display: inline-grid;
-  align-items: center;
-  justify-items: end;
-  text-align: right;
-  flex-shrink: 0;
-}
-
-.ds-num-layer {
-  grid-area: 1 / 1;
-  width: 100%;
-  text-align: right;
-}
-
-.ds-num-in {
-  animation: ds-fade-in var(--motion-small-open) var(--motion-small-ease) both;
-}
-
-.ds-num-out {
-  pointer-events: none;
-  animation: ds-fade-out var(--motion-small-open) var(--motion-small-ease) both;
-}
-
-
 /* Filter menu reveal */
 .ds-filter-menu {
   transform-origin: bottom left;
@@ -2570,14 +2536,8 @@
 }
 
 @keyframes ds-row-enter {
-  from { grid-template-rows: 0fr; opacity: 0; }
-  to { grid-template-rows: 1fr; opacity: 1; }
-}
-
-@keyframes ds-nav-icon-pop {
-  0% { transform: scale(1); }
-  48% { transform: scale(1.12); }
-  100% { transform: scale(1); }
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes ds-stack-in-right {
@@ -2637,8 +2597,8 @@
 
 /* Unified instant pointerdown pressed feedback (cancelled on >8px move or scroll) */
 [data-press-kind='control'][data-pressed='true'] {
-  transition-duration: 0ms !important;
-  transform: scale(0.96);
+  transition: transform var(--motion-press) var(--ease-out);
+  transform: scale(0.97);
   background-image: linear-gradient(var(--ds-press-overlay), var(--ds-press-overlay));
 }
 
@@ -2689,11 +2649,11 @@
 @keyframes ds-undo-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 12px, 0);
+    transform: translate3d(0, 8px, 0) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

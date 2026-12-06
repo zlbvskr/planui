@@ -1,5 +1,6 @@
-import { forwardRef, useEffect, useState } from 'react'
+import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react'
+import { gsap, useGSAP, GSAP_EASE, isReducedMotion } from './gsap'
 import { haptic } from './haptic'
 import { prefersReducedMotion } from './motion'
 import { DsIcon, type DsIconName } from './DsIcon'
@@ -13,7 +14,7 @@ export function DsCard({
   return <div {...props} className={`ds-card ${flush ? 'ds-card-flush' : ''} ${className}`.trim()} />
 }
 
-/* Progress — 4px, entity color, never white; animates scaleX 400ms */
+/* Progress — 4px, entity color, never white; GSAP-driven scaleX fill */
 export function DsProgress({
   value,
   color,
@@ -24,21 +25,52 @@ export function DsProgress({
   label?: string
 }) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)))
-  const [armed, setArmed] = useState(() => prefersReducedMotion())
+  const ratio = clamped / 100
+  const fillRef = useRef<HTMLDivElement>(null)
+  const didMountRef = useRef(false)
+  const prevRatioRef = useRef(ratio)
 
-  useEffect(() => {
-    if (armed) return
-    let raf2 = 0
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        setArmed(true)
+  useGSAP(
+    () => {
+      const fill = fillRef.current
+      if (!fill) return
+
+      if (isReducedMotion()) {
+        didMountRef.current = true
+        prevRatioRef.current = ratio
+        gsap.set(fill, { scaleX: ratio })
+        return
+      }
+
+      if (!didMountRef.current) {
+        didMountRef.current = true
+        prevRatioRef.current = ratio
+        if (ratio > 0) {
+          gsap.fromTo(
+            fill,
+            { scaleX: 0 },
+            { scaleX: ratio, duration: 0.48, ease: GSAP_EASE.draw, overwrite: 'auto' },
+          )
+        } else {
+          gsap.set(fill, { scaleX: 0 })
+        }
+        return
+      }
+
+      if (Math.abs(prevRatioRef.current - ratio) < 1e-4) {
+        return
+      }
+
+      prevRatioRef.current = ratio
+      gsap.to(fill, {
+        scaleX: ratio,
+        duration: 0.42,
+        ease: GSAP_EASE.out,
+        overwrite: 'auto',
       })
-    })
-    return () => {
-      cancelAnimationFrame(raf1)
-      if (raf2) cancelAnimationFrame(raf2)
-    }
-  }, [armed])
+    },
+    { dependencies: [ratio] },
+  )
 
   return (
     <div
@@ -50,9 +82,9 @@ export function DsProgress({
       aria-label={label}
     >
       <div
+        ref={fillRef}
         className="ds-progress-fill"
         style={{
-          ['--ds-progress' as string]: armed ? String(clamped / 100) : '0',
           ['--ds-entity-color' as string]: color,
         }}
       />

@@ -1,9 +1,10 @@
-import type { CSSProperties, MutableRefObject } from 'react'
+import { useRef, type CSSProperties, type MutableRefObject } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { Event } from '../domain/types'
 import type { TimelineItem } from '../data/timeline'
 import { daySlashLabel, headerDateLabel } from '../calendar'
 import { DsCheckCircle } from '../ds/components'
+import { gsap, useGSAP, GSAP_EASE, isReducedMotion } from '../ds/gsap'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
 import type { TaskDrag } from '../drag/useTaskDrag'
 import { durationMinutes } from '../time/intervals'
@@ -91,6 +92,55 @@ export function TimelineDaySection({
     day.date === nowMarker.date && nowMarker.y >= 0 && nowMarker.y <= day.timeHeight
       ? nowMarker.y
       : null
+  const hasNow = dayNowY !== null
+  const nowRef = useRef<HTMLDivElement>(null)
+  const prevHasNowRef = useRef(false)
+  const prevNowLabelRef = useRef(nowMarker.label)
+
+  useGSAP(
+    () => {
+      if (!hasNow || !nowRef.current) {
+        prevHasNowRef.current = false
+        return
+      }
+      if (prevHasNowRef.current) return
+      prevHasNowRef.current = true
+      if (isReducedMotion()) {
+        gsap.set('.timeline-now-halo', { scale: 1, opacity: 0.22 })
+        return
+      }
+      gsap.fromTo(
+        '.timeline-now-line',
+        { scaleX: 0, transformOrigin: 'left center' },
+        { scaleX: 1, duration: 0.45, ease: GSAP_EASE.draw, overwrite: 'auto' },
+      )
+      gsap.fromTo(
+        '.timeline-now-badge',
+        { opacity: 0, scale: 0.92 },
+        { opacity: 1, scale: 1, duration: 0.24, ease: GSAP_EASE.out, overwrite: 'auto' },
+      )
+      gsap.fromTo(
+        '.timeline-now-halo',
+        { scale: 1, opacity: 0.42 },
+        { scale: 2.2, opacity: 0, duration: 0.65, ease: GSAP_EASE.out, overwrite: 'auto' },
+      )
+    },
+    { dependencies: [hasNow], scope: nowRef },
+  )
+
+  useGSAP(
+    () => {
+      if (!hasNow || !nowRef.current || prevNowLabelRef.current === nowMarker.label) return
+      prevNowLabelRef.current = nowMarker.label
+      if (isReducedMotion()) return
+      gsap.fromTo(
+        '.timeline-now-halo',
+        { scale: 1, opacity: 0.38 },
+        { scale: 2.15, opacity: 0, duration: 0.58, ease: GSAP_EASE.out, overwrite: 'auto' },
+      )
+    },
+    { dependencies: [hasNow, nowMarker.label], scope: nowRef },
+  )
 
   return (
     <section
@@ -329,7 +379,7 @@ export function TimelineDaySection({
 
         <div className="timeline-gutter-mask" aria-hidden="true" />
         {dayNowY !== null && (
-          <div className="timeline-now" data-testid="timeline-now" data-time-format={timeFormat} style={{ top: pct(dayNowY) }} aria-hidden="true">
+          <div ref={nowRef} className="timeline-now" data-testid="timeline-now" data-time-format={timeFormat} style={{ top: pct(dayNowY) }} aria-hidden="true">
             <div className="timeline-now-gutter">
               <span className="timeline-now-badge">{nowMarker.label}</span>
             </div>

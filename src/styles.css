@@ -197,14 +197,14 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
 .app-header-back-label { flex: 1; font-family: var(--ds-font-display); font-size: 1.125rem; font-weight: 500; line-height: 1.3; letter-spacing: -0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .app-header-month-name { display: inline-flex; align-items: center; flex-shrink: 0; }
 .app-header-year { display: inline-flex; align-items: center; flex: 1; min-width: 0; color: var(--ds-meta); font-weight: 400; font-size: 1.375rem; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.month-header-fade { display: flex; align-items: center; gap: 8px; min-height: 2.3125rem; animation: month-title-fade var(--motion-small-open) var(--motion-small-ease); }
-@keyframes month-title-fade { from { opacity: 0.15; } to { opacity: 1; } }
+.month-header-fade { display: flex; align-items: center; gap: 8px; min-height: 2.3125rem; animation: month-title-fade var(--motion-small-open) var(--ease-out); }
+@keyframes month-title-fade { from { opacity: 0.2; } to { opacity: 1; } }
 .header-date-jump { position: relative; width: 100%; min-height: 1.125rem; min-width: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--ds-meta); font-size: 0.8125rem; line-height: 1.3; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .header-date-jump::after { content: ""; position: absolute; inset: -0.8125rem 0; }
 .main-day { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .app-tab-stage { flex: 1; min-height: 0; min-width: 0; width: 100%; max-width: 100%; position: relative; overflow-y: auto; overflow-x: hidden; overflow-x: clip; overscroll-behavior-y: contain; }
-.tab-pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; overflow: clip; opacity: 1; visibility: visible; z-index: 1; transition: opacity var(--motion-tab-fade) var(--motion-small-ease), visibility 0s linear 0s; }
-.tab-pane-hidden { opacity: 0; visibility: hidden; pointer-events: none; z-index: 0; transition: opacity var(--motion-tab-fade) var(--motion-small-ease), visibility 0s linear var(--motion-tab-fade); }
+.tab-pane { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; overflow: clip; opacity: 1; visibility: visible; transform: none; z-index: 1; transition: opacity var(--motion-tab-fade) var(--ease-out), transform var(--motion-tab-fade) var(--ease-out), visibility 0s linear 0s; }
+.tab-pane-hidden { opacity: 0; visibility: hidden; transform: translate3d(0, 4px, 0); pointer-events: none; z-index: 0; transition: opacity var(--motion-tab-fade) var(--ease-out), transform var(--motion-tab-fade) var(--ease-out), visibility 0s linear var(--motion-tab-fade); }
 .strategy-segments { flex-shrink: 0; padding: 0 var(--page-pr) var(--ds-s-2) var(--page-pl); }
 .strategy-content { position: relative; flex: 1; min-height: 0; }
 .app-bottom-zone { flex: none; position: relative; z-index: 30; width: 100%; max-width: 100%; overflow-x: clip; background: var(--ds-dock); padding-bottom: env(safe-area-inset-bottom, 0px); }

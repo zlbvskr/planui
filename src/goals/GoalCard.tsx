@@ -152,7 +152,7 @@ export function GoalCard({
                       <span className="goal-card-value">{valueLabel ?? ''}</span>
                       {displayPercent !== null && (
                         <span className="goal-card-percent">
-                          <DsAnimatedNumber value={`${displayPercent}%`} />
+                          <DsAnimatedNumber value={`${displayPercent}%`} animateOnMount />
                         </span>
                       )}
                     </div>

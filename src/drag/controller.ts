@@ -2,8 +2,8 @@ import { Temporal } from '@js-temporal/polyfill'
 import { intervalHeight, coordinateToTime, TIME_GUTTER, PIXELS_PER_MINUTE } from '../time/timeline'
 import type { DayLayout } from '../time/timeline'
 import type { Interval } from '../time/intervals'
+import { gsap, GSAP_EASE, isReducedMotion } from '../ds/gsap'
 import { haptic } from '../ds/haptic'
-import { prefersReducedMotion } from '../ds/motion'
 import { formatNumericDate, t } from '../i18n'
 import { formatClockTime } from '../settings/preferences'
 import { dropInterval, dropLayout, edgeSpeed } from './geometry'
@@ -33,15 +33,12 @@ type Session = {
   lastTargetRect: { left: number; top: number; width: number; height: number } | null
 }
 
-const SETTLE_MS = 180
-
 export class DragController {
   private session: Session | null = null
   private frame = 0
   private last = 0
   private pending = false
   private disposed = false
-  private settleTimer: number | null = null
   private projection: { port: TimelinePort; scrollLeft: number } | null = null
   private ghost: HTMLDivElement
   private ghostText: HTMLSpanElement
@@ -88,10 +85,7 @@ export class DragController {
   }
 
   private clearSettleTimer() {
-    if (this.settleTimer !== null) {
-      window.clearTimeout(this.settleTimer)
-      this.settleTimer = null
-    }
+    gsap.killTweensOf([this.ghost, this.caption])
   }
 
   start(event: PointerEvent, source: DragSource) {
@@ -138,6 +132,21 @@ export class DragController {
     this.setPhase('armed')
     // Show lifted ghost immediately at pointer after 250ms long-press
     this.paint(this.session, port)
+    if (isReducedMotion()) {
+      gsap.set(this.ghost, { scale: 1.03, opacity: 0.96 })
+      gsap.set(this.caption, { opacity: 1 })
+    } else {
+      gsap.fromTo(
+        this.ghost,
+        { scale: 0.94, opacity: 0.72, transformOrigin: '50% 50%' },
+        { scale: 1.03, opacity: 0.96, duration: 0.15, ease: GSAP_EASE.out },
+      )
+      gsap.fromTo(
+        this.caption,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.14, ease: GSAP_EASE.out },
+      )
+    }
   }
 
   private second = (e: PointerEvent) => {
@@ -228,11 +237,19 @@ export class DragController {
     this.ghost.style.height = `${ghostHeight}px`
     this.ghost.style.width = `${ghostWidth}px`
     this.ghost.style.setProperty('--ghost-lines', String(Math.max(1, Math.trunc((ghostHeight - 4) / 16))))
-    this.ghost.style.transform = `translate3d(${s.x - b.layerLeft - 40}px,${s.y - b.layerTop - 24}px,0) scale(1.03)`
+    gsap.set(this.ghost, {
+      x: s.x - b.layerLeft - 40,
+      y: s.y - b.layerTop - 24,
+      force3D: true,
+    })
     this.ghost.dataset.valid = String(!!interval)
     const captionX = Math.max(b.left, Math.min(s.x - 80, b.right - 190)) - b.layerLeft
     const captionY = Math.max(b.top, s.y - 64) - b.layerTop
-    this.caption.style.transform = `translate3d(${captionX}px,${captionY}px,0)`
+    gsap.set(this.caption, {
+      x: captionX,
+      y: captionY,
+      force3D: true,
+    })
     if (interval) {
       const zdt = Temporal.Instant.from(interval.startInstant).toZonedDateTimeISO(port.zone)
       this.caption.textContent = `${formatNumericDate(zdt.toPlainDate())} · ${formatClockTime(zdt.hour, zdt.minute)}`
@@ -289,7 +306,8 @@ export class DragController {
   }
 
   private playSettleGhost(rect: { left: number; top: number; width: number; height: number }) {
-    if (prefersReducedMotion()) {
+    gsap.killTweensOf([this.ghost, this.caption])
+    if (isReducedMotion()) {
       this.hide()
       return
     }
@@ -297,15 +315,37 @@ export class DragController {
     this.targets.replaceChildren()
     this.ghost.hidden = false
     this.ghost.dataset.settling = 'true'
+    const curX = Number(gsap.getProperty(this.ghost, 'x')) || 0
+    const curY = Number(gsap.getProperty(this.ghost, 'y')) || 0
+    const startW = this.ghost.offsetWidth || rect.width
+    const startH = this.ghost.offsetHeight || rect.height
     this.ghost.style.width = `${rect.width}px`
     this.ghost.style.height = `${rect.height}px`
-    this.ghost.style.transform = `translate3d(${rect.left}px,${rect.top}px,0) scale(1)`
-    this.clearSettleTimer()
-    this.settleTimer = window.setTimeout(() => {
-      this.settleTimer = null
-      delete this.ghost.dataset.settling
-      if (!this.session) this.hide()
-    }, SETTLE_MS)
+    gsap.fromTo(
+      this.ghost,
+      {
+        x: curX,
+        y: curY,
+        scale: 1,
+        scaleX: (startW / Math.max(1, rect.width)) * 1.03,
+        scaleY: (startH / Math.max(1, rect.height)) * 1.03,
+        opacity: 0.96,
+        transformOrigin: '0 0',
+      },
+      {
+        x: rect.left,
+        y: rect.top,
+        scaleX: 1,
+        scaleY: 1,
+        opacity: 0,
+        duration: 0.22,
+        ease: GSAP_EASE.out,
+        onComplete: () => {
+          delete this.ghost.dataset.settling
+          if (!this.session) this.hide()
+        },
+      },
+    )
   }
 
   private up = (e: PointerEvent) => {
@@ -378,6 +418,8 @@ export class DragController {
   }
 
   private hide() {
+    gsap.killTweensOf([this.ghost, this.caption])
+    gsap.set([this.ghost, this.caption], { clearProps: 'transform,opacity,transformOrigin' })
     this.ghost.hidden = true
     delete this.ghost.dataset.settling
     this.caption.hidden = true

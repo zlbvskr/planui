@@ -1115,6 +1115,14 @@
 }
 
 @media (min-width: 900px) {
+  .proj-filter-bar .ds-chip-row-scroll {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-right: 0;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
+
   .proj-view-switch {
     display: flex;
     justify-content: flex-start;

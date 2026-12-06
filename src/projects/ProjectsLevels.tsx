@@ -102,7 +102,7 @@ function LifecycleFilterBar({
 }) {
   const locale = useLocale()
   return (
-    <DsChipScroll activeKey={filter} ariaLabel={t('projects.filterAria', undefined, locale)}>
+    <DsChipScroll className="proj-filter-bar" activeKey={filter} ariaLabel={t('projects.filterAria', undefined, locale)}>
       {LIFECYCLE_FILTER_OPTIONS.map(option => (
         <DsChip
           key={option.value}

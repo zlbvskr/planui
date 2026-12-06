@@ -505,7 +505,7 @@ export function GoalsTimeline({
                 className="goals-tick"
                 style={{ left: `${tick.left}px`, width: `${Math.max(1, tick.width)}px` }}
               >
-                {tick.label}
+                <span className="goals-tick-label">{tick.label}</span>
               </div>
             ))}
             {todayMarker.visible && (

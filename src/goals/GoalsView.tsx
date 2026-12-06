@@ -223,7 +223,7 @@ export function GoalsView({
                   </DsChip>
                 )}
               </div>
-              <DsChip active onClick={() => setEditor({})}>
+              <DsChip active action onClick={() => setEditor({})}>
                 <DsIcon name="plus" size={14} />
                 <span>{t('common.add', undefined, locale)}</span>
               </DsChip>
@@ -270,7 +270,7 @@ export function GoalsView({
                         }}
                         aria-label={t('goals.balanceScoreAria', { score: group.latestBalance.score })}
                       >
-                        <DsAnimatedNumber value={group.latestBalance.score} animateOnMount />
+                        <DsAnimatedNumber value={group.latestBalance.score} />
                       </span>
                     )}
                   </header>
@@ -404,10 +404,10 @@ export function GoalsView({
                       className="bento-inspector-milestone-btn"
                       onClick={() => setEditor({ goalId: view.goal.id })}
                     >
-                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span className="bento-inspector-milestone-title">
                         {view.goal.title}
                       </span>
-                      <span className="ds-t-meta ds-num">{view.goal.deadline}</span>
+                      <span className="ds-t-meta ds-num bento-inspector-milestone-meta">{view.goal.deadline}</span>
                     </button>
                   ))}
                 </div>

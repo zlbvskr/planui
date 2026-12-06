@@ -223,7 +223,7 @@ export function BalanceView({
                   </DsChip>
                 ))}
               </div>
-              <DsChip active onClick={() => setCreating(true)}>
+              <DsChip active action onClick={() => setCreating(true)}>
                 <DsIcon name="plus" size={14} />
                 <span>{t('common.add', undefined, locale)}</span>
               </DsChip>

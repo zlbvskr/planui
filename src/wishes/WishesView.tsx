@@ -458,7 +458,7 @@ export function WishesView({
                     </DsChip>
                   ))}
                 </div>
-                <DsChip active onClick={() => setCreateOpen(true)}>
+                <DsChip active action onClick={() => setCreateOpen(true)}>
                   <DsIcon name="plus" size={14} />
                   <span>{t('common.add', undefined, locale)}</span>
                 </DsChip>
@@ -631,10 +631,10 @@ export function WishesView({
                       className="bento-inspector-milestone-btn"
                       onClick={() => navigate(folder.id)}
                     >
-                      <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span className="bento-inspector-milestone-title">
                         {folder.title}
                       </span>
-                      <span className="ds-t-meta ds-num">{folderTotal(folder.id) || pluralWishes(data.wishes.filter(w => w.wishFolderId === folder.id && !w.purchasedAt).length, locale)}</span>
+                      <span className="ds-t-meta ds-num bento-inspector-milestone-meta">{folderTotal(folder.id) || pluralWishes(data.wishes.filter(w => w.wishFolderId === folder.id && !w.purchasedAt).length, locale)}</span>
                     </button>
                   ))}
                 </div>

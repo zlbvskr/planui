@@ -912,8 +912,8 @@ export function ProjectsView({
           <section className="proj-view" aria-label={t('nav.projects')}>
             {isDesktopLayout && (
               <div className="bento-inline-toolbar">
-                <span className="ds-t-meta">{activeProject ? activeProject.title : activeFolder ? t('nav.projects') : ''}</span>
-                <DsChip active onClick={() => setCreateOpen(true)}>
+                <span className="ds-t-meta">{activeProject ? activeProject.title : ''}</span>
+                <DsChip active action onClick={() => setCreateOpen(true)}>
                   <DsIcon name="plus" size={14} />
                   <span>{t('common.add')}</span>
                 </DsChip>
@@ -1065,37 +1065,41 @@ export function ProjectsView({
         <BottomDockPortal active={isActive}>
           <div className="day-dock">
             <div className="ds-filter-dock">
-              <div className="ds-filter-anchor" ref={filterAnchorRef}>
-                <DsChip
-                  active={filter !== 'active'}
-                  aria-haspopup="menu"
-                  aria-expanded={filterMenuOpen}
-                  onClick={() => setFilterMenuOpen(open => !open)}
-                >
-                  <span>{filterLabel}</span>
-                  <DsIcon name="chevronDown" size={14} />
-                </DsChip>
-                {filterMenuOpen && (
-                  <div className="ds-filter-menu" role="menu" aria-label={t('projects.filterAria')}>
-                    {LIFECYCLE_FILTER_OPTIONS.map(option => (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={filter === option.value}
-                        className="ds-filter-option"
-                        onClick={() => {
-                          setFilter(option.value)
-                          setFilterMenuOpen(false)
-                        }}
-                      >
-                        <span>{t(option.labelKey)} · {dockLifecycleCounts[option.value]}</span>
-                        {filter === option.value && <DsIcon name="check" size={16} />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              {!(effectiveLocation.kind === 'root' || (Boolean(activeFolder) && viewMode === 'list')) ? (
+                <div className="ds-filter-anchor" ref={filterAnchorRef}>
+                  <DsChip
+                    active={filter !== 'active'}
+                    aria-haspopup="menu"
+                    aria-expanded={filterMenuOpen}
+                    onClick={() => setFilterMenuOpen(open => !open)}
+                  >
+                    <span>{filterLabel}</span>
+                    <DsIcon name="chevronDown" size={14} />
+                  </DsChip>
+                  {filterMenuOpen && (
+                    <div className="ds-filter-menu" role="menu" aria-label={t('projects.filterAria')}>
+                      {LIFECYCLE_FILTER_OPTIONS.map(option => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={filter === option.value}
+                          className="ds-filter-option"
+                          onClick={() => {
+                            setFilter(option.value)
+                            setFilterMenuOpen(false)
+                          }}
+                        >
+                          <span>{t(option.labelKey)} · {dockLifecycleCounts[option.value]}</span>
+                          {filter === option.value && <DsIcon name="check" size={16} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <span />
+              )}
 
               <DsButton
                 variant="fab"

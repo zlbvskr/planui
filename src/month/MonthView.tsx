@@ -469,7 +469,7 @@ export function MonthView({
                 </DsChip>
               )}
             </div>
-            <DsChip active onClick={onNewEvent}>
+            <DsChip active action onClick={onNewEvent}>
               <DsIcon name="plus" size={15} />
               <span>{t('month.newEvent', undefined, locale)}</span>
             </DsChip>
@@ -563,7 +563,7 @@ export function MonthView({
               <h2 className="ds-t-card">{t('month.eventsTitle', undefined, locale)}</h2>
               <span className="bento-inspector-count ds-num">{upcomingCount}</span>
             </div>
-            <DsChip active onClick={onNewEvent}>
+            <DsChip active action onClick={onNewEvent}>
               <DsIcon name="plus" size={14} />
               <span>{t('common.add', undefined, locale)}</span>
             </DsChip>

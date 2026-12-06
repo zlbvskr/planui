@@ -264,7 +264,7 @@ export function ReadyPanel({
               {loading ? '…' : <DsAnimatedNumber value={available.length} />}
             </span>
           </div>
-          <DsChip active onClick={add} aria-label={t('ready.addTaskAria', undefined, locale)}>
+          <DsChip active action onClick={add} aria-label={t('ready.addTaskAria', undefined, locale)}>
             <DsIcon name="plus" size={14} />
             <span>{t('common.add', undefined, locale)}</span>
           </DsChip>

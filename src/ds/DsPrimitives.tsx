@@ -156,12 +156,13 @@ export const DsChip = forwardRef<
   HTMLButtonElement,
   ButtonHTMLAttributes<HTMLButtonElement> & {
     active?: boolean
+    action?: boolean
     accentColor?: string
     onClear?: () => void
     clearLabel?: string
   }
 >(function DsChip(
-  { active = false, accentColor: _accentColor, onClear, clearLabel, className = '', style, type = 'button', children, ...props },
+  { active = false, action = false, accentColor: _accentColor, onClear, clearLabel, className = '', style, type = 'button', children, ...props },
   ref,
 ) {
   const button = (
@@ -169,7 +170,8 @@ export const DsChip = forwardRef<
       ref={ref}
       {...props}
       type={type}
-      aria-pressed={active}
+      aria-pressed={action ? undefined : active}
+      data-action-chip={action ? 'true' : undefined}
       style={style}
       className={`ds-chip ${className}`.trim()}
     >

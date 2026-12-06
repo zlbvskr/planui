@@ -244,7 +244,8 @@ test('Mission Architect profile and atomic mission plan execution with $saveAs a
     assert.ok(profile.includes('Project lifecycle:'))
     assert.ok(profile.includes('Ready to thaw: Summit Phase'))
     assert.ok(profile.includes('Overdue follow-ups: 2026-12-01 Overdue ping'))
-    assert.ok(profile.includes('Bottlenecks: Check inventory'))
+    const bottlenecksLine = profile.split('\n').find(line => line.startsWith('Bottlenecks: ')) ?? ''
+    assert.ok(bottlenecksLine.includes('Check inventory (2)'))
     assert.equal(/energy/i.test(profile), false)
 
     await undoFn!()

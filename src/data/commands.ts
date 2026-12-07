@@ -1,0 +1,899 @@
+import Dexie from 'dexie'
+import type { PlannerDatabase } from './database'
+import { readDataset } from './repository'
+import { parseEntity, validateDataset } from '../domain/integrity'
+import { TimeZone, planningSettings } from '../domain/schemas'
+import { z } from 'zod'
+import type { Entities, Inputs, TableName } from '../domain/types'
+import { deviceTimeZone, durationMinutes, localDate, now, resolveLocal } from '../time/intervals'
+import type { DSTChoice, Interval } from '../time/intervals'
+import { Temporal } from '@js-temporal/polyfill'
+import type { DragSource } from '../drag/geometry'
+import { storageError, StorageError } from './errors'
+import { taskCreateInput, taskEditInput, intervalInput, containerName, checkGenericInput } from '../domain/command-inputs'
+import { getDefaultLifeAreas, defaultLifeAreaColor } from '../domain/life-areas'
+import { getDbClientId, getDbLifecycleState, getDbSessionEpoch, getDbSyncState, recordDbWrite, syncDbSessionEpoch, withDbWriteLock } from './coordination'
+import { getLocale, t, type Locale } from '../i18n'
+import { getPreferences, type UserPreferences } from '../settings/preferences'
+import { buildMissionGraph, getProjectLifecycle, newlyAvailableMissions, type MissionKind, type MissionRef } from '../domain/mission-graph'
+import { detachMissionLinks } from '../domain/mission-links'
+import { addSubtaskItem, removeSubtaskItem, toggleSubtaskItem } from '../domain/subtasks'
+import { computeProjectReorderUpdates } from '../projects/moveTree'
+import { sortWishes } from '../domain/wishes'
+
+export type EditableTable = Exclude<TableName, 'tasks' | 'taskPlacements' | 'balanceEntries' | 'settings' | 'shifts' | 'routineMarks'>
+type DetachedLinks = { table: TableName; id: string; previous: Record<string, unknown>; detached: Record<string, unknown> }
+export type RestoreRecordsInput = Partial<{ [K in TableName]: readonly Entities[K][] }> & { detachedLinks?: DetachedLinks[] }
+const protectedTables = new Set<TableName>(['tasks', 'taskPlacements', 'balanceEntries', 'settings', 'shifts', 'routineMarks'])
+export class PlannerCommands {
+  private knownEpoch: number
+  constructor(readonly db: PlannerDatabase) {
+    this.knownEpoch = getDbSessionEpoch(db)
+  }
+  get generation(): number { return this.knownEpoch }
+  syncGeneration(): number {
+    this.knownEpoch = syncDbSessionEpoch(this.db)
+    return this.knownEpoch
+  }
+  isGenerationStale(): boolean {
+    const state = getDbSyncState(this.db.name)
+    return state.epoch !== this.knownEpoch && state.lastRestoreClientId !== getDbClientId(this.db)
+  }
+  runAtomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.write(fn)
+  }
+  private async write<T>(fn: () => Promise<T>): Promise<T> {
+    if (Dexie.currentTransaction) return fn()
+    if (getDbLifecycleState(this.db).versionChange) {
+      throw new StorageError('unavailable', t('db.versionChangeError'))
+    }
+    const clientId = getDbClientId(this.db)
+    const epochBeforeLock = getDbSyncState(this.db.name).epoch
+    if (epochBeforeLock !== this.knownEpoch && getDbSyncState(this.db.name).lastRestoreClientId !== clientId) {
+      throw new StorageError('conflict', t('db.restoredOtherTabReload'))
+    }
+    try {
+      return await withDbWriteLock(this.db.name, async () => {
+        if (getDbLifecycleState(this.db).versionChange) {
+          throw new StorageError('unavailable', t('db.versionChangeError'))
+        }
+        const state = getDbSyncState(this.db.name)
+        if (state.epoch !== epochBeforeLock) {
+          throw new StorageError('conflict', t('db.justRestoredRetry'))
+        }
+        if (state.epoch !== this.knownEpoch) {
+          if (state.lastRestoreClientId === clientId) {
+            this.knownEpoch = syncDbSessionEpoch(this.db)
+          } else {
+            throw new StorageError('conflict', t('db.restoredOtherTabReload'))
+          }
+        }
+        const result = await this.db.transaction('rw', this.db.tables, async () => {
+          const inner = await fn()
+          const dataset = await readDataset(this.db)
+          try {
+            validateDataset(dataset)
+          } catch (error) {
+            throw new StorageError('validation', error instanceof Error ? error.message : t('error.validation'), error)
+          }
+          return inner
+        })
+        recordDbWrite(this.db.name)
+        return result
+      })
+    } catch (error) { throw storageError(error) }
+  }
+  private async insert<K extends TableName>(table: K, input: unknown, id: string = crypto.randomUUID()): Promise<Entities[K]> {
+    const timestamp = now()
+    const row = parseEntity(table, { ...(input as object), id, createdAt: timestamp, updatedAt: timestamp, schemaVersion: 1 })
+    await this.db.entity(table).add(row)
+    return row
+  }
+  private async required<K extends TableName>(table: K, id: string): Promise<Entities[K]> {
+    const row = await this.db.entity(table).get(id)
+    if (!row) throw new Error(t('cmd.notFound', { table }))
+    return row
+  }
+  private async patch<K extends TableName>(table: K, id: string, patch: object): Promise<Entities[K]> {
+    const old = await this.required(table, id)
+    const row = parseEntity(table, { ...old, ...patch, id: old.id, createdAt: old.createdAt, updatedAt: now(), schemaVersion: 1 })
+    await this.db.entity(table).put(row)
+    return row
+  }
+  initialize(zone = deviceTimeZone()) {
+    return this.write(async () => {
+      const existing = await this.db.entity('settings').toArray()
+      if (existing.length) return existing[0]!
+      if ((await Promise.all(this.db.domainTables.map(t => t.count()))).some(count => count > 0)) throw new Error(t('cmd.dbMissingSettings'))
+      const locale = getLocale()
+      const prefs = getPreferences()
+      const settings = await this.insert('settings', {
+        singleton: 'app',
+        plannerTimeZone: TimeZone.parse(zone),
+        language: locale,
+        theme: prefs.theme,
+        weekStart: prefs.weekStart,
+        timeFormat: prefs.timeFormat,
+        currency: prefs.currency,
+      })
+      for (const [order, name] of getDefaultLifeAreas(locale).entries()) await this.insert('spheres', { name, order, color: defaultLifeAreaColor(order) })
+      return settings
+    })
+  }
+  private async missionSnapshot(date?: string) {
+    const data = await readDataset(this.db)
+    const today = date ?? localDate(now(), data.settings[0]?.plannerTimeZone ?? deviceTimeZone())
+    return { today, graph: buildMissionGraph(data, today) }
+  }
+  private async projectChanges(patch: Partial<Inputs['projects']>, current?: Entities['projects']) {
+    if (patch.lifecycle) {
+      const lifecycle = patch.lifecycle
+      const status = lifecycle === 'limited' ? 'active'
+        : lifecycle === 'frozen' ? 'inactive'
+          : lifecycle === 'archived' ? (current?.status === 'completed' ? 'completed' : 'inactive')
+            : lifecycle
+      return { ...patch, status } as const
+    }
+    const status = patch.status ?? current?.status
+    const startDate = patch.startDate === undefined ? current?.startDate : patch.startDate
+    if (status === 'scheduled' && (current?.status !== status || current.startDate !== startDate)) {
+      const settings = await this.db.entity('settings').where('singleton').equals('app').first()
+      const today = localDate(now(), settings?.plannerTimeZone ?? deviceTimeZone())
+      if (!startDate || startDate <= today) throw new StorageError('validation', t('projects.futureStartRequired'))
+    }
+    return patch.status && current?.lifecycle && patch.status !== current.status
+      ? { ...patch, lifecycle: getProjectLifecycle({ status: patch.status }) }
+      : patch
+  }
+  private async detachDeletedMissions(removed: Partial<Record<MissionKind, ReadonlySet<string>>>, undo?: DetachedLinks[]) {
+    const data = await readDataset(this.db)
+    for (const change of detachMissionLinks(data, (kind, id) => removed[kind]?.has(id) ?? false)) {
+      const { table, id, detached, previous } = change
+      if (removed[table]?.has(id)) continue
+      await this.patch(table, id, detached)
+      undo?.push({ table, id, previous, detached })
+    }
+  }
+  create<K extends EditableTable>(table: K, input: Inputs[K]) {
+    return this.write(async () => {
+      if (protectedTables.has(table)) throw new Error(t('cmd.useSpecialized'))
+      checkGenericInput(table, input)
+      if (table === 'wishes' && (input as Inputs['wishes']).purchasedAt != null) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'stages' && (input as Inputs['stages']).completedAt != null) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'projects') return this.insert(table, await this.projectChanges(input as Inputs['projects']))
+      if (table === 'goals') {
+        const goalInput = input as Inputs['goals']
+        const area = await this.required('spheres', goalInput.sphereId)
+        if (area.archivedAt) throw new StorageError('validation', t('cmd.sphereArchived'))
+        if (goalInput.folderId) {
+          await this.required('folders', goalInput.folderId)
+          const existing = await this.db.entity('goals').where('folderId').equals(goalInput.folderId).first()
+          if (existing) throw new StorageError('conflict', t('cmd.folderAlreadyLinked'))
+        }
+      }
+      return this.insert(table, input)
+    })
+  }
+  edit<K extends EditableTable>(table: K, id: string, patch: Partial<Inputs[K]>) {
+    return this.write(async () => {
+      if (protectedTables.has(table)) throw new Error(t('cmd.useSpecialized'))
+      checkGenericInput(table, patch)
+      if (table === 'wishes' && (patch as Partial<Inputs['wishes']>).purchasedAt !== undefined) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'stages' && (patch as Partial<Inputs['stages']>).completedAt !== undefined) throw new Error(t('cmd.useSpecialized'))
+      if (table === 'projects') return this.patch(table, id, await this.projectChanges(patch as Partial<Inputs['projects']>, await this.required('projects', id)))
+      if (table === 'goals') {
+        const changes = patch as Partial<Inputs['goals']>
+        const current = await this.required('goals', id)
+        if (changes.folderId !== undefined && changes.folderId !== current.folderId) throw new StorageError('validation', t('cmd.folderLinkSeparateCmd'))
+        if (changes.sphereId && (await this.required('spheres', changes.sphereId)).archivedAt) throw new StorageError('validation', t('cmd.sphereArchived'))
+      }
+      // Changing a stage's parent is rejected by graph validation if its tasks do not follow.
+      const edited = await this.patch(table, id, patch)
+      if (table === 'goals' && !(edited as Entities['goals']).finance) await this.detachBudgetGoal(id)
+      return edited
+    })
+  }
+  createTask(input: z.input<typeof taskCreateInput>) {
+    return this.write(async () => {
+      const task = taskCreateInput.parse(input)
+      const isReady = task.isReady ?? !task.projectId
+      const settings = (await this.db.entity('settings').toArray())[0]
+      return this.insert('tasks', { defaultDurationMinutes: settings?.defaultDurationMinutes ?? 30, ...task, isReady, readyState: isReady ? 'ready' : 'waiting' })
+    })
+  }
+  updatePlanningSettings(input: {defaultDurationMinutes:number;timeStepMinutes:number}) {
+    return this.write(async () => {
+      const values = z.strictObject(planningSettings).parse(input)
+      const settings = (await this.db.entity('settings').toArray())[0]
+      if (!settings) throw new Error(t('cmd.settingsNotLoaded'))
+      return this.patch('settings',settings.id,values)
+    })
+  }
+  updateLanguage(language: Locale) {
+    return this.write(async () => {
+      const value = z.enum(['uk', 'en']).parse(language)
+      const settings = (await this.db.entity('settings').toArray())[0]
+      if (!settings) throw new Error(t('cmd.settingsNotLoaded'))
+      if (settings.language === value) return settings
+      return this.patch('settings', settings.id, { language: value })
+    })
+  }
+  updatePreferences(patch: Partial<UserPreferences>) {
+    return this.write(async () => {
+      const parsed = z.strictObject({
+        theme: z.enum(['system', 'light', 'dark']).optional(),
+        weekStart: z.enum(['monday', 'sunday', 'saturday']).optional(),
+        timeFormat: z.enum(['24h', '12h']).optional(),
+        currency: z.enum(['UAH', 'USD', 'EUR', 'GBP', 'PLN']).optional(),
+      }).parse(patch)
+      const settings = (await this.db.entity('settings').toArray())[0]
+      if (!settings) throw new Error(t('cmd.settingsNotLoaded'))
+      const cleanPatch: Partial<UserPreferences> = {}
+      if (parsed.theme !== undefined && parsed.theme !== settings.theme) cleanPatch.theme = parsed.theme
+      if (parsed.weekStart !== undefined && parsed.weekStart !== settings.weekStart) cleanPatch.weekStart = parsed.weekStart
+      if (parsed.timeFormat !== undefined && parsed.timeFormat !== settings.timeFormat) cleanPatch.timeFormat = parsed.timeFormat
+      if (parsed.currency !== undefined && parsed.currency !== settings.currency) cleanPatch.currency = parsed.currency
+      if (Object.keys(cleanPatch).length === 0) return settings
+      return this.patch('settings', settings.id, cleanPatch)
+    })
+  }
+  editTask(id: string, changes: z.input<typeof taskEditInput>) {
+    return this.write(async () => {
+      const { isReady, ...fields } = taskEditInput.parse(changes)
+      const task = await this.patch('tasks', id, fields)
+      return isReady === undefined || task.isReady === isReady ? task : this.markReady(id, isReady)
+    })
+  }
+  toggleSubtask(taskId: string, subtaskId: string) {
+    return this.write(async () => {
+      const task = await this.required('tasks', taskId)
+      return this.patch('tasks', taskId, { subtasks: toggleSubtaskItem(task.subtasks ?? [], subtaskId) })
+    })
+  }
+  addSubtask(taskId: string, title: string) {
+    return this.write(async () => {
+      const task = await this.required('tasks', taskId)
+      const next = addSubtaskItem(task.subtasks ?? [], title)
+      if (next.length === (task.subtasks?.length ?? 0)) return task
+      return this.patch('tasks', taskId, { subtasks: next })
+    })
+  }
+  removeSubtask(taskId: string, subtaskId: string) {
+    return this.write(async () => {
+      const task = await this.required('tasks', taskId)
+      return this.patch('tasks', taskId, { subtasks: removeSubtaskItem(task.subtasks ?? [], subtaskId) })
+    })
+  }
+  createTaskAt(input: Parameters<PlannerCommands['createTask']>[0], interval: Interval) {
+    return this.write(async () => {
+      const task = await this.createTask(input)
+      const placement = await this.scheduleTask(task.id, interval)
+      return { task, placement }
+    })
+  }
+  moveTask(id: string, projectId: string | null, stageId: string | null = null, order?: number) {
+    return this.write(() => this.patch('tasks', id, order === undefined ? { projectId, stageId } : { projectId, stageId, order }))
+  }
+  moveStage(id: string, projectId: string) {
+    return this.write(async () => {
+      await this.required('projects', projectId)
+      await this.patch('stages', id, { projectId })
+      for (const task of await this.db.entity('tasks').where('stageId').equals(id).toArray()) await this.patch('tasks', task.id, { projectId })
+    })
+  }
+  restoreTask(id: string) {
+    return this.write(async () => {
+      const task = await this.required('tasks', id)
+      if (!task.completedAt) return task
+      return this.patch('tasks', id, { state: 'open', completedAt: null, completionContext: null,
+        readyState: task.isReady ? 'ready' : 'waiting', completionHistory: [...(task.completionHistory ?? []), { completedAt: task.completedAt, restoredAt: now(), context: task.completionContext }] })
+    })
+  }
+  deleteTask(id: string, confirmation: 'delete-task', eraseHistory = false) {
+    return this.write(async () => {
+      if (confirmation !== 'delete-task') throw new Error(t('cmd.confirmDelete'))
+      const task = await this.required('tasks', id)
+      if ((task.completedAt || task.completionHistory?.length) && !eraseHistory) throw new Error(t('cmd.eraseHistoryRequired'))
+      const taskPlacements = await this.db.entity('taskPlacements').where('taskId').equals(id).toArray()
+      const detachedLinks: DetachedLinks[] = []
+      await this.detachDeletedMissions({ tasks: new Set([id]) }, detachedLinks)
+      await this.db.entity('taskPlacements').where('taskId').equals(id).delete()
+      await this.db.entity('tasks').delete(id)
+      const records: RestoreRecordsInput = {
+        tasks: [task],
+        ...(taskPlacements.length ? { taskPlacements } : {}),
+        ...(detachedLinks.length ? { detachedLinks } : {}),
+      }
+      return { task, records }
+    })
+  }
+  private async detachProjectGoals(projectIds: ReadonlySet<string>, undo?: DetachedLinks[]) {
+    const goals = projectIds.size ? (await this.db.entity('goals').toArray()).filter(goal => goal.projectId && projectIds.has(goal.projectId)) : []
+    for (const goal of goals) {
+      const detached = { projectId: null }
+      await this.patch('goals', goal.id, detached)
+      undo?.push({ table: 'goals', id: goal.id, previous: { projectId: goal.projectId }, detached })
+    }
+  }
+  dissolveProject(id: string, confirmation: 'dissolve-project') {
+    return this.write(async () => {
+      if (confirmation !== 'dissolve-project') throw new Error(t('cmd.confirmDissolve'))
+      await this.required('projects', id)
+      const stages = await this.db.entity('stages').where('projectId').equals(id).toArray()
+      for (const task of await this.db.entity('tasks').where('projectId').equals(id).toArray()) await this.patch('tasks', task.id, { projectId: null, stageId: null })
+      await this.db.entity('stages').where('projectId').equals(id).delete()
+      const removedIds = new Set([id])
+      await this.detachProjectGoals(removedIds)
+      await this.detachDeletedMissions({ projects: removedIds, stages: new Set(stages.map(stage => stage.id)) })
+      await this.db.entity('projects').delete(id)
+    })
+  }
+  deleteProjectContent<K extends 'folders' | 'projects' | 'stages'>(table: K, id: string, confirmation: 'delete-content', eraseHistory = false) {
+    return this.write(async () => {
+      if (!['folders', 'projects', 'stages'].includes(table) || confirmation !== 'delete-content') throw new Error(t('cmd.confirmDelete'))
+      const root = await this.required(table, id)
+      const projects = table === 'folders' ? await this.db.entity('projects').where('folderId').equals(id).toArray() : table === 'projects' ? [await this.required('projects', id)] : []
+      const projectIds = new Set(projects.map(p => p.id))
+      const stages = (await this.db.entity('stages').toArray()).filter(s => table === 'stages' ? s.id === id : projectIds.has(s.projectId))
+      const stageIds = new Set(stages.map(s => s.id))
+      const affectedTasks = (await this.db.entity('tasks').toArray()).filter(task =>
+        table === 'stages' ? stageIds.has(task.stageId ?? '') : projectIds.has(task.projectId ?? ''),
+      )
+      const deletedTaskIds = new Set(
+        affectedTasks
+          .filter(task => !(!eraseHistory && (task.completedAt || task.completionHistory?.length)))
+          .map(task => task.id),
+      )
+      const deletedPlacements = deletedTaskIds.size
+        ? (await this.db.entity('taskPlacements').toArray()).filter(p => deletedTaskIds.has(p.taskId))
+        : []
+      const linkedGoals = table === 'folders' ? await this.db.entity('goals').where('folderId').equals(id).toArray() : []
+
+      const detachedLinks: DetachedLinks[] = []
+      for (const task of affectedTasks) {
+        if (!deletedTaskIds.has(task.id)) await this.patch('tasks', task.id, { projectId: table === 'stages' ? task.projectId : null, stageId: null })
+      }
+      await this.db.entity('taskPlacements').bulkDelete(deletedPlacements.map(placement => placement.id))
+      await this.db.entity('tasks').bulkDelete([...deletedTaskIds])
+      await this.db.entity('stages').bulkDelete([...stageIds])
+      await this.detachProjectGoals(projectIds, detachedLinks)
+      await this.detachDeletedMissions({ projects: projectIds, stages: stageIds, tasks: deletedTaskIds }, detachedLinks)
+      for (const project of projects) await this.db.entity('projects').delete(project.id)
+      if (table === 'folders') await this.removeContainer('folders', id)
+
+      const records: RestoreRecordsInput = {
+        ...(table === 'folders' ? { folders: [root as Entities['folders']] } : {}),
+        ...(projects.length ? { projects } : {}),
+        ...(stages.length ? { stages } : {}),
+        ...(affectedTasks.length ? { tasks: affectedTasks } : {}),
+        ...(deletedPlacements.length ? { taskPlacements: deletedPlacements } : {}),
+        ...(linkedGoals.length ? { goals: linkedGoals } : {}),
+        detachedLinks,
+      }
+      return { entity: root, records }
+    })
+  }
+  markReady(id: string, isReady = true) {
+    return this.write(async () => {
+      const task = await this.required('tasks', id)
+      if (task.completedAt) throw new Error(t('cmd.taskCompleted'))
+      return this.patch('tasks', id, { isReady, readyState: isReady ? 'ready' : 'waiting' })
+    })
+  }
+  addProjectTaskToReady(id: string) {
+    return this.write(async () => {
+      const task = await this.required('tasks', id)
+      const project = task.projectId ? await this.required('projects', task.projectId) : null
+      const placement = await this.db.entity('taskPlacements').where('activeTaskId').equals(id).first()
+      if (!project || !['active', 'limited'].includes(getProjectLifecycle(project)) || task.completedAt || placement ||
+        (await this.missionSnapshot()).graph.task(id).state !== 'available') {
+        throw new StorageError('validation', t('ready.projectTaskUnavailable'))
+      }
+      return task.isReady ? task : this.markReady(id)
+    })
+  }
+  scheduleTask(taskId: string, interval: Interval, placementId?: string) {
+    return this.write(async () => {
+      intervalInput.parse(interval)
+      const task = await this.required('tasks', taskId)
+      if (task.completedAt) throw new Error(t('cmd.taskCompleted'))
+      if ((await this.missionSnapshot()).graph.task(taskId).state !== 'available') {
+        throw new StorageError('validation', t('cmd.missionUnavailable'))
+      }
+      return this.insert('taskPlacements', { taskId, ...interval, date: localDate(interval.startInstant, interval.timeZone), durationMinutes: durationMinutes(interval), activeTaskId: taskId }, placementId)
+    })
+  }
+  rescheduleTask(id: string, interval: Interval) {
+    return this.write(async () => {
+      intervalInput.parse(interval)
+      if ((await this.required('taskPlacements', id)).endedAt) throw new Error(t('cmd.placementClosed'))
+      return this.patch('taskPlacements', id, { ...interval, date: localDate(interval.startInstant, interval.timeZone), durationMinutes: durationMinutes(interval) })
+    })
+  }
+  commitTaskDrop(source:DragSource,interval:Interval) {
+    return this.write(async()=>{
+      const task=await this.required('tasks',source.taskId)
+      if(task.completedAt)throw new Error(t('cmd.taskAlreadyCompleted'))
+      const active=await this.db.entity('taskPlacements').where('activeTaskId').equals(task.id).first()
+      if(source.placementId){
+        if(!active||active.id!==source.placementId||!source.originalStart||!source.originalEnd||Temporal.Instant.compare(active.startInstant,source.originalStart)!==0||Temporal.Instant.compare(active.endInstant,source.originalEnd)!==0)throw new Error(t('cmd.placementChanged'))
+        return this.rescheduleTask(active.id,interval)
+      }
+      if(active)throw new Error(t('cmd.taskAlreadyScheduled'))
+      return this.scheduleTask(task.id,interval,source.newPlacementId)
+    })
+  }
+  unscheduleTask(taskId: string) {
+    return this.write(async () => {
+      const placement = await this.db.entity('taskPlacements').where('activeTaskId').equals(taskId).first()
+      if (placement) await this.patch('taskPlacements', placement.id, { endedAt: now(), endReason: 'unscheduled', activeTaskId: null })
+      const task = await this.required('tasks', taskId)
+      if (!task.completedAt && !task.projectId && !task.isReady) await this.markReady(taskId)
+    })
+  }
+  /** Explicit placement deletion never removes its task; ordinary unscheduling keeps history. */
+  deletePlacement(id: string) {
+    return this.write(async () => {
+      const placement = await this.required('taskPlacements', id)
+      await this.db.entity('taskPlacements').delete(id)
+      const task = await this.required('tasks', placement.taskId)
+      if (!task.completedAt && !placement.endedAt && !task.projectId && !task.isReady) await this.markReady(task.id)
+    })
+  }
+  completeTask(id: string, allowBlocked = false) {
+    return this.write(async () => {
+      const task = await this.required('tasks', id)
+      if (task.completedAt) return { ...task, newlyUnlocked: [] as MissionRef[] }
+      const before = await this.missionSnapshot()
+      if (!allowBlocked && before.graph.task(id).state !== 'available') {
+        throw new StorageError('validation', t('cmd.missionBlocked'))
+      }
+      const project = task.projectId ? await this.required('projects', task.projectId) : null
+      const stage = task.stageId ? await this.required('stages', task.stageId) : null
+      const folder = project?.folderId ? await this.required('folders', project.folderId) : null
+      const completedAt = now()
+      const placement = await this.db.entity('taskPlacements').where('activeTaskId').equals(id).first()
+      if (placement) await this.patch('taskPlacements', placement.id, { endedAt: completedAt, endReason: 'completed', activeTaskId: null })
+      const completed = await this.patch('tasks', id, { state: 'completed', readyState: 'completed', completedAt, completionContext: { projectName: project?.title ?? null, stageName: stage?.title ?? null, folderName: folder?.title ?? null } })
+      return { ...completed, newlyUnlocked: newlyAvailableMissions(before.graph, (await this.missionSnapshot(before.today)).graph) }
+    })
+  }
+  completeStage(id: string, allowBlocked = false) {
+    return this.write(async () => {
+      const stage = await this.required('stages', id)
+      if (stage.completedAt) return { ...stage, newlyUnlocked: [] as MissionRef[] }
+      const before = await this.missionSnapshot()
+      const state = before.graph.stage(id).state
+      if (!allowBlocked && state !== 'available' && state !== 'done') {
+        throw new StorageError('validation', t('cmd.missionBlocked'))
+      }
+      const completed = await this.patch('stages', id, { completedAt: now() })
+      return { ...completed, newlyUnlocked: newlyAvailableMissions(before.graph, (await this.missionSnapshot(before.today)).graph) }
+    })
+  }
+  restoreStage(id: string) {
+    return this.write(() => this.patch('stages', id, { completedAt: null }))
+  }
+  activateProject(id: string) {
+    return this.write(async () => {
+      const project = await this.required('projects', id)
+      if (getProjectLifecycle(project) !== 'queued' || (await this.missionSnapshot()).graph.project(id).state !== 'available') {
+        throw new StorageError('validation', t('cmd.projectNotReadyToActivate'))
+      }
+      return this.edit('projects', id, { lifecycle: 'active' })
+    })
+  }
+  assessBalance(sphereId: string, score: number, description: string, comment?: string) {
+    return this.write(async () => {
+      const area = await this.required('spheres', sphereId)
+      if (area.archivedAt) throw new StorageError('validation', t('cmd.sphereArchived'))
+      const settings = (await this.db.entity('settings').toArray())[0]!
+      const assessedAt = now()
+      await this.patch('spheres', sphereId, { tenDescription: description })
+      return this.insert('balanceEntries', { sphereId, score, ...(comment?.trim() ? { comment } : {}), assessedAt, timeZone: settings.plannerTimeZone, localDate: localDate(assessedAt, settings.plannerTimeZone), tenDescriptionSnapshot: description, sphereNameSnapshot: area.name })
+    })
+  }
+  reorderSpheres(orderedIds: readonly string[]) {
+    return this.write(async () => {
+      const active = (await this.db.entity('spheres').toArray()).filter(s => !s.archivedAt)
+      if (orderedIds.length !== active.length || new Set(orderedIds).size !== active.length) {
+        throw new StorageError('validation', t('cmd.invalidSphereOrder'))
+      }
+      const activeSet = new Set(active.map(s => s.id))
+      for (const id of orderedIds) {
+        if (!activeSet.has(id)) throw new StorageError('validation', t('cmd.missingOrArchivedSphere'))
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('spheres', id, { order: index })
+      }
+    })
+  }
+  reorderFolders(orderedIds: readonly string[]) {
+    return this.write(async () => {
+      const folders = await this.db.entity('folders').toArray()
+      if (orderedIds.length !== folders.length || new Set(orderedIds).size !== folders.length) {
+        throw new StorageError('validation', t('cmd.invalidFolderOrder'))
+      }
+      const folderSet = new Set(folders.map(f => f.id))
+      for (const id of orderedIds) {
+        if (!folderSet.has(id)) throw new StorageError('validation', t('cmd.missingFolder'))
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('folders', id, { order: index })
+      }
+    })
+  }
+  reorderProjects(orderedIds: readonly string[], movedId?: string) {
+    return this.write(async () => {
+      if (new Set(orderedIds).size !== orderedIds.length) {
+        throw new StorageError('validation', t('cmd.invalidProjectOrder'))
+      }
+      const orderedProjects: Entities['projects'][] = []
+      for (const id of orderedIds) {
+        orderedProjects.push(await this.required('projects', id))
+      }
+      const updates = computeProjectReorderUpdates(orderedProjects, movedId)
+      for (const update of updates) {
+        await this.patch('projects', update.id, { order: update.order, priority: update.priority })
+      }
+    })
+  }
+  reorderTasks(orderedIds: readonly string[]) {
+    return this.write(async () => {
+      if (new Set(orderedIds).size !== orderedIds.length) {
+        throw new StorageError('validation', t('cmd.invalidTaskOrder'))
+      }
+      for (const id of orderedIds) {
+        await this.required('tasks', id)
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('tasks', id, { order: index })
+      }
+    })
+  }
+  reorderStages(projectId: string, orderedIds: readonly string[]) {
+    return this.write(async () => {
+      await this.required('projects', projectId)
+      const stages = await this.db.entity('stages').where('projectId').equals(projectId).toArray()
+      if (orderedIds.length !== stages.length || new Set(orderedIds).size !== stages.length) {
+        throw new StorageError('validation', t('cmd.invalidStageOrder'))
+      }
+      const byId = new Map(stages.map(s => [s.id, s]))
+      for (const id of orderedIds) {
+        if (!byId.has(id)) throw new StorageError('validation', t('cmd.stageFromOtherProject'))
+      }
+      const hasAnyNumber = stages.some(s => s.number !== null)
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('stages', id, hasAnyNumber ? { order: index, number: index + 1 } : { order: index })
+      }
+    })
+  }
+  reorderShiftTemplates(orderedIds: readonly string[]) {
+    return this.write(async () => {
+      const templates = await this.db.entity('shiftTemplates').toArray()
+      if (orderedIds.length !== templates.length || new Set(orderedIds).size !== templates.length) {
+        throw new StorageError('validation', t('cmd.invalidTemplateOrder'))
+      }
+      const set = new Set(templates.map(t => t.id))
+      for (const id of orderedIds) {
+        if (!set.has(id)) throw new StorageError('validation', t('cmd.missingTemplate'))
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('shiftTemplates', id, { order: index })
+      }
+    })
+  }
+  archiveSphere(id: string, reassignGoalsToSphereId?: string | null) {
+    return this.write(async () => {
+      const sphere = await this.required('spheres', id)
+      if (sphere.archivedAt) return sphere
+      if (reassignGoalsToSphereId) {
+        if (reassignGoalsToSphereId === id) throw new StorageError('validation', t('cmd.chooseOtherSphere'))
+        const target = await this.required('spheres', reassignGoalsToSphereId)
+        if (target.archivedAt) throw new StorageError('validation', t('cmd.targetSphereArchived'))
+        const linkedGoals = await this.db.entity('goals').where('sphereId').equals(id).toArray()
+        for (const goal of linkedGoals) {
+          await this.patch('goals', goal.id, { sphereId: reassignGoalsToSphereId })
+        }
+      }
+      return this.patch('spheres', id, { archivedAt: now() })
+    })
+  }
+  restoreSphere(id: string) {
+    return this.write(async () => {
+      const sphere = await this.required('spheres', id)
+      if (!sphere.archivedAt) return sphere
+      const active = (await this.db.entity('spheres').toArray()).filter(s => !s.archivedAt)
+      const nextOrder = active.reduce((max, s) => Math.max(max, s.order), -1) + 1
+      return this.patch('spheres', id, { archivedAt: null, order: nextOrder })
+    })
+  }
+  deleteUnusedSphere(id: string, confirmation: 'delete-unused-sphere') {
+    return this.write(async () => {
+      if (confirmation !== 'delete-unused-sphere') throw new StorageError('validation', t('cmd.confirmDeleteSphere'))
+      const sphere = await this.required('spheres', id)
+      const [entriesCount, goalsCount] = await Promise.all([
+        this.db.entity('balanceEntries').where('sphereId').equals(id).count(),
+        this.db.entity('goals').where('sphereId').equals(id).count(),
+      ])
+      if (entriesCount > 0 || goalsCount > 0) {
+        throw new StorageError('conflict', t('cmd.sphereArchiveOnly'))
+      }
+      await this.db.entity('spheres').delete(id)
+      const records: RestoreRecordsInput = { spheres: [sphere] }
+      return { sphere, records }
+    })
+  }
+  assignShifts(templateId: string, dates: readonly string[], choices: Record<string, { start?: DSTChoice; end?: DSTChoice }> = {}) {
+    return this.write(async () => {
+      const template = await this.required('shiftTemplates', templateId)
+      const settings = (await this.db.entity('settings').toArray())[0]!
+      const results: Entities['shifts'][] = []
+      for (const startDate of new Set(dates)) {
+        const endDate = Temporal.PlainDate.from(startDate).add({ days: template.endDayOffset }).toString()
+        const input = { templateId, startDate, timeZone: settings.plannerTimeZone, label: template.label, color: template.color,
+          startInstant: resolveLocal(startDate, template.startTime, settings.plannerTimeZone, choices[startDate]?.start), endInstant: resolveLocal(endDate, template.endTime, settings.plannerTimeZone, choices[startDate]?.end) }
+        const existing = await this.db.entity('shifts').where('startDate').equals(startDate).first()
+        results.push(existing ? await this.patch('shifts', existing.id, input) : await this.insert('shifts', input))
+      }
+      return results
+    })
+  }
+  eraseShift(startDate: string) { return this.write(async () => { await this.db.entity('shifts').where('startDate').equals(startDate).delete() }) }
+  eraseShifts(dates: readonly string[]) {
+    return this.write(async () => {
+      for (const startDate of new Set(dates)) {
+        await this.db.entity('shifts').where('startDate').equals(startDate).delete()
+      }
+    })
+  }
+  deleteEvent(id: string, confirmation: 'delete-event') {
+    return this.write(async () => {
+      if (confirmation !== 'delete-event') throw new Error(t('cmd.confirmDeleteEvent'))
+      const event = await this.required('events', id)
+      await this.db.entity('events').delete(id)
+      const records: RestoreRecordsInput = { events: [event] }
+      return { event, records }
+    })
+  }
+  private async detachBudgetGoal(id: string, undo?: DetachedLinks[]) {
+    const projects = await this.db.entity('projects').filter(project => project.budgetGoalId === id).toArray()
+    for (const project of projects) {
+      const detached = { budgetGoalId: null }
+      await this.patch('projects', project.id, detached)
+      undo?.push({ table: 'projects', id: project.id, previous: { budgetGoalId: id }, detached })
+    }
+  }
+  linkGoalFolder(goalId: string, folderId: string, confirmation?: 'replace-manual-measure') {
+    return this.write(async () => {
+      const goal = await this.required('goals', goalId)
+      await this.required('folders', folderId)
+      const existing = await this.db.entity('goals').where('folderId').equals(folderId).first()
+      if (existing && existing.id !== goalId) throw new StorageError('conflict', t('cmd.folderAlreadyLinked'))
+      if (goal.measure !== null && confirmation !== 'replace-manual-measure') throw new StorageError('validation', t('cmd.confirmReplaceMeasure'))
+      await this.detachBudgetGoal(goalId)
+      return this.patch('goals', goalId, { folderId, projectId: null, finance: null, measure: null })
+    })
+  }
+  unlinkGoalFolder(goalId: string) {
+    return this.write(async () => {
+      const goal = await this.required('goals', goalId)
+      if (!goal.folderId) return goal
+      const folder = await this.required('folders', goal.folderId)
+      return this.patch('goals', goalId, { folderId: null, folderActiveOnly: false, measure: goal.folderActiveOnly ? null : folder.measure })
+    })
+  }
+  saveGoal(
+    goalId: string,
+    patch: Partial<Pick<Inputs['goals'], 'title' | 'sphereId' | 'startDate' | 'deadline' | 'measure' | 'order' | 'projectId' | 'folderActiveOnly' | 'finance' | 'horizon'>>,
+    folderAction?:
+      | { kind: 'keep' }
+      | { kind: 'unlink' }
+      | { kind: 'link'; folderId: string; confirmation?: 'replace-manual-measure' },
+  ) {
+    return this.write(async () => {
+      checkGenericInput('goals', patch)
+      const goal = await this.required('goals', goalId)
+      if (patch.sphereId && patch.sphereId !== goal.sphereId && (await this.required('spheres', patch.sphereId)).archivedAt) {
+        throw new StorageError('validation', t('cmd.sphereArchived'))
+      }
+      const next: Record<string, unknown> = { ...patch }
+      if (folderAction?.kind === 'unlink' && goal.folderId) {
+        const folder = await this.required('folders', goal.folderId)
+        next.folderId = null
+        next.folderActiveOnly = false
+        if (patch.measure === undefined) next.measure = goal.folderActiveOnly ? null : folder.measure
+      } else if (folderAction?.kind === 'link') {
+        await this.required('folders', folderAction.folderId)
+        const existing = await this.db.entity('goals').where('folderId').equals(folderAction.folderId).first()
+        if (existing && existing.id !== goalId) throw new StorageError('conflict', t('cmd.folderAlreadyLinked'))
+        const manualMeasure = patch.measure !== undefined ? patch.measure : goal.measure
+        if (goal.folderId !== folderAction.folderId && manualMeasure !== null && folderAction.confirmation !== 'replace-manual-measure') {
+          throw new StorageError('validation', t('cmd.confirmReplaceMeasure'))
+        }
+        next.folderId = folderAction.folderId
+        next.projectId = null
+        next.finance = null
+        next.measure = null
+      }
+      const saved = await this.patch('goals', goalId, next)
+      if (goal.finance && !saved.finance) await this.detachBudgetGoal(goalId)
+      return saved
+    })
+  }
+  completeGoal(id: string) {
+    return this.write(async () => {
+      const goal = await this.required('goals', id)
+      if (goal.archivedAt) throw new StorageError('validation', t('cmd.restoreArchivedGoalFirst'))
+      if (goal.completedAt) return goal
+      return this.patch('goals', id, { completedAt: now() })
+    })
+  }
+  reopenGoal(id: string) {
+    return this.write(() => this.patch('goals', id, { completedAt: null }))
+  }
+  archiveGoal(id: string) {
+    return this.write(async () => {
+      const goal = await this.required('goals', id)
+      if (goal.archivedAt) return goal
+      let archived: Entities['goals']
+      if (goal.folderId) {
+        const folder = await this.required('folders', goal.folderId)
+        archived = await this.patch('goals', id, { archivedAt: now(), folderId: null, folderActiveOnly: false, measure: goal.folderActiveOnly ? null : folder.measure })
+      } else {
+        archived = await this.patch('goals', id, { archivedAt: now() })
+      }
+      return archived
+    })
+  }
+  restoreGoal(id: string) {
+    return this.write(() => this.patch('goals', id, { archivedAt: null }))
+  }
+  removeContainer<K extends 'folders' | 'projects' | 'stages' | 'goals' | 'spheres' | 'wishFolders' | 'shiftTemplates'>(table: K, id: string) {
+    return this.write(async () => {
+      containerName.parse(table)
+      const container = await this.required(table, id)
+      const records: RestoreRecordsInput = { [table]: [container] } as RestoreRecordsInput
+      if (table === 'projects') return this.deleteProjectContent('projects', id, 'delete-content')
+      if (table === 'spheres') {
+        await this.patch(table, id, { archivedAt: now() })
+        return { entity: container, records }
+      }
+      if (table === 'folders') {
+        const projects = await this.db.entity('projects').where('folderId').equals(id).toArray()
+        const goals = await this.db.entity('goals').where('folderId').equals(id).toArray()
+        if (projects.length) records.projects = projects
+        if (goals.length) records.goals = goals
+        for (const p of projects) await this.patch('projects', p.id, { folderId: null })
+        for (const g of goals) await this.patch('goals', g.id, { folderId: null, folderActiveOnly: false, measure: !g.folderActiveOnly && 'measure' in container ? container.measure : null })
+      }
+      if (table === 'stages') {
+        const tasks = await this.db.entity('tasks').where('stageId').equals(id).toArray()
+        if (tasks.length) records.tasks = tasks
+        for (const t of tasks) await this.patch('tasks', t.id, { stageId: null })
+        records.detachedLinks = []
+        await this.detachDeletedMissions({ stages: new Set([id]) }, records.detachedLinks)
+      }
+      if (table === 'goals') {
+        records.detachedLinks = []
+        await this.detachBudgetGoal(id, records.detachedLinks)
+        await this.detachDeletedMissions({ goals: new Set([id]) }, records.detachedLinks)
+      }
+      if (table === 'wishFolders') {
+        const wishes = await this.db.entity('wishes').where('wishFolderId').equals(id).toArray()
+        const folder = await this.required('wishFolders', id)
+        const children = await this.db.entity('wishFolders').where('parentFolderId').equals(id).toArray()
+        records.detachedLinks = []
+        for (const wish of wishes) {
+          const detached = { wishFolderId: folder.parentFolderId }
+          await this.patch('wishes', wish.id, detached)
+          records.detachedLinks.push({ table: 'wishes', id: wish.id, previous: { wishFolderId: id }, detached })
+        }
+        for (const child of children) {
+          const detached = { parentFolderId: folder.parentFolderId }
+          await this.patch('wishFolders', child.id, detached)
+          records.detachedLinks.push({ table: 'wishFolders', id: child.id, previous: { parentFolderId: id }, detached })
+        }
+      }
+      if (table === 'shiftTemplates') {
+        const shifts = await this.db.entity('shifts').where('templateId').equals(id).toArray()
+        if (shifts.length) records.shifts = shifts
+        for (const s of shifts) await this.patch('shifts', s.id, { templateId: null })
+      }
+      await this.db.entity(table).delete(id)
+      return { entity: container, records }
+    })
+  }
+  reorderWishes(orderedIds: readonly string[]) {
+    return this.write(async () => {
+      if (orderedIds.length < 2) return
+      const first = await this.required('wishes', orderedIds[0]!)
+      const obligations = first.kind === 'obligation'
+      const siblings = sortWishes((await this.db.entity('wishes').toArray()).filter(wish =>
+        wish.wishFolderId === first.wishFolderId && !wish.purchasedAt && (wish.kind === 'obligation') === obligations,
+      ))
+      const byId = new Map(siblings.map(wish => [wish.id, wish]))
+      const movedIds = new Set(orderedIds)
+      if (movedIds.size !== orderedIds.length || orderedIds.some(id => !byId.has(id))) {
+        throw new StorageError('validation', t('wishes.invalidPriorityOrder'))
+      }
+      const reordered = orderedIds.map(id => byId.get(id)!).values()
+      for (const [order, sibling] of siblings.entries()) {
+        const wish = movedIds.has(sibling.id) ? reordered.next().value! : sibling
+        if (wish.order !== order) await this.patch('wishes', wish.id, { order })
+      }
+    })
+  }
+  purchaseWish(id: string, allowBlocked = false) {
+    return this.write(async () => {
+      const wish = await this.required('wishes', id)
+      if (wish.purchasedAt) return wish
+      if (!allowBlocked && (await this.missionSnapshot()).graph.wish(id).state !== 'available') {
+        throw new StorageError('validation', t('cmd.missionBlocked'))
+      }
+      return this.patch('wishes', id, { purchasedAt: now() })
+    })
+  }
+  restoreWish(id: string) {
+    return this.write(async () => {
+      await this.required('wishes', id)
+      return this.patch('wishes', id, { purchasedAt: null })
+    })
+  }
+  deleteWish(id: string, confirmation: 'delete-wish') {
+    return this.write(async () => {
+      if (confirmation !== 'delete-wish') throw new StorageError('validation', t('cmd.confirmDeleteWish'))
+      const wish = await this.required('wishes', id)
+      const detachedLinks: DetachedLinks[] = []
+      await this.detachDeletedMissions({ wishes: new Set([id]) }, detachedLinks)
+      await this.db.entity('wishes').delete(id)
+      const records: RestoreRecordsInput = { wishes: [wish], detachedLinks }
+      return { wish, records }
+    })
+  }
+  recordRoutine(routineId: string, date: string) {
+    return this.write(async () => {
+      const routine = await this.required('routines', routineId)
+      if (routine.kind === 'daily') {
+        const existing = await this.db.entity('routineMarks').where('[routineId+date]').equals([routineId, date]).first()
+        if (existing) return existing
+      }
+      return this.insert('routineMarks', { routineId, date })
+    })
+  }
+  undoRoutineMark(id: string) {
+    return this.write(() => this.db.entity('routineMarks').delete(id))
+  }
+  deleteRoutine(id: string) {
+    return this.write(async () => {
+      const routine = await this.required('routines', id)
+      const marks = this.db.entity('routineMarks').where('routineId').equals(id)
+      const routineMarks = await marks.toArray()
+      await marks.delete()
+      await this.db.entity('routines').delete(id)
+      return { routines: [routine], routineMarks }
+    })
+  }
+  restoreRecords({ detachedLinks = [], ...records }: RestoreRecordsInput) {
+    return this.write(async () => {
+      for (const [table, rows] of Object.entries(records) as [TableName, readonly Entities[TableName][] | undefined][]) {
+        if (!rows?.length) continue
+        for (const row of rows) {
+          const parsed = parseEntity(table, row)
+          await this.db.entity(table).put(parsed as never)
+        }
+      }
+      for (const link of [...detachedLinks].reverse()) {
+        const current = await this.db.entity(link.table).get(link.id) as Record<string, unknown> | undefined
+        if (!current) continue
+        const unchanged = Object.entries(link.previous).filter(([key]) => {
+          const actual = current[key]
+          const expected = link.detached[key]
+          return actual === expected || (Array.isArray(actual) && Array.isArray(expected) &&
+            actual.length === expected.length && actual.every((value, index) => value === expected[index]))
+        })
+        if (unchanged.length) await this.patch(link.table, link.id, Object.fromEntries(unchanged))
+      }
+    })
+  }
+}

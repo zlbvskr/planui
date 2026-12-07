@@ -1,0 +1,72 @@
+import { readLocalItem, writeLocalItem } from '../data/web-storage'
+
+export const LAST_BACKUP_AT_KEY = 'planui:last-backup-at.v1'
+export const FIRST_SEEN_AT_KEY = 'planui:first-seen-at.v1'
+export const BACKUP_REMINDER_THRESHOLD_DAYS = 7
+const MS_PER_DAY = 86_400_000
+
+function parseTimestampMs(raw: string | null | undefined): number | null {
+  if (!raw || typeof raw !== 'string') return null
+  const ms = Date.parse(raw)
+  return Number.isFinite(ms) ? ms : null
+}
+
+export function readLastBackupAt(): string | null {
+  const raw = readLocalItem(LAST_BACKUP_AT_KEY)
+  return parseTimestampMs(raw) !== null ? raw : null
+}
+
+export function recordLastBackupAt(isoTimestamp: string = new Date().toISOString()): void {
+  if (parseTimestampMs(isoTimestamp) === null) return
+  writeLocalItem(LAST_BACKUP_AT_KEY, isoTimestamp)
+}
+
+export function ensureFirstSeenAt(isoTimestamp: string = new Date().toISOString()): string {
+  const existing = readLocalItem(FIRST_SEEN_AT_KEY)
+  if (parseTimestampMs(existing) !== null) return existing!
+  writeLocalItem(FIRST_SEEN_AT_KEY, isoTimestamp)
+  return isoTimestamp
+}
+
+export function computeDaysSinceTimestamp(
+  timestampIso: string | null | undefined,
+  nowMs: number = Date.now(),
+): number | null {
+  const ts = parseTimestampMs(timestampIso)
+  if (ts === null) return null
+  const diff = nowMs - ts
+  if (diff <= 0) return 0
+  return Math.floor(diff / MS_PER_DAY)
+}
+
+export type BackupReminderStatus = {
+  lastBackupAt: string | null
+  daysSinceLastBackup: number | null
+  effectiveDaysWithoutBackup: number
+  isOverdue: boolean
+}
+
+export function evaluateBackupReminder(options?: {
+  lastBackupAt?: string | null
+  firstSeenAt?: string | null
+  nowMs?: number
+  thresholdDays?: number
+}): BackupReminderStatus {
+  const nowMs = options?.nowMs ?? Date.now()
+  const thresholdDays = options?.thresholdDays ?? BACKUP_REMINDER_THRESHOLD_DAYS
+  const lastBackupAt =
+    options && 'lastBackupAt' in options ? (options.lastBackupAt ?? null) : readLastBackupAt()
+  const firstSeenAt =
+    options && 'firstSeenAt' in options ? (options.firstSeenAt ?? null) : readLocalItem(FIRST_SEEN_AT_KEY)
+
+  const daysSinceLastBackup = computeDaysSinceTimestamp(lastBackupAt, nowMs)
+  const daysSinceFirstSeen = computeDaysSinceTimestamp(firstSeenAt, nowMs)
+  const effectiveDaysWithoutBackup = daysSinceLastBackup ?? daysSinceFirstSeen ?? 0
+
+  return {
+    lastBackupAt: daysSinceLastBackup !== null ? lastBackupAt : null,
+    daysSinceLastBackup,
+    effectiveDaysWithoutBackup,
+    isOverdue: effectiveDaysWithoutBackup >= thresholdDays,
+  }
+}

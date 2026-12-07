@@ -1,0 +1,294 @@
+import { TaskSubtasksEditor } from './TaskSubtasksEditor'
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { Temporal } from '@js-temporal/polyfill'
+import type { PlannerDatabase } from '../data/database'
+import { readTaskBoard } from '../data/task-board'
+import { usePlannerCommands } from '../data/queries'
+import { attempt } from '../data/errors'
+import { DsBottomSheet, DsButton, DsDateField, DsField, DsFormGroup, DsIcon, DsIconButton, DsTextArea } from '../ds/components'
+import { formatNumericDate, t, useLocale } from '../i18n'
+import { formatClockTime, useTimeFormat, type TimeFormatPreference } from '../settings/preferences'
+import { TaskFocusFields, type TaskFocus } from './TaskFocusFields'
+import { TaskDependencies } from '../projects/TaskDependencies'
+import { showMissionUnlocks } from './mission-feedback'
+import type { MissionRef } from '../domain/mission-graph'
+import { useToday } from '../useToday'
+
+type WaitDraft = { waitingOn: string; unlockAt: string; followUpAt: string }
+
+function formatTaskInterval(
+  startInstant: string,
+  endInstant: string,
+  zone: string,
+  timeFormat: TimeFormatPreference,
+): string {
+  const start = Temporal.Instant.from(startInstant).toZonedDateTimeISO(zone)
+  const end = Temporal.Instant.from(endInstant).toZonedDateTimeISO(zone)
+  const startDate = formatNumericDate(start.toPlainDate())
+  const startTime = formatClockTime(start.hour, start.minute, timeFormat)
+  const endTime = formatClockTime(end.hour, end.minute, timeFormat)
+  if (start.toPlainDate().equals(end.toPlainDate())) {
+    return `${startDate} · ${startTime}–${endTime}`
+  }
+  const endDate = formatNumericDate(end.toPlainDate())
+  return `${startDate} ${startTime} – ${endDate} ${endTime}`
+}
+
+export function TaskDetails({
+  db,
+  id,
+  zone,
+  close,
+  schedule,
+  openMissionRef,
+  inline = false,
+}: {
+  db: PlannerDatabase
+  id: string
+  zone: string
+  close: () => void
+  schedule: (id: string) => void
+  openMissionRef?: (ref: MissionRef) => boolean | void
+  inline?: boolean
+}) {
+  const locale = useLocale()
+  const timeFormat = useTimeFormat()
+  const date = useToday(zone).toString()
+  const result = useLiveQuery(() => attempt(() => readTaskBoard(db, date)), [db, date])
+  const view = result?.ok ? result.value.all.find(v => v.task.id === id) : null
+  const [draft, setDraft] = useState<string | null>(null)
+  const [draftFocus, setDraftFocus] = useState<TaskFocus>()
+  const [draftWait, setDraftWait] = useState<WaitDraft>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState<'none' | 'normal' | 'history'>('none')
+  const [confirmEarly, setConfirmEarly] = useState(false)
+  const commands = usePlannerCommands(db)
+
+  async function run(fn: () => Promise<unknown>, finish = false) {
+    setBusy(true)
+    setError('')
+    const r = await attempt(fn)
+    setBusy(false)
+    if (!r.ok) setError(r.error.message)
+    else if (finish) close()
+    else { setDraft(null); setDraftFocus(undefined); setDraftWait(undefined) }
+  }
+
+  const currentTitle = draft ?? view?.task.title ?? ''
+  const originalFocus: TaskFocus = { context: view?.task.context ?? '', stepSize: view?.task.stepSize ?? null }
+  const originalWait: WaitDraft = { waitingOn: view?.task.waitingOn ?? '', unlockAt: view?.task.unlockAt ?? '', followUpAt: view?.task.followUpAt ?? '' }
+  const focus = draftFocus ?? originalFocus
+  const wait = draftWait ?? originalWait
+  const dirty = (draft !== null && draft.trim() !== view?.task.title) || focus.context.trim() !== originalFocus.context ||
+    focus.stepSize !== originalFocus.stepSize || wait.waitingOn.trim() !== originalWait.waitingOn ||
+    wait.unlockAt !== originalWait.unlockAt || wait.followUpAt !== originalWait.followUpAt
+  const needsOverride = view?.mission.state === 'locked' || view?.mission.state === 'waiting'
+
+  function completeTask(confirmed: boolean) {
+    void run(async () => {
+      const completed = await commands.completeTask(id, confirmed)
+      showMissionUnlocks(completed.newlyUnlocked, schedule)
+    }, true)
+  }
+
+  const formId = `task-details-${id}`
+  const saveButton = dirty && view ? (
+    <DsButton type="submit" form={formId} variant="primary" disabled={busy || !currentTitle.trim()}>
+      {busy ? t('common.saving', undefined, locale) : t('common.save', undefined, locale)}
+    </DsButton>
+  ) : null
+
+  const bodyContent = (
+    <>
+      {result && !result.ok ? (
+        <p className="ds-field-error" role="alert">{result.error.message}</p>
+      ) : !view ? (
+        <p className="ds-t-meta">
+          {result ? t('schedule.taskUnavailable', undefined, locale) : t('common.loadingAlt', undefined, locale)}
+        </p>
+      ) : (
+        <div className="ds-stack-3">
+          {(view.context || view.placement) && (
+            <p className="ds-t-meta ds-num">
+              {[
+                view.context,
+                view.placement ? formatTaskInterval(view.placement.startInstant, view.placement.endInstant, zone, timeFormat) : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
+
+          <form
+            id={formId}
+            className="ds-stack-3"
+            onSubmit={e => {
+              e.preventDefault()
+              void run(() => commands.editTask(id, {
+                title: currentTitle,
+                context: focus.context.trim() || null,
+                stepSize: focus.stepSize,
+                waitingOn: wait.waitingOn.trim() || null,
+                unlockAt: wait.unlockAt || null,
+                followUpAt: wait.followUpAt || null,
+              }))
+            }}
+          >
+            <DsTextArea
+              label={t('common.name', undefined, locale)}
+              rows={2}
+              required
+              maxLength={1000}
+              disabled={busy}
+              value={currentTitle}
+              onChange={e => setDraft(e.target.value)}
+            />
+            <TaskFocusFields value={focus} onChange={setDraftFocus} disabled={busy} />
+            <details className="planning-settings">
+              <summary className="ds-t-meta">{t('ready.waitFields', undefined, locale)}</summary>
+              <div className="ds-stack-2">
+                <DsField
+                  label={t('mission.waitingOn', undefined, locale)}
+                  value={wait.waitingOn}
+                  maxLength={280}
+                  disabled={busy}
+                  onChange={event => setDraftWait({ ...wait, waitingOn: event.target.value })}
+                />
+                <DsFormGroup>
+                  <DsDateField label={t('mission.unlockAt', undefined, locale)} value={wait.unlockAt} allowClear onChange={unlockAt => setDraftWait({ ...wait, unlockAt })} />
+                  <DsDateField label={t('mission.followUpAt', undefined, locale)} value={wait.followUpAt} allowClear onChange={followUpAt => setDraftWait({ ...wait, followUpAt })} />
+                </DsFormGroup>
+              </div>
+            </details>
+          </form>
+
+          <TaskDependencies db={db} task={view.task} mission={view.mission} onOpenRef={openMissionRef} />
+
+          <TaskSubtasksEditor
+            value={view.task.subtasks ?? []}
+            disabled={busy}
+            onChange={next => {
+              const cleaned = next
+                .map(item => ({ ...item, title: item.title.trim() }))
+                .filter(item => item.title.length > 0)
+              void (async () => {
+                setError('')
+                const r = await attempt(() => commands.editTask(id, { subtasks: cleaned }))
+                if (!r.ok) setError(r.error.message)
+              })()
+            }}
+          />
+
+          {error && <p className="ds-field-error" role="alert">{error}</p>}
+
+          {!view.task.completedAt && (
+            <div className="ds-stack-1">
+              {needsOverride && confirmEarly ? (
+                <div className="ds-stack-1">
+                  <p className="ds-t-meta">{t('ready.completeEarlyConfirm', undefined, locale)}</p>
+                  <DsButton variant="primary" disabled={busy} onClick={() => completeTask(true)}>{t('ready.completeEarly', undefined, locale)}</DsButton>
+                  <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmEarly(false)}>{t('common.cancel', undefined, locale)}</DsButton>
+                </div>
+              ) : (
+                <DsButton variant="primary" disabled={busy} onClick={() => needsOverride ? setConfirmEarly(true) : completeTask(false)}>
+                  {t(needsOverride ? 'ready.completeEarly' : 'common.completeAction', undefined, locale)}
+                </DsButton>
+              )}
+              {(!needsOverride || view.placement) && (
+                <DsButton variant="secondary" disabled={busy} onClick={() => {
+                  close()
+                  schedule(id)
+                }}>
+                  {t(view.placement ? 'schedule.changeTime' : 'schedule.plan', undefined, locale)}
+                </DsButton>
+              )}
+              {view.placement && (
+                <DsButton
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => { void run(() => commands.unscheduleTask(id), true) }}
+                >
+                  {t('task.unschedule', undefined, locale)}
+                </DsButton>
+              )}
+            </div>
+          )}
+
+          {view.task.completedAt && <DsButton onClick={() => void run(() => commands.restoreTask(id), true)} disabled={busy}>{t('common.returnToActive')}</DsButton>}
+
+          {confirmDelete === 'none' ? (
+            <DsButton
+              variant="danger"
+              disabled={busy}
+              onClick={() =>
+                setConfirmDelete(
+                  view.task.completedAt || view.task.completionHistory?.length ? 'history' : 'normal',
+                )
+              }
+            >
+              {t('common.delete', undefined, locale)}
+            </DsButton>
+          ) : (
+            <div className="ds-stack-1">
+              <p className="ds-t-meta">
+                {confirmDelete === 'history'
+                  ? t('task.deleteWithHistoryConfirm', { title: view.task.title }, locale)
+                  : t('task.deleteConfirm', { title: view.task.title }, locale)}
+              </p>
+              <DsButton
+                variant="danger"
+                disabled={busy}
+                onClick={() => {
+                  void run(
+                    () => commands.deleteTask(id, 'delete-task', confirmDelete === 'history'),
+                    true,
+                  )
+                }}
+              >
+                {t('common.confirmDelete', undefined, locale)}
+              </DsButton>
+              <DsButton variant="secondary" disabled={busy} onClick={() => setConfirmDelete('none')}>
+                {t('common.cancel', undefined, locale)}
+              </DsButton>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  )
+
+  if (inline) {
+    return (
+      <section className="bento-inspector-details" aria-label={t('common.edit', undefined, locale)}>
+        <div className="bento-inspector-head">
+          <h2 className="ds-t-card">{t('common.edit', undefined, locale)}</h2>
+          <DsIconButton
+            variant="subtle"
+            aria-label={t('common.close', undefined, locale)}
+            onClick={() => { if (!busy) close() }}
+          >
+            <DsIcon name="close" size={16} />
+          </DsIconButton>
+        </div>
+        <div className="bento-inspector-details-body">
+          {bodyContent}
+          {saveButton}
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <DsBottomSheet
+      open
+      title={t('common.edit', undefined, locale)}
+      dirty={dirty}
+      onClose={() => { if (!busy) close() }}
+      footer={saveButton}
+    >
+      {bodyContent}
+    </DsBottomSheet>
+  )
+}

@@ -1,0 +1,293 @@
+import { createContext, useContext, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { DsIcon, type DsIconName } from './DsIcon'
+import { DsIconButton } from './DsPrimitives'
+import { useLayoutMode, type LayoutMode } from './useMediaQuery'
+import type { NavTabId } from '../ui/navigation-state'
+import type { ResolvedTheme } from '../settings/preferences'
+import { t, useLocale } from '../i18n'
+
+interface InspectorContextValue {
+  hostEl: HTMLDivElement | null
+  layoutMode: LayoutMode
+  assistantDocked: boolean
+}
+
+const InspectorRailContext = createContext<InspectorContextValue>({
+  hostEl: null,
+  layoutMode: 'mobile',
+  assistantDocked: false,
+})
+
+export function useDesktopInspectorAvailable(): boolean {
+  const ctx = useContext(InspectorRailContext)
+  return ctx.layoutMode !== 'mobile' && ctx.hostEl !== null
+}
+
+/**
+ * Portals view-specific contextual inspector UI into the Desktop Bento right rail.
+ * Only renders when `active` is true and the desktop Bento shell inspector host is mounted.
+ */
+export function DsInspectorSlot({
+  active,
+  children,
+}: {
+  active: boolean
+  children: ReactNode
+}) {
+  const { hostEl, layoutMode } = useContext(InspectorRailContext)
+  if (!active || layoutMode === 'mobile' || !hostEl) return null
+  return createPortal(children, hostEl)
+}
+
+export interface BentoNavItem {
+  id: NavTabId
+  label: string
+  icon: DsIconName
+  count?: number
+}
+
+export interface BentoFolderLink {
+  id: string
+  title: string
+  color: string
+  projectCount: number
+}
+
+export function DsShell({
+  activeTab,
+  navItems,
+  folders,
+  resolvedTheme,
+  centerTitle,
+  centerSubtitle,
+  centerActions,
+  syncSlot,
+  assistantDocked,
+  assistantSlot,
+  tabletInspectorOpen,
+  onToggleTabletInspector,
+  onSelectTab,
+  onSelectFolder,
+  onQuickNew,
+  onOpenSearch,
+  onToggleTheme,
+  onOpenAssistant,
+  onOpenSettings,
+  mobileShell,
+  children,
+}: {
+  activeTab: NavTabId
+  navItems: readonly BentoNavItem[]
+  folders: readonly BentoFolderLink[]
+  resolvedTheme: ResolvedTheme
+  centerTitle: ReactNode
+  centerSubtitle?: string
+  centerActions?: ReactNode
+  syncSlot?: ReactNode
+  assistantDocked: boolean
+  assistantSlot?: ReactNode
+  tabletInspectorOpen: boolean
+  onToggleTabletInspector: () => void
+  onSelectTab: (tab: NavTabId) => void
+  onSelectFolder: (folderId: string) => void
+  onQuickNew: () => void
+  onOpenSearch: () => void
+  onToggleTheme: () => void
+  onOpenAssistant: () => void
+  onOpenSettings: () => void
+  mobileShell: ReactNode
+  children: ReactNode
+}) {
+  const locale = useLocale()
+  const layoutMode = useLayoutMode()
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null)
+  const isDesktop = layoutMode === 'desktop'
+  const isTablet = layoutMode === 'tablet'
+
+  if (layoutMode === 'mobile') {
+    return (
+      <InspectorRailContext.Provider value={{ hostEl: null, layoutMode: 'mobile', assistantDocked: false }}>
+        {mobileShell}
+      </InspectorRailContext.Provider>
+    )
+  }
+
+  const showInspectorColumn = isDesktop || (isTablet && (tabletInspectorOpen || assistantDocked))
+
+  const inspectorNode = (
+    <aside className="bento-inspector" aria-label={t('shell.inspector', undefined, locale)}>
+      {assistantDocked && assistantSlot ? (
+        <div className="bento-inspector-assistant">{assistantSlot}</div>
+      ) : null}
+      <div
+        ref={setHostEl}
+        className="bento-inspector-host"
+        hidden={assistantDocked}
+      />
+    </aside>
+  )
+
+  return (
+    <InspectorRailContext.Provider value={{ hostEl, layoutMode, assistantDocked }}>
+      <div
+        className="bento-shell"
+        data-mode={layoutMode}
+        data-assistant-docked={assistantDocked ? 'true' : 'false'}
+        data-has-inspector={showInspectorColumn ? 'true' : 'false'}
+      >
+        <aside className="bento-sidebar" aria-label="Navigation">
+          <div className="bento-brand-row">
+            <div className="bento-brand">
+              <span className="bento-brand-mark" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2" width="5" height="12" rx="1.5" fill="currentColor" />
+                  <rect x="9" y="2" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.85" />
+                  <rect x="9" y="9" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.55" />
+                </svg>
+              </span>
+              <span className="bento-brand-name">PlanUI</span>
+            </div>
+            {syncSlot}
+          </div>
+
+          <button
+            type="button"
+            className="bento-search-trigger"
+            onClick={onOpenSearch}
+            aria-label={`${t('shell.quickSearch', undefined, locale)} (Ctrl+K)`}
+          >
+            <DsIcon name="search" size={15} />
+            <span className="bento-search-trigger-label">{t('shell.quickSearch', undefined, locale)}</span>
+            <kbd className="bento-kbd">Ctrl K</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="bento-primary-cta"
+            onClick={onQuickNew}
+          >
+            <DsIcon name="plus" size={16} />
+            <span>{t('shell.newTask', undefined, locale)}</span>
+          </button>
+
+          <div className="bento-sidebar-scroll">
+            <nav className="bento-nav" aria-label={t('cmdPalette.groupNav', undefined, locale)}>
+              {navItems.map(item => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="bento-nav-item"
+                  aria-current={activeTab === item.id ? 'page' : undefined}
+                  onClick={() => onSelectTab(item.id)}
+                >
+                  <DsIcon name={item.icon} size={18} />
+                  <span className="bento-nav-item-label">{item.label}</span>
+                  {item.count !== undefined && item.count > 0 ? (
+                    <span className="bento-nav-item-count ds-num">{item.count}</span>
+                  ) : null}
+                </button>
+              ))}
+            </nav>
+
+            <div className="bento-folders-section">
+              <div className="bento-section-title">{t('shell.foldersHeading', undefined, locale)}</div>
+              {folders.length === 0 ? (
+                <div className="ds-t-tertiary" style={{ padding: '4px 10px', fontSize: '0.75rem' }}>
+                  {t('shell.noFolders', undefined, locale)}
+                </div>
+              ) : (
+                folders.map(folder => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    className="bento-folder-btn"
+                    onClick={() => onSelectFolder(folder.id)}
+                  >
+                    <span className="bento-folder-dot" style={{ background: folder.color }} aria-hidden="true" />
+                    <span className="bento-folder-title">{folder.title}</span>
+                    {folder.projectCount > 0 ? (
+                      <span className="bento-nav-item-count ds-num">{folder.projectCount}</span>
+                    ) : null}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="bento-sidebar-footer">
+            <button
+              type="button"
+              className="bento-assistant-btn"
+              aria-pressed={assistantDocked}
+              onClick={onOpenAssistant}
+            >
+              <DsIcon name="assistant" size={16} />
+              <span className="bento-nav-item-label">{t('shell.assistant', undefined, locale)}</span>
+            </button>
+
+            <div className="bento-footer-tools">
+              <button
+                type="button"
+                className="bento-tool-pill"
+                onClick={onToggleTheme}
+                aria-label={resolvedTheme === 'dark' ? t('shell.switchToLight', undefined, locale) : t('shell.switchToDark', undefined, locale)}
+              >
+                <DsIcon name={resolvedTheme === 'dark' ? 'moon' : 'sun'} size={14} />
+                <span>{resolvedTheme === 'dark' ? t('shell.themeDark', undefined, locale) : t('shell.themeLight', undefined, locale)}</span>
+              </button>
+
+              <DsIconButton
+                variant="subtle"
+                aria-label={t('shell.settings', undefined, locale)}
+                onClick={onOpenSettings}
+              >
+                <DsIcon name="gear" size={16} />
+              </DsIconButton>
+            </div>
+          </div>
+        </aside>
+
+        <div className="bento-center">
+          <header className="bento-center-header">
+            <div className="bento-center-title-wrap">
+              <div className="bento-center-title">{centerTitle}</div>
+              {centerSubtitle ? (
+                <div className="bento-center-subtitle">{centerSubtitle}</div>
+              ) : null}
+            </div>
+            <div className="bento-center-actions">
+              {centerActions}
+              {isTablet ? (
+                <DsIconButton
+                  variant="subtle"
+                  aria-label={t('shell.toggleInspector', undefined, locale)}
+                  aria-pressed={tabletInspectorOpen}
+                  onClick={onToggleTabletInspector}
+                >
+                  <DsIcon name="panelRight" size={17} />
+                </DsIconButton>
+              ) : null}
+            </div>
+          </header>
+
+          <div className="bento-center-body">{children}</div>
+        </div>
+
+        {isDesktop ? inspectorNode : null}
+        {isTablet && (tabletInspectorOpen || assistantDocked) ? (
+          <div
+            className="bento-inspector-backdrop"
+            role="presentation"
+            onClick={e => {
+              if (e.target === e.currentTarget) onToggleTabletInspector()
+            }}
+          >
+            {inspectorNode}
+          </div>
+        ) : null}
+      </div>
+    </InspectorRailContext.Provider>
+  )
+}

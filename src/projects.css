@@ -133,6 +133,41 @@
   opacity: .72;
 }
 
+.proj-queued-after-active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-s-1);
+  margin-top: 4px;
+}
+
+.proj-queued-after-active-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--text-dim);
+  padding: 2px 2px 0;
+}
+
+.proj-card-btn[data-queued-secondary='true'] {
+  opacity: 1;
+  padding: 11px 14px;
+  padding-inline-end: 46px;
+  gap: 4px;
+  background: color-mix(in srgb, var(--ds-card) 68%, var(--ds-bg));
+}
+
+.proj-card-btn[data-queued-secondary='true'] .proj-card-title {
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--ds-tertiary) 88%, var(--ds-bg));
+}
+
+.proj-card-btn[data-queued-secondary='true'] .ds-t-meta {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+
 .proj-status-section > summary {
   cursor: pointer;
   padding-block: 10px;

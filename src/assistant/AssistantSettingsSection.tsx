@@ -162,8 +162,17 @@ export function AssistantSettingsSection({
               <DsIcon name={showKey ? 'eyeOff' : 'eye'} size={17} />
             </DsIconButton>
           </div>
-          {settings.apiKey && (
-            <div className="assistant-key-actions">
+          <div className="assistant-key-actions">
+            <a
+              href="https://aistudio.google.com/api-keys"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="assistant-key-link"
+            >
+              <span>{t('assistant.settings.getApiKeyLink', undefined, locale)}</span>
+              <DsIcon name="externalLink" size={14} />
+            </a>
+            {settings.apiKey && (
               <DsButton
                 variant="secondary"
                 className="sync-conflict-discard-btn"
@@ -171,8 +180,8 @@ export function AssistantSettingsSection({
               >
                 {t('assistant.settings.clearKey', undefined, locale)}
               </DsButton>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <DsField

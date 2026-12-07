@@ -76,10 +76,20 @@ export function AssistantScreen({
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   )
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dragDepthRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     const onOnline = () => setOnline(true)
@@ -173,6 +183,46 @@ export function AssistantScreen({
 
   function handleRemoveAttachment(id: string) {
     setPendingAttachments(prev => prev.filter(item => item.id !== id))
+  }
+
+  async function handleCopyMessage(messageId: string, text: string) {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    let copied = false
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text)
+        copied = true
+      } catch {
+        copied = false
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      textarea.setAttribute('readonly', '')
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      textarea.style.pointerEvents = 'none'
+      document.body.appendChild(textarea)
+      textarea.select()
+      try {
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      } finally {
+        document.body.removeChild(textarea)
+      }
+    }
+    if (!copied) return
+    setCopiedMessageId(messageId)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedMessageId(prev => (prev === messageId ? null : prev))
+      copyTimerRef.current = null
+    }, 1800)
   }
 
   function hasDraggedFiles(event: DragEvent): boolean {
@@ -438,28 +488,43 @@ export function AssistantScreen({
             {messages.map(msg => {
               const isUser = msg.role === 'user'
               const hasAttachments = Boolean(msg.attachments && msg.attachments.length > 0)
+              const hasText = msg.text.trim().length > 0
+              const isCopied = copiedMessageId === msg.id
               return (
                 <div
                   key={msg.id}
                   className={`assistant-bubble-row ${isUser ? 'assistant-bubble-row-user' : 'assistant-bubble-row-model'}`}
                 >
-                  <div className={`assistant-bubble ${isUser ? 'assistant-bubble-user' : 'assistant-bubble-model'}`}>
-                    {hasAttachments && (
-                      <MessageAttachmentsList
-                        attachments={msg.attachments!}
-                        previewsById={mediaPreviews}
-                        isUser={isUser}
-                        locale={locale}
-                        onPreviewImage={setLightboxImage}
-                      />
-                    )}
-                    {msg.text.trim().length > 0 && (
-                      <p className={`ds-t-body assistant-bubble-text ${hasAttachments ? 'assistant-bubble-text-after-media' : ''}`}>
-                        {msg.text}
-                      </p>
-                    )}
-                    {msg.planSummary && (
-                      <p className="ds-t-tertiary assistant-plan-summary-chip">{msg.planSummary}</p>
+                  <div className={`assistant-bubble-stack ${isUser ? 'assistant-bubble-stack-user' : 'assistant-bubble-stack-model'}`}>
+                    <div className={`assistant-bubble ${isUser ? 'assistant-bubble-user' : 'assistant-bubble-model'}`}>
+                      {hasAttachments && (
+                        <MessageAttachmentsList
+                          attachments={msg.attachments!}
+                          previewsById={mediaPreviews}
+                          isUser={isUser}
+                          locale={locale}
+                          onPreviewImage={setLightboxImage}
+                        />
+                      )}
+                      {hasText && (
+                        <p className={`ds-t-body assistant-bubble-text ${hasAttachments ? 'assistant-bubble-text-after-media' : ''}`}>
+                          {msg.text}
+                        </p>
+                      )}
+                      {msg.planSummary && (
+                        <p className="ds-t-tertiary assistant-plan-summary-chip">{msg.planSummary}</p>
+                      )}
+                    </div>
+                    {hasText && (
+                      <button
+                        type="button"
+                        className={`assistant-copy-btn ${isCopied ? 'assistant-copy-btn-copied' : ''}`}
+                        aria-label={t(isCopied ? 'assistant.copied' : 'assistant.copyMessage', undefined, locale)}
+                        onClick={() => { void handleCopyMessage(msg.id, msg.text) }}
+                      >
+                        <DsIcon name={isCopied ? 'check' : 'copy'} size={13} />
+                        <span>{t(isCopied ? 'assistant.copied' : 'assistant.copyMessage', undefined, locale)}</span>
+                      </button>
                     )}
                   </div>
                 </div>

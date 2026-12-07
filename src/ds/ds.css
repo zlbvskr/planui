@@ -1008,6 +1008,22 @@
   font-weight: 500;
 }
 .inline-preview-project > summary::-webkit-details-marker { display: none; }
+.inline-preview-project[data-queued-divider='true'] {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ds-line);
+}
+.inline-preview-project[data-queued-secondary='true'] > summary {
+  min-height: 28px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--ds-tertiary) 86%, var(--ds-bg));
+}
+.inline-preview-project[data-queued-secondary='true'] .inline-preview-task {
+  font-size: 0.8125rem;
+  color: var(--ds-tertiary);
+}
 .inline-preview-project-body, .inline-preview-stage > .inline-preview-list { padding-inline-start: 14px; }
 .inline-preview-stage > .ds-t-meta {
   font-weight: 600;

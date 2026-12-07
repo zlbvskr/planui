@@ -77,7 +77,7 @@ export function WishesView({
   const [season, setSeason] = useState<SeasonFilter>('all')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [openFolderId, setOpenFolderId] = useState<string | null>(() => loadNavState().wishesFolderId)
-  const [expandedFolders, setExpandedFolders] = useState<ReadonlySet<string>>(new Set())
+  const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
   const [createOpen, setCreateOpen] = useState(false)
   const [editWish, setEditWish] = useState<Wish | null>(null)
   const [editFolder, setEditFolder] = useState<{ folder: WishFolder; initialDelete: boolean } | null>(null)
@@ -103,7 +103,7 @@ export function WishesView({
       setEditFolder(null)
       setSuppressNavAnim(false)
       setOpenFolderId(null)
-      setExpandedFolders(new Set())
+      setCollapsedFolders(new Set())
       saveNavPatch({ wishesFolderId: null })
       saveTabScroll('wishes', 0)
       if (scrollRef.current) scrollRef.current.scrollTop = 0
@@ -369,7 +369,7 @@ export function WishesView({
         {folders.map(folder => {
           const wishes = sortWishes(data.wishes.filter(wish => wish.wishFolderId === folder.id && filterMatches(wish)))
           const nested = foldersSorted.filter(child => child.parentFolderId === folder.id)
-          const expanded = expandedFolders.has(folder.id)
+          const expanded = !collapsedFolders.has(folder.id)
           const contentsId = `wish-folder-contents-${folder.id}`
           const color = wishFolderDotColor(folderIndexById.get(folder.id) ?? 0)
           const edit = () => setEditFolder({ folder, initialDelete: false })
@@ -384,7 +384,7 @@ export function WishesView({
               onLongPress={edit}
               trailingAction={<>
                 <InlineContentsButton title={folder.title} expanded={expanded} controls={contentsId} onToggle={() => {
-                  setExpandedFolders(previous => {
+                  setCollapsedFolders(previous => {
                     const next = new Set(previous)
                     if (next.has(folder.id)) next.delete(folder.id)
                     else next.add(folder.id)

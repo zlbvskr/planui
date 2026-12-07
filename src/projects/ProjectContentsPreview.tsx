@@ -1,3 +1,4 @@
+import { getProjectLifecycle } from '../domain/mission-graph'
 import type { Dataset, Project, Task } from '../domain/types'
 import { DsIcon } from '../ds/DsIcon'
 import { t, useLocale } from '../i18n'
@@ -47,17 +48,42 @@ export function ProjectContentsPreview({ data, project }: { data: ProjectContent
   )
 }
 
-export function FolderContentsPreview({ data, projects }: { data: ProjectContents; projects: readonly Project[] }) {
+export function FolderContentsPreview({
+  data,
+  projects,
+  dimQueued = false,
+}: {
+  data: ProjectContents
+  projects: readonly Project[]
+  dimQueued?: boolean
+}) {
   const locale = useLocale()
   if (!projects.length) return <p className="ds-t-meta">{t('projects.noPreviewProjects', undefined, locale)}</p>
+  let seenNonQueued = false
+  let markedQueuedDivider = false
   return (
     <div className="inline-preview-groups">
-      {projects.map(project => (
-        <details className="inline-preview-project" key={project.id}>
-          <summary className={project.status === 'completed' ? 'ds-row-title-done' : undefined}>{project.title}</summary>
-          <div className="inline-preview-project-body"><ProjectContentsPreview data={data} project={project} /></div>
-        </details>
-      ))}
+      {projects.map(project => {
+        const isQueuedSecondary = dimQueued && getProjectLifecycle(project) === 'queued'
+        if (!isQueuedSecondary) seenNonQueued = true
+        const showQueuedDivider = isQueuedSecondary && seenNonQueued && !markedQueuedDivider
+        if (showQueuedDivider) markedQueuedDivider = true
+        return (
+          <details
+            className="inline-preview-project"
+            data-queued-secondary={isQueuedSecondary ? 'true' : undefined}
+            data-queued-divider={showQueuedDivider ? 'true' : undefined}
+            key={project.id}
+          >
+            <summary className={project.status === 'completed' ? 'ds-row-title-done' : undefined}>
+              {project.title}
+            </summary>
+            <div className="inline-preview-project-body">
+              <ProjectContentsPreview data={data} project={project} />
+            </div>
+          </details>
+        )
+      })}
     </div>
   )
 }

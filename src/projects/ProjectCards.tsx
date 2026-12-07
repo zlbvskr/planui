@@ -117,7 +117,7 @@ export function FolderDraggableRow({
 }) {
   const locale = useLocale()
   const contentsId = useId()
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(true)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const reorderPointerRef = useRef<number | null>(null)
 
@@ -257,6 +257,7 @@ export function ProjectSwipeCard({
   mission,
   onActivate,
   busy = false,
+  secondaryQueued = false,
   entering = false,
   canDrag = false,
   isReordering = false,
@@ -277,6 +278,7 @@ export function ProjectSwipeCard({
   mission: MissionState
   onActivate: () => void
   busy?: boolean
+  secondaryQueued?: boolean
   entering?: boolean
   canDrag?: boolean
   isReordering?: boolean
@@ -326,6 +328,7 @@ export function ProjectSwipeCard({
       ref={registerEl}
       className="proj-card-swipe"
       data-project-id={project.id}
+      data-queued-secondary={secondaryQueued ? 'true' : undefined}
       data-swipe={swipe.swipeState}
       data-entering={entering ? 'true' : undefined}
       data-reordering={isReordering ? 'true' : undefined}
@@ -357,6 +360,7 @@ export function ProjectSwipeCard({
           data-sliding-out={swipe.slidingOut ? 'true' : undefined}
           data-archived={archived ? 'true' : undefined}
           data-muted={mode === 'queued' || mode === 'frozen' ? 'true' : undefined}
+          data-queued-secondary={secondaryQueued ? 'true' : undefined}
           style={swipe.offsetX !== 0 ? { transform: `translate3d(${swipe.offsetX}px, 0, 0)` } : undefined}
           onPointerDown={e => {
             reorderPointerRef.current = null

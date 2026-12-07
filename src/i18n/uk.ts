@@ -934,6 +934,8 @@ export const uk = {
   'assistant.errorRateLimited': 'Досягнуто ліміту запитів Gemini (429). Зачекайте трохи й повторіть.',
   'assistant.errorUnavailable': 'Сервіс Gemini тимчасово недоступний (503). Повторіть через кілька секунд.',
   'assistant.errorUpstream': 'Не вдалося отримати відповідь від Gemini. Спробуйте ще раз.',
+  'assistant.copyMessage': 'Копіювати текст',
+  'assistant.copied': 'Скопійовано',
 
   // Assistant Settings
   'settings.groupAssistant': 'AI-асистент',
@@ -942,6 +944,7 @@ export const uk = {
   'assistant.settings.openChat': 'Відкрити екран асистента',
   'assistant.settings.apiKeyLabel': 'Gemini API Key (лише на цьому пристрої)',
   'assistant.settings.apiKeyPlaceholder': 'AIza…',
+  'assistant.settings.getApiKeyLink': 'Отримати API-ключ у Google AI Studio',
   'assistant.settings.showKey': 'Показати ключ',
   'assistant.settings.hideKey': 'Сховати ключ',
   'assistant.settings.clearKey': 'Очистити',

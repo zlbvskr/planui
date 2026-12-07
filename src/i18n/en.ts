@@ -936,6 +936,8 @@ export const en: Record<TranslationKey, string> = {
   'assistant.errorRateLimited': 'Gemini rate limit reached (429). Please wait a moment and try again.',
   'assistant.errorUnavailable': 'Gemini service is temporarily unavailable (503). Try again in a few seconds.',
   'assistant.errorUpstream': 'Failed to get a response from Gemini. Please try again.',
+  'assistant.copyMessage': 'Copy text',
+  'assistant.copied': 'Copied',
 
   // Assistant Settings
   'settings.groupAssistant': 'AI Assistant',
@@ -944,6 +946,7 @@ export const en: Record<TranslationKey, string> = {
   'assistant.settings.openChat': 'Open Assistant screen',
   'assistant.settings.apiKeyLabel': 'Gemini API Key (device-local only)',
   'assistant.settings.apiKeyPlaceholder': 'AIza…',
+  'assistant.settings.getApiKeyLink': 'Get an API key in Google AI Studio',
   'assistant.settings.showKey': 'Show key',
   'assistant.settings.hideKey': 'Hide key',
   'assistant.settings.clearKey': 'Clear',

@@ -1,11 +1,10 @@
-import { PROJECT_LIFECYCLES } from '../domain/schemas'
 import { getProjectLifecycle } from '../domain/mission-graph'
 import type { buildMissionGraph, MissionRef, MissionState } from '../domain/mission-graph'
 import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
 import type { Dataset, Folder, Project, ProjectLifecycle, Stage, StageExecutionMode, Task } from '../domain/types'
 import { DsButton, DsCard, DsChip, DsChipScroll, DsCollapsible, DsEmptyState, DsIcon, DsIconButton, DsRow, DsSegmented } from '../ds/components'
 import { DsBackRow } from '../ds/DsBackRow'
-import { formatNumericDate, t, useLocale, type TranslationKey } from '../i18n'
+import { formatNumericDate, t, useLocale } from '../i18n'
 import { StageModeControl } from './MissionFields'
 import { MissionMap } from './MissionMap'
 import {
@@ -18,6 +17,15 @@ import {
 } from './ProjectCards'
 import { FolderContentsPreview } from './ProjectContentsPreview'
 import {
+  countProjectsByLifecycle,
+  getProjectSectionModes,
+  isProjectVisibleInFilter,
+  LIFECYCLE_FILTER_OPTIONS,
+  matchesProjectFilter,
+  orderProjectsForFilter,
+  type ProjectFilter,
+} from './projectFilter'
+import {
   blockerTitle,
   buildStageSectionSummary,
   buildTaskRowMeta,
@@ -25,44 +33,13 @@ import {
   type ProjectCardSummary,
 } from './projectHelpers'
 
-export type ProjectFilter = 'active' | 'limited' | 'queued' | 'frozen' | 'completed' | 'all'
+export {
+  countProjectsByLifecycle,
+  LIFECYCLE_FILTER_OPTIONS,
+  matchesProjectFilter,
+  type ProjectFilter,
+}
 export type ProjectViewMode = 'list' | 'map'
-
-export const LIFECYCLE_FILTER_OPTIONS: readonly { value: ProjectFilter; labelKey: TranslationKey }[] = [
-  { value: 'active', labelKey: 'mission.lifecycle.active' },
-  { value: 'limited', labelKey: 'mission.lifecycle.limited' },
-  { value: 'queued', labelKey: 'mission.lifecycle.queued' },
-  { value: 'frozen', labelKey: 'mission.lifecycle.frozen' },
-  { value: 'completed', labelKey: 'filter.completed' },
-  { value: 'all', labelKey: 'filter.all' },
-]
-
-export function matchesProjectFilter(
-  project: Pick<Project, 'lifecycle' | 'status'>,
-  filter: ProjectFilter,
-): boolean {
-  const mode = getProjectLifecycle(project)
-  if (filter === 'all') return true
-  if (filter === 'completed') return mode === 'completed' || mode === 'archived'
-  return mode === filter
-}
-
-export function countProjectsByLifecycle(projects: readonly Project[]): Record<ProjectFilter, number> {
-  const counts: Record<ProjectFilter, number> = {
-    active: 0,
-    limited: 0,
-    queued: 0,
-    frozen: 0,
-    completed: 0,
-    all: projects.length,
-  }
-  for (const project of projects) {
-    const mode = getProjectLifecycle(project)
-    if (mode === 'completed' || mode === 'archived') counts.completed += 1
-    else counts[mode] += 1
-  }
-  return counts
-}
 
 export type ProjectEditorTarget = {
   item: ProjectItem
@@ -209,7 +186,7 @@ export function ProjectsRootLevel({
 }) {
   const locale = useLocale()
   const hasFolderDrag = Boolean(folderDrag)
-  const matchingRootProjects = rootProjects.filter(project => matchesProjectFilter(project, filter))
+  const matchingRootProjects = rootProjects.filter(project => isProjectVisibleInFilter(project, filter))
 
   return (
     <>
@@ -219,9 +196,10 @@ export function ProjectsRootLevel({
         <DsCard flush className={hasFolderDrag ? 'proj-drag-overflow' : undefined}>
           <ul className="ds-row-list proj-folder-list">
             {foldersSorted.map(folder => {
-              const projects = snapshot.projects.filter(
-                p => p.folderId === folder.id && matchesProjectFilter(p, filter),
-              ).sort((a, b) => a.priority - b.priority || a.order - b.order)
+              const projects = orderProjectsForFilter(
+                snapshot.projects.filter(p => p.folderId === folder.id),
+                filter,
+              )
               const isEmptyFolder =
                 !snapshot.projects.some(p => p.folderId === folder.id) &&
                 !snapshot.goals.some(g => g.folderId === folder.id)
@@ -236,7 +214,7 @@ export function ProjectsRootLevel({
                   key={folder.id}
                   folder={folder}
                   count={projects.length}
-                  contents={<FolderContentsPreview data={snapshot} projects={projects} />}
+                  contents={<FolderContentsPreview data={snapshot} projects={projects} dimQueued={filter === 'active'} />}
                   isEmptyFolder={isEmptyFolder}
                   entering={newFolderIds.has(folder.id)}
                   canReorder={foldersSorted.length >= 2}
@@ -401,7 +379,7 @@ export function ProjectsFolderLevel({
       item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
       initialAction: 'edit',
     })
-  const visibleFolderProjects = folderProjects.filter(p => matchesProjectFilter(p, filter))
+  const visibleFolderProjects = folderProjects.filter(p => isProjectVisibleInFilter(p, filter))
 
   return (
     <>
@@ -521,12 +499,7 @@ function ProjectStatusSections({
   onSwipeDeleteProject: (project: Project) => void
 }) {
   const locale = useLocale()
-  const modes: readonly ProjectLifecycle[] =
-    filter === 'completed'
-      ? ['completed', 'archived']
-      : filter === 'all'
-        ? PROJECT_LIFECYCLES
-        : [filter]
+  const modes = getProjectSectionModes(filter)
   const {
     projectDrag,
     canDropIntoFolder = false,
@@ -548,6 +521,7 @@ function ProjectStatusSections({
         : rawEntries
     const sectionIds = rawEntries.map(p => p.id)
     const canDragSection = filter !== 'completed' && (rawEntries.length >= 2 || canDropIntoFolder)
+    const isQueuedAfterActive = filter === 'active' && mode === 'queued'
 
     const cards = (
       <div className="proj-card-list">
@@ -562,6 +536,7 @@ function ProjectStatusSections({
               mission={graph.project(project.id)}
               onActivate={() => onActivateProject(project)}
               busy={busy}
+              secondaryQueued={isQueuedAfterActive}
               entering={newProjectIds.has(project.id)}
               canDrag={canDragSection}
               isReordering={isReordering}
@@ -587,6 +562,16 @@ function ProjectStatusSections({
         })}
       </div>
     )
+    if (isQueuedAfterActive) {
+      return (
+        <div key={mode} className="proj-queued-after-active">
+          <p className="proj-queued-after-active-label">
+            {t('mission.lifecycle.queued', undefined, locale)} · {entries.length}
+          </p>
+          {cards}
+        </div>
+      )
+    }
     return filter !== 'all' || mode === 'active' ? (
       <div key={mode}>{cards}</div>
     ) : (

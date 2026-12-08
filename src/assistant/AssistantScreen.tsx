@@ -34,6 +34,7 @@ import {
 } from './attachments'
 import { runAssistantTurn, scheduleIdleSummarization } from './gemini'
 import { MAX_ATTACHMENTS_PER_MESSAGE } from './limits'
+import { AssistantPermissionCard } from './AssistantPermissionCard'
 import { applyPendingPlan, type PendingPlan } from './plan-executor'
 import {
   getLastActiveThreadId,
@@ -378,16 +379,18 @@ export function AssistantScreen({
     }
   }
 
-  async function handleApplyPlan() {
-    if (!pendingPlan || applyingPlan || pendingPlan.validationErrors.length > 0) return
+  async function handleApplyPlan(approvedPlan: PendingPlan) {
+    if (!approvedPlan || applyingPlan || approvedPlan.validationErrors.length > 0) return
+    if (approvedPlan.items.length === 0) return
     setApplyingPlan(true)
     setErrorMsg(null)
     try {
       const res = await applyPendingPlan({
         db: database,
         commands,
-        plan: pendingPlan,
+        plan: approvedPlan,
         locale,
+        defaultTimeZone: timeZone,
       })
       if (!res.ok) {
         setErrorMsg(res.errors.join(' '))
@@ -405,6 +408,19 @@ export function AssistantScreen({
       commands.syncGeneration()
     } finally {
       setApplyingPlan(false)
+    }
+  }
+
+  async function handleDeclinePlan() {
+    if (!pendingPlan || applyingPlan) return
+    setPendingPlan(null)
+    setErrorMsg(null)
+    if (activeThreadId) {
+      await appendMessage(database, {
+        threadId: activeThreadId,
+        role: 'assistant',
+        text: t('assistant.permission.declinedMessage', undefined, locale),
+      })
     }
   }
 
@@ -541,40 +557,13 @@ export function AssistantScreen({
         )}
 
         {pendingPlan && (
-          <div className="ds-panel-inset ds-stack-2 assistant-plan-card" role="region" aria-label={t('assistant.planTitle', undefined, locale)}>
-            <h3 className="ds-t-card">{t('assistant.planTitle', undefined, locale)}</h3>
-            <ul className="assistant-plan-list">
-              {pendingPlan.items.map(item => (
-                <li key={item.key} className={`assistant-plan-item assistant-plan-item-${item.kind}`}>
-                  <span className="assistant-plan-dot" aria-hidden="true" />
-                  <span className="ds-t-body">{item.label}</span>
-                </li>
-              ))}
-            </ul>
-            {pendingPlan.validationErrors.length > 0 && (
-              <div className="ds-stack-1" role="alert">
-                {pendingPlan.validationErrors.map((err, idx) => (
-                  <p key={idx} className="ds-field-error">{err}</p>
-                ))}
-              </div>
-            )}
-            <div className="ds-data-actions-grid">
-              <DsButton
-                variant="secondary"
-                disabled={applyingPlan}
-                onClick={() => setPendingPlan(null)}
-              >
-                {t('assistant.cancelPlan', undefined, locale)}
-              </DsButton>
-              <DsButton
-                variant="primary"
-                disabled={applyingPlan || pendingPlan.validationErrors.length > 0}
-                onClick={() => { void handleApplyPlan() }}
-              >
-                {t('assistant.applyPlan', undefined, locale)}
-              </DsButton>
-            </div>
-          </div>
+          <AssistantPermissionCard
+            plan={pendingPlan}
+            applying={applyingPlan}
+            locale={locale}
+            onApprove={approved => { void handleApplyPlan(approved) }}
+            onDecline={() => { void handleDeclinePlan() }}
+          />
         )}
 
         {errorMsg && (

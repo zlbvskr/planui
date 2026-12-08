@@ -3,16 +3,70 @@ import { t, type Locale } from '../i18n'
 import type { ProposedWriteCall } from './plan-executor'
 
 export const missionCreates: Partial<Record<string, TableName>> = {
-  createTask: 'tasks', createProject: 'projects', createStage: 'stages', createWish: 'wishes',
+  createTask: 'tasks',
+  createProject: 'projects',
+  createStage: 'stages',
+  createWish: 'wishes',
+  createFolder: 'folders',
+  createWishFolder: 'wishFolders',
+  createGoal: 'goals',
+  createSphere: 'spheres',
+  createRoutine: 'routines',
+  createShiftTemplate: 'shiftTemplates',
 }
 export const missionEdits: Partial<Record<string, TableName>> = {
-  editTask: 'tasks', editProject: 'projects', editStage: 'stages', editWish: 'wishes',
+  editTask: 'tasks',
+  editProject: 'projects',
+  editStage: 'stages',
+  editWish: 'wishes',
+  editFolder: 'folders',
+  editWishFolder: 'wishFolders',
+  editEvent: 'events',
+  editGoal: 'goals',
+  editSphere: 'spheres',
+  editRoutine: 'routines',
+  editShiftTemplate: 'shiftTemplates',
+}
+
+const directIdTables: Partial<Record<string, TableName>> = {
+  moveTask: 'tasks',
+  deleteTask: 'tasks',
+  completeTask: 'tasks',
+  restoreTask: 'tasks',
+  deleteFolder: 'folders',
+  deleteProject: 'projects',
+  completeStage: 'stages',
+  deleteStage: 'stages',
+  deleteEvent: 'events',
+  completeGoal: 'goals',
+  archiveGoal: 'goals',
+  deleteGoal: 'goals',
+  archiveSphere: 'spheres',
+  deleteSphere: 'spheres',
+  purchaseWish: 'wishes',
+  restoreWish: 'wishes',
+  deleteWish: 'wishes',
+  deleteWishFolder: 'wishFolders',
+  deleteRoutine: 'routines',
+  deleteShiftTemplate: 'shiftTemplates',
 }
 
 const references = {
-  taskId: 'tasks', projectId: 'projects', stageId: 'stages', folderId: 'folders',
-  wishFolderId: 'wishFolders', budgetGoalId: 'goals', blockedByWishId: 'wishes',
-  blockedByProjectId: 'projects', blockedByStageId: 'stages', unlocksProjectId: 'projects',
+  taskId: 'tasks',
+  projectId: 'projects',
+  stageId: 'stages',
+  folderId: 'folders',
+  wishFolderId: 'wishFolders',
+  parentFolderId: 'wishFolders',
+  budgetGoalId: 'goals',
+  sphereId: 'spheres',
+  reassignGoalsToSphereId: 'spheres',
+  routineId: 'routines',
+  templateId: 'shiftTemplates',
+  blockedByWishId: 'wishes',
+  blockedByProjectId: 'projects',
+  blockedByStageId: 'stages',
+  unlocksProjectId: 'projects',
 } as const
 const lists = { dependsOnProjectIds: 'projects', dependsOnStageIds: 'stages', dependsOnTaskIds: 'tasks' } as const
 type PlanReference = { id: string; table: TableName; title: string }
@@ -32,7 +86,7 @@ export function readPlanAlias(call: ProposedWriteCall, aliases: PlanReferences, 
 }
 
 export function resolvePlanReferences(call: ProposedWriteCall, aliases: PlanReferences, locale: Locale): ProposedWriteCall {
-  const expectedId = missionEdits[call.name] ?? (['moveTask', 'deleteTask', 'completeTask'].includes(call.name) ? 'tasks' : undefined)
+  const expectedId = missionEdits[call.name] ?? directIdTables[call.name]
   const resolve = (value: unknown, expected: TableName) => {
     if (typeof value !== 'string' || !value.startsWith('$')) return value
     const ref = aliases.get(value)

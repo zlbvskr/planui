@@ -1,0 +1,370 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import type { Dataset } from '../domain/types'
+import {
+  buildPendingPlanFromDataset,
+  filterPendingPlanBySelection,
+  validatePendingPlanForDataset,
+} from './plan-executor'
+import { DELETE_TOOL_NAMES, queryDatabaseRecords, WRITE_TOOL_NAMES } from './tools'
+
+const NOW = '2026-12-08T10:00:00.000000000Z'
+
+const IDS = {
+  sphereUsed: '11111111-1111-4111-8111-111111111111',
+  sphereUnused: '22222222-2222-4222-8222-222222222222',
+  folder: '33333333-3333-4333-8333-333333333333',
+  project: '44444444-4444-4444-8444-444444444444',
+  stage: '55555555-5555-4555-8555-555555555555',
+  taskOpen: '66666666-6666-4666-8666-666666666666',
+  taskDone: '77777777-7777-4777-8777-777777777777',
+  event: '88888888-8888-4888-8888-888888888888',
+  goal: '99999999-9999-4999-8999-999999999999',
+  wish: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  routine: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  shiftTpl: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+  shift: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+}
+
+function makeDataset(): Dataset {
+  return {
+    settings: [],
+    spheres: [
+      {
+        id: IDS.sphereUsed,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        name: 'Робота',
+        color: '#5B46E5',
+        tenDescription: 'Фокус',
+        archivedAt: null,
+        measure: null,
+        order: 0,
+      },
+      {
+        id: IDS.sphereUnused,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        name: 'Хобі',
+        color: '#15803D',
+        tenDescription: '',
+        archivedAt: null,
+        measure: null,
+        order: 1,
+      },
+    ],
+    balanceEntries: [],
+    goals: [
+      {
+        id: IDS.goal,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Запустити реліз',
+        sphereId: IDS.sphereUsed,
+        folderId: null,
+        projectId: null,
+        folderActiveOnly: false,
+        finance: null,
+        measure: null,
+        deadline: '2026-12-30',
+        startDate: '2026-12-01',
+        completedAt: null,
+        archivedAt: null,
+        horizon: 'operational',
+        order: 0,
+      },
+    ],
+    folders: [
+      {
+        id: IDS.folder,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Продукт',
+        color: '#5B46E5',
+        deadline: null,
+        measure: null,
+        order: 0,
+      },
+    ],
+    projects: [
+      {
+        id: IDS.project,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'PlanUI 2.0',
+        folderId: IDS.folder,
+        budgetGoalId: null,
+        status: 'active',
+        lifecycle: 'active',
+        startDate: null,
+        priority: 1,
+        blocker: null,
+        blockerRef: null,
+        deadline: null,
+        progressMode: 'tasks',
+        measure: null,
+        order: 0,
+      },
+    ],
+    stages: [
+      {
+        id: IDS.stage,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Етап 1',
+        projectId: IDS.project,
+        number: 1,
+        deadline: null,
+        progressMode: 'tasks',
+        measure: null,
+        order: 0,
+      },
+    ],
+    tasks: [
+      {
+        id: IDS.taskOpen,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Купити кабель',
+        projectId: IDS.project,
+        stageId: IDS.stage,
+        isReady: true,
+        state: 'open',
+        readyState: 'ready',
+        defaultDurationMinutes: 30,
+        completedAt: null,
+        completionContext: null,
+        completionHistory: [],
+        subtasks: [],
+        deadline: null,
+        measure: null,
+        order: 0,
+      },
+      {
+        id: IDS.taskDone,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Старе виконане завдання',
+        projectId: null,
+        stageId: null,
+        isReady: false,
+        state: 'completed',
+        readyState: 'completed',
+        defaultDurationMinutes: 30,
+        completedAt: NOW,
+        completionContext: { projectName: null, stageName: null, folderName: null },
+        completionHistory: [],
+        subtasks: [],
+        deadline: null,
+        measure: null,
+        order: 1,
+      },
+    ],
+    taskPlacements: [],
+    shiftTemplates: [
+      {
+        id: IDS.shiftTpl,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        label: 'Нічна',
+        startTime: '20:00',
+        endTime: '08:00',
+        endDayOffset: 1,
+        color: '#B45309',
+        order: 0,
+      },
+    ],
+    shifts: [
+      {
+        id: IDS.shift,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        templateId: IDS.shiftTpl,
+        startDate: '2026-12-08',
+        startInstant: '2026-12-08T18:00:00.000000000Z',
+        endInstant: '2026-12-09T06:00:00.000000000Z',
+        timeZone: 'Europe/Kyiv',
+        label: 'Нічна',
+        color: '#B45309',
+        measure: null,
+        order: 0,
+      },
+    ],
+    events: [
+      {
+        id: IDS.event,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Огляд у стоматолога',
+        date: '2026-12-10',
+        timeZone: 'Europe/Kyiv',
+        color: '#15803D',
+        recurrence: null,
+        timing: { kind: 'allDay' },
+        measure: null,
+        order: 0,
+      },
+    ],
+    wishFolders: [],
+    wishes: [
+      {
+        id: IDS.wish,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Монітор 4K',
+        wishFolderId: null,
+        kind: 'purchase',
+        urgency: 'timely',
+        currency: 'UAH',
+        price: null,
+        saved: null,
+        deadline: null,
+        tags: [],
+        blockedByProjectId: null,
+        unlocksProjectId: null,
+        purchasedAt: null,
+        measure: null,
+        order: 0,
+      },
+    ],
+    routines: [
+      {
+        id: IDS.routine,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        title: 'Ранкова зарядка',
+        kind: 'daily',
+        weeklyTarget: null,
+      },
+    ],
+    routineMarks: [],
+  }
+}
+
+test('queryDatabaseRecords filters events, routines, and shifts with exact IDs', () => {
+  const ds = makeDataset()
+  const eventsRes = queryDatabaseRecords(ds, { table: 'events', query: 'стоматолога' })
+  assert.equal(eventsRes.count, 1)
+  assert.equal((eventsRes.records as Array<{ id: string }>)[0]!.id, IDS.event)
+
+  const routinesRes = queryDatabaseRecords(ds, { table: 'routines' })
+  assert.equal(routinesRes.count, 1)
+  assert.equal((routinesRes.records as Array<{ id: string }>)[0]!.id, IDS.routine)
+
+  const shiftsRes = queryDatabaseRecords(ds, { table: 'shifts', query: '2026-12-08' })
+  assert.equal(shiftsRes.count, 1)
+  assert.equal((shiftsRes.records as Array<{ startDate: string }>)[0]!.startDate, '2026-12-08')
+})
+
+test('every delete tool is registered as a write tool requiring permission', () => {
+  for (const name of DELETE_TOOL_NAMES) {
+    assert.equal(WRITE_TOOL_NAMES.has(name), true, `${name} must be in WRITE_TOOL_NAMES`)
+  }
+})
+
+test('buildPendingPlanFromDataset stages edits and deletes with accurate counts and details', () => {
+  const ds = makeDataset()
+  const plan = buildPendingPlanFromDataset(
+    ds,
+    [
+      { name: 'editEvent', args: { id: IDS.event, changes: { title: 'Стоматолог о 11:00', date: '2026-12-11' } } },
+      { name: 'deleteTask', args: { id: IDS.taskDone } },
+      { name: 'deleteRoutine', args: { id: IDS.routine } },
+      { name: 'eraseShifts', args: { dates: ['2026-12-08'] } },
+    ],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+
+  assert.deepEqual(plan.validationErrors, [])
+  assert.equal(plan.hasDeletes, true)
+  assert.equal(plan.editCount, 1)
+  assert.equal(plan.deleteCount, 3)
+  assert.equal(plan.items[0]!.kind, 'edit')
+  assert.match(plan.items[0]!.detail ?? '', /Стоматолог о 11:00/)
+  assert.equal(plan.items[1]!.kind, 'delete')
+  assert.match(plan.items[1]!.detail ?? '', /історію виконань/i)
+  assert.equal(plan.items[2]!.kind, 'delete')
+  assert.equal(plan.items[3]!.kind, 'delete')
+})
+
+test('validatePendingPlanForDataset prevents deleting a used sphere and allows deleting an unused sphere', () => {
+  const ds = makeDataset()
+  const usedErrors = validatePendingPlanForDataset(
+    ds,
+    [{ name: 'deleteSphere', args: { id: IDS.sphereUsed } }],
+    'en',
+    'Europe/Kyiv',
+  )
+  assert.equal(usedErrors.length, 1)
+
+  const unusedErrors = validatePendingPlanForDataset(
+    ds,
+    [{ name: 'deleteSphere', args: { id: IDS.sphereUnused } }],
+    'en',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(unusedErrors, [])
+})
+
+test('filterPendingPlanBySelection retains only user-approved operations and recomputes destructive state', () => {
+  const ds = makeDataset()
+  const plan = buildPendingPlanFromDataset(
+    ds,
+    [
+      { name: 'editEvent', args: { id: IDS.event, changes: { title: 'Оновлена подія' } } },
+      { name: 'deleteWish', args: { id: IDS.wish } },
+    ],
+    { add: ['Не ставити зустрічі після 19:00'] },
+    'uk',
+    'Europe/Kyiv',
+  )
+
+  assert.equal(plan.hasDeletes, true)
+  assert.equal(plan.items.length, 3)
+
+  // User unchecks the deleteWish operation and approves only editEvent + memory note
+  const approvedKeys = new Set([plan.items[0]!.key, plan.items[2]!.key])
+  const filtered = filterPendingPlanBySelection(plan, approvedKeys)
+
+  assert.equal(filtered.hasDeletes, false)
+  assert.equal(filtered.deleteCount, 0)
+  assert.equal(filtered.editCount, 1)
+  assert.equal(filtered.memoryCount, 1)
+  assert.equal(filtered.writes.length, 1)
+  assert.equal(filtered.writes[0]!.name, 'editEvent')
+  assert.deepEqual(filtered.memory.add, ['Не ставити зустрічі після 19:00'])
+})
+
+test('validatePendingPlanForDataset accepts both nested changes and flat edit fields', () => {
+  const ds = makeDataset()
+  const flatErrors = validatePendingPlanForDataset(
+    ds,
+    [{ name: 'editEvent', args: { id: IDS.event, title: 'Новий заголовок' } }],
+    'uk',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(flatErrors, [])
+
+  const missingErrors = validatePendingPlanForDataset(
+    ds,
+    [{ name: 'editEvent', args: { id: IDS.event } }],
+    'uk',
+    'Europe/Kyiv',
+  )
+  assert.equal(missingErrors.length, 1)
+})

@@ -4,8 +4,8 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { normalizeBasePath } from './src/pwa/base-path.ts'
 
-export default defineConfig(({ command }) => {
-  const defaultBase = command === 'build' ? '/planui/' : '/'
+export default defineConfig(() => {
+  const defaultBase = '/'
   const base = process.env.VITE_BASE ? normalizeBasePath(process.env.VITE_BASE) : defaultBase
   const assetPrefix = base === './' ? '' : base
   const rootScope = base === './' ? './' : base

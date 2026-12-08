@@ -66,11 +66,16 @@ export function WeekStrip({
               >
                 <span className="week-day-letter">{weekdayLabels[index]}</span>
                 <strong className="week-day-num">{date.day}</strong>
-                <span
-                  className="week-shift"
-                  style={shift ? ({ '--shift-color': shift.color } as CSSProperties) : undefined}
-                >
-                  {shift?.label ?? ''}
+                <span className="week-shift-stack" aria-hidden="true">
+                  {shift?.segments.map((segment, segIdx) => (
+                    <span
+                      key={`${segment.label}-${segIdx}`}
+                      className="week-shift-pill"
+                      style={{ '--shift-color': segment.color } as CSSProperties}
+                    >
+                      {segment.label}
+                    </span>
+                  ))}
                 </span>
               </button>
             )

@@ -11,6 +11,7 @@ import {
   MONTH_TOTAL_HEIGHT,
   firstDayShortMonth,
   monthBoundaryEdges,
+  selectMonthCellEvents,
   splitMonthDayEntries,
 } from './monthScroll'
 import type { MonthCellVisuals, MonthDayEntry } from './monthScroll'
@@ -106,7 +107,8 @@ export function MonthGrid({
               const isSelected = date.equals(selected)
               const targeted = previewSet.has(iso)
               const entries = entriesByDate.get(iso) ?? []
-              const { shifts: dayShifts } = splitMonthDayEntries(entries)
+              const { shifts: dayShifts, events: dayEvents } = splitMonthDayEntries(entries)
+              const { visible: visibleEvents, overflowCount } = selectMonthCellEvents(dayEvents, dayShifts.length)
               const primaryShift = dayShifts[0]
               const isWorkDay = Boolean(primaryShift)
               const visuals = visualsByDate.get(iso)
@@ -115,6 +117,7 @@ export function MonthGrid({
               const recovery = recoveryDates.has(iso)
               const markers = missionMarkers?.get(iso) ?? []
               const markerLabels = markers.map(marker => t(marker.kind === 'unlock' ? 'month.missionUnlock' : 'month.missionFollowUp', { title: marker.title }, locale))
+              const eventAriaLabels = dayEvents.map(ev => (ev.startTimeLabel ? `${ev.startTimeLabel} ${ev.title}` : ev.title))
 
               return (
                 <button
@@ -123,6 +126,7 @@ export function MonthGrid({
                   data-date={iso}
                   data-past={isPast ? 'true' : undefined}
                   data-workday={isWorkDay ? 'true' : undefined}
+                  data-has-events={dayEvents.length > 0 ? 'true' : undefined}
                   data-month-top={edges.top ? 'true' : undefined}
                   data-month-left={edges.left ? 'true' : undefined}
                   data-paint-target={targeted && tool?.kind === 'template' ? 'true' : undefined}
@@ -142,6 +146,7 @@ export function MonthGrid({
                           shifts: dayShifts.map(s => s.hoursLabel ?? s.title).join(', '),
                         }, locale)
                       : fullDateLabel(date, locale),
+                    ...eventAriaLabels,
                     recovery ? t('month.nightRecovery') : null,
                     ...markerLabels,
                   ].filter(Boolean).join(' · ')}
@@ -195,46 +200,6 @@ export function MonthGrid({
                     </span>
                   )}
 
-                  {visuals && visuals.timedBars.length > 0 && (
-                    <span className="month-event-bars" aria-hidden="true">
-                      <span className="month-event-rail" />
-                      {visuals.timedBars.map(bar => {
-                        const topPct = Math.max(0, Math.min(88, bar.startRatio * 100))
-                        const heightPct = Math.max(
-                          12,
-                          Math.min(100 - topPct, (bar.endRatio - bar.startRatio) * 100),
-                        )
-                        return (
-                          <span
-                            key={bar.key}
-                            className="month-event-bar"
-                            data-record-id={bar.id}
-                            style={
-                              {
-                                top: `${topPct}%`,
-                                height: `${heightPct}%`,
-                                right: `${0.125 + bar.lane * 0.3125}rem`,
-                                '--ds-event-color': bar.color,
-                              } as CSSProperties
-                            }
-                          />
-                        )
-                      })}
-                    </span>
-                  )}
-
-                  {visuals && visuals.allDayColors.length > 0 && (
-                    <span className="month-allday-dots" aria-hidden="true">
-                      {visuals.allDayColors.slice(0, 3).map((color, idx) => (
-                        <span
-                          key={idx}
-                          className="month-allday-dot"
-                          style={{ '--ds-event-color': color } as CSSProperties}
-                        />
-                      ))}
-                    </span>
-                  )}
-
                   <span className="month-day-head">
                     <span className="month-number" data-today={isToday ? 'true' : undefined}>
                       {date.day}
@@ -263,6 +228,36 @@ export function MonthGrid({
                           {shift.hoursLabel ?? shift.title}
                         </span>
                       ))}
+                    </span>
+                  )}
+
+                  {visibleEvents.length > 0 && (
+                    <span className="month-event-stack" aria-hidden="true">
+                      {visibleEvents.map((ev, evIdx) => {
+                        const inlineOverflow =
+                          dayShifts.length >= 2 && overflowCount > 0 && evIdx === visibleEvents.length - 1
+                        return (
+                          <span
+                            key={ev.key}
+                            className="month-event-chip"
+                            data-kind={ev.kind}
+                            data-record-id={ev.id}
+                            title={ev.startTimeLabel ? `${ev.startTimeLabel} ${ev.title}` : ev.title}
+                            style={{ '--ds-event-color': ev.color } as CSSProperties}
+                          >
+                            {ev.kind === 'event' && ev.startTimeLabel && (
+                              <span className="month-event-chip-time ds-num">{ev.startTimeLabel}</span>
+                            )}
+                            <span className="month-event-chip-title">{ev.title}</span>
+                            {inlineOverflow && (
+                              <span className="month-event-chip-plus ds-num">+{overflowCount}</span>
+                            )}
+                          </span>
+                        )
+                      })}
+                      {overflowCount > 0 && dayShifts.length < 2 && (
+                        <span className="month-event-more ds-num">+{overflowCount}</span>
+                      )}
                     </span>
                   )}
                 </button>

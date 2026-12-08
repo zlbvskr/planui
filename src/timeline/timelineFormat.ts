@@ -67,9 +67,15 @@ export function partitionTimelineItems<T extends { kind: 'task' | 'shift' | 'eve
   return { shifts, foreground }
 }
 
+export type WeekShiftSegment = {
+  label: string
+  color: string
+}
+
 export type WeekShiftLabel = {
   label: string
   color: string
+  segments: WeekShiftSegment[]
 }
 
 /**
@@ -100,8 +106,9 @@ export function buildWeekShiftLabels(
       parts.sort((a, b) => a.start.localeCompare(b.start))
       const first = parts[0]!
       map.set(iso, {
-        label: parts.map(p => p.label).join(' '),
+        label: parts.map(p => p.label).join(', '),
         color: first.color,
+        segments: parts.map(p => ({ label: p.label, color: p.color })),
       })
     }
   }

@@ -33,6 +33,7 @@ export type MonthDayEntry = {
   kind: 'allDay' | 'shift' | 'event'
   title: string
   hoursLabel?: string
+  startTimeLabel?: string
   color: string
   sortKey: string
   preview?: boolean
@@ -63,6 +64,26 @@ export function splitMonthDayEntries(entries: readonly MonthDayEntry[]): {
   return { shifts, events }
 }
 
+/**
+ * Selects how many event title chips fit cleanly inside an 84px month cell
+ * alongside any shift hour labels without clipping.
+ */
+export function selectMonthCellEvents(
+  events: readonly MonthDayEntry[],
+  shiftCount: number,
+): { visible: MonthDayEntry[]; overflowCount: number } {
+  if (events.length === 0) return { visible: [], overflowCount: 0 }
+  const maxSlots = shiftCount >= 2 ? 1 : shiftCount === 1 ? 2 : 3
+  if (events.length <= maxSlots) {
+    return { visible: [...events], overflowCount: 0 }
+  }
+  const visibleCount = Math.max(1, maxSlots - 1)
+  return {
+    visible: events.slice(0, visibleCount),
+    overflowCount: events.length - visibleCount,
+  }
+}
+
 export function buildMonthDayEntries(
   data: MonthData,
   firstDate: string,
@@ -88,7 +109,7 @@ export function buildMonthDayEntries(
       kind: 'allDay',
       title: event.title,
       color: event.color,
-      sortKey: `2:${event.id}`,
+      sortKey: `1:${event.id}`,
     })
   }
 
@@ -108,7 +129,10 @@ export function buildMonthDayEntries(
       const clipped = clipToDay(item, iso, zone)
       if (clipped) {
         const startKey = Temporal.Instant.from(clipped.startInstant).toString({ fractionalSecondDigits: 9 })
-        const group = item.kind === 'shift' ? '0' : '1'
+        const group = item.kind === 'shift' ? '0' : '2'
+        const startZ = item.kind === 'event'
+          ? Temporal.Instant.from(clipped.startInstant).toZonedDateTimeISO(zone)
+          : null
         push(iso, {
           id: item.id,
           key: `${item.id}:${partIndex++}`,
@@ -116,6 +140,9 @@ export function buildMonthDayEntries(
           title: item.title,
           ...(item.kind === 'shift'
             ? { hoursLabel: formatShiftHoursCompact(clipped.startInstant, clipped.endInstant, zone, timeFormat) }
+            : {}),
+          ...(startZ
+            ? { startTimeLabel: formatClockTime(startZ.hour, startZ.minute, timeFormat) }
             : {}),
           color: item.color,
           sortKey: `${group}:${startKey}:${item.id}`,

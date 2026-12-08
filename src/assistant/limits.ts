@@ -14,9 +14,9 @@ export const CONTEXT_RECENT_MESSAGES = 8
 /** A thread is summarized lazily once it holds more messages than this. */
 export const SUMMARIZE_THRESHOLD_MESSAGES = 20
 /** Hard cap of model round-trips for a single user message. */
-export const MAX_MODEL_CALLS_PER_TURN = 3
+export const MAX_MODEL_CALLS_PER_TURN = 8
 /** Cap on a single serialized tool result sent back to the model. */
-export const TOOL_RESULT_MAX_CHARS = 8000
+export const TOOL_RESULT_MAX_CHARS = 16000
 /** Compact planner profile target: about 1500 tokens (~4 chars/token). */
 export const PROFILE_TARGET_CHARS = 6000
 export const MESSAGE_MAX_CHARS = 4000

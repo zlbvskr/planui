@@ -359,11 +359,19 @@ export async function runAssistantTurn(options: {
       break
     }
 
-    const modelParts: Part[] = calls.map(c => ({
-      functionCall: { ...(c.id ? { id: c.id } : {}), name: c.name, args: c.args },
-      ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
-    }))
-    contents.push({ role: 'model', parts: modelParts })
+    const candidateContent = response.candidates?.[0]?.content
+    if (candidateContent?.parts && candidateContent.parts.length > 0) {
+      contents.push({
+        role: 'model',
+        parts: candidateContent.parts,
+      })
+    } else {
+      const modelParts: Part[] = calls.map(c => ({
+        functionCall: { ...(c.id ? { id: c.id } : {}), name: c.name, args: c.args },
+        ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
+      }))
+      contents.push({ role: 'model', parts: modelParts })
+    }
 
     const responseParts: Part[] = []
     for (const call of calls) {

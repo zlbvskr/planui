@@ -48,7 +48,11 @@ const directIdTables: Partial<Record<string, TableName>> = {
   deleteWish: 'wishes',
   deleteWishFolder: 'wishFolders',
   deleteRoutine: 'routines',
+  deleteRoutineMark: 'routineMarks',
   deleteShiftTemplate: 'shiftTemplates',
+  deleteShift: 'shifts',
+  deleteBalanceEntry: 'balanceEntries',
+  deletePlacement: 'taskPlacements',
 }
 
 const references = {

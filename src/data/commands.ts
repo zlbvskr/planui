@@ -624,6 +624,47 @@ export class PlannerCommands {
       return { sphere, records }
     })
   }
+  deleteSphere(id: string, confirmation: 'delete-sphere', force = false) {
+    return this.write(async () => {
+      if (confirmation !== 'delete-sphere') throw new StorageError('validation', t('cmd.confirmDeleteSphere'))
+      const sphere = await this.required('spheres', id)
+      const [entries, goals] = await Promise.all([
+        this.db.entity('balanceEntries').where('sphereId').equals(id).toArray(),
+        this.db.entity('goals').where('sphereId').equals(id).toArray(),
+      ])
+      if ((entries.length > 0 || goals.length > 0) && !force) {
+        throw new StorageError('conflict', t('cmd.sphereArchiveOnly'))
+      }
+      const detachedLinks: DetachedLinks[] = []
+      if (goals.length > 0) {
+        const goalIds = new Set(goals.map(g => g.id))
+        for (const goal of goals) {
+          await this.detachBudgetGoal(goal.id, detachedLinks)
+        }
+        await this.detachDeletedMissions({ goals: goalIds }, detachedLinks)
+        await this.db.entity('goals').bulkDelete([...goalIds])
+      }
+      if (entries.length > 0) {
+        await this.db.entity('balanceEntries').bulkDelete(entries.map(e => e.id))
+      }
+      await this.db.entity('spheres').delete(id)
+      const records: RestoreRecordsInput = {
+        spheres: [sphere],
+        ...(goals.length ? { goals } : {}),
+        ...(entries.length ? { balanceEntries: entries } : {}),
+        ...(detachedLinks.length ? { detachedLinks } : {}),
+      }
+      return { sphere, records }
+    })
+  }
+  deleteBalanceEntry(id: string) {
+    return this.write(async () => {
+      const entry = await this.required('balanceEntries', id)
+      await this.db.entity('balanceEntries').delete(id)
+      const records: RestoreRecordsInput = { balanceEntries: [entry] }
+      return { entry, records }
+    })
+  }
   assignShifts(templateId: string, dates: readonly string[], choices: Record<string, { start?: DSTChoice; end?: DSTChoice }> = {}) {
     return this.write(async () => {
       const template = await this.required('shiftTemplates', templateId)
@@ -637,6 +678,14 @@ export class PlannerCommands {
         results.push(existing ? await this.patch('shifts', existing.id, input) : await this.insert('shifts', input))
       }
       return results
+    })
+  }
+  deleteShift(id: string) {
+    return this.write(async () => {
+      const shift = await this.required('shifts', id)
+      await this.db.entity('shifts').delete(id)
+      const records: RestoreRecordsInput = { shifts: [shift] }
+      return { shift, records }
     })
   }
   eraseShift(startDate: string) { return this.write(async () => { await this.db.entity('shifts').where('startDate').equals(startDate).delete() }) }

@@ -340,6 +340,7 @@ export function resetProfileCacheForTests(): void {
 export interface FirstTurnSnapshot {
   today: string
   timeZone: string
+  tableCounts: Record<string, number>
   timeline7d: Array<{
     kind: string
     id: string
@@ -349,6 +350,7 @@ export interface FirstTurnSnapshot {
     endInstant: string
   }>
   allDayEvents7d: Array<{ id: string; date: string; title: string }>
+  events: Array<{ id: string; date: string; title: string; kind: string }>
   readyTasks: Array<{
     id: string
     title: string
@@ -358,6 +360,7 @@ export interface FirstTurnSnapshot {
     deadline: string | null
     projectContext: string | null
   }>
+  folders: Array<{ id: string; title: string }>
   activeProjects: Array<{
     id: string
     title: string
@@ -365,6 +368,10 @@ export interface FirstTurnSnapshot {
     deadline: string | null
   }>
   activeSpheres: Array<{ id: string; name: string }>
+  goals: Array<{ id: string; title: string; sphereId: string; deadline: string | null }>
+  routines: Array<{ id: string; title: string; kind: string }>
+  wishes: Array<{ id: string; title: string; urgency: string }>
+  shiftTemplates: Array<{ id: string; label: string; startTime: string; endTime: string }>
 }
 
 export async function buildFirstTurnSnapshot(
@@ -374,16 +381,64 @@ export async function buildFirstTurnSnapshot(
 ): Promise<FirstTurnSnapshot> {
   const rangeStart = addDays(today, -1)
   const rangeEnd = addDays(today, 7)
-  const [timeline, board, projects, spheres] = await Promise.all([
+  const [
+    timeline,
+    board,
+    folders,
+    projects,
+    spheres,
+    events,
+    goals,
+    routines,
+    wishes,
+    shiftTemplates,
+    shiftsCount,
+    stagesCount,
+    wishFoldersCount,
+    balanceEntriesCount,
+    routineMarksCount,
+    taskPlacementsCount,
+  ] = await Promise.all([
     readTimeline(db, rangeStart, rangeEnd, timeZone),
     readTaskBoard(db, today),
+    db.entity('folders').toArray(),
     db.entity('projects').toArray(),
     db.entity('spheres').toArray(),
+    db.entity('events').toArray(),
+    db.entity('goals').toArray(),
+    db.entity('routines').toArray(),
+    db.entity('wishes').toArray(),
+    db.entity('shiftTemplates').toArray(),
+    db.entity('shifts').count(),
+    db.entity('stages').count(),
+    db.entity('wishFolders').count(),
+    db.entity('balanceEntries').count(),
+    db.entity('routineMarks').count(),
+    db.entity('taskPlacements').count(),
   ])
+
+  const sortedEvents = [...events].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
 
   return {
     today,
     timeZone,
+    tableCounts: {
+      tasks: board.all.length,
+      taskPlacements: taskPlacementsCount,
+      folders: folders.length,
+      projects: projects.length,
+      stages: stagesCount,
+      events: events.length,
+      goals: goals.length,
+      spheres: spheres.length,
+      balanceEntries: balanceEntriesCount,
+      wishes: wishes.length,
+      wishFolders: wishFoldersCount,
+      routines: routines.length,
+      routineMarks: routineMarksCount,
+      shifts: shiftsCount,
+      shiftTemplates: shiftTemplates.length,
+    },
     timeline7d: timeline.timed.slice(0, 40).map(item => ({
       kind: item.kind,
       id: item.id,
@@ -397,6 +452,12 @@ export async function buildFirstTurnSnapshot(
       date: ev.date,
       title: compactText(ev.title, 80),
     })),
+    events: sortedEvents.slice(0, 40).map(ev => ({
+      id: ev.id,
+      date: ev.date,
+      title: compactText(ev.title, 70),
+      kind: ev.timing.kind,
+    })),
     readyTasks: board.ready.slice(0, 35).map(v => ({
       id: v.task.id,
       title: compactText(v.task.title, 80),
@@ -406,8 +467,12 @@ export async function buildFirstTurnSnapshot(
       deadline: v.task.deadline,
       projectContext: v.context,
     })),
+    folders: folders.slice(0, 20).map(f => ({
+      id: f.id,
+      title: compactText(f.title, 60),
+    })),
     activeProjects: projects
-      .filter(p => ['active', 'limited'].includes(getProjectLifecycle(p)))
+      .filter(p => !['completed', 'archived'].includes(getProjectLifecycle(p)))
       .slice(0, 25)
       .map(p => ({
         id: p.id,
@@ -418,5 +483,33 @@ export async function buildFirstTurnSnapshot(
     activeSpheres: spheres
       .filter(s => !s.archivedAt)
       .map(s => ({ id: s.id, name: compactText(s.name, 60) })),
+    goals: goals
+      .filter(g => !g.archivedAt && !g.completedAt)
+      .slice(0, 30)
+      .map(g => ({
+        id: g.id,
+        title: compactText(g.title, 70),
+        sphereId: g.sphereId,
+        deadline: g.deadline,
+      })),
+    routines: routines.slice(0, 30).map(r => ({
+      id: r.id,
+      title: compactText(r.title, 60),
+      kind: r.kind,
+    })),
+    wishes: wishes
+      .filter(w => !w.purchasedAt)
+      .slice(0, 30)
+      .map(w => ({
+        id: w.id,
+        title: compactText(w.title, 60),
+        urgency: w.urgency,
+      })),
+    shiftTemplates: shiftTemplates.slice(0, 15).map(tpl => ({
+      id: tpl.id,
+      label: compactText(tpl.label, 30),
+      startTime: tpl.startTime,
+      endTime: tpl.endTime,
+    })),
   }
 }

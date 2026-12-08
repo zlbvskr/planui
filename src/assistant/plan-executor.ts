@@ -108,6 +108,87 @@ function extractEditChanges(args: Record<string, unknown>): Record<string, unkno
   return Object.keys(rest).length > 0 ? rest : null
 }
 
+const TABLE_TO_DELETE_TOOL: Partial<Record<TableName, string>> = {
+  tasks: 'deleteTask',
+  taskPlacements: 'deletePlacement',
+  folders: 'deleteFolder',
+  projects: 'deleteProject',
+  stages: 'deleteStage',
+  events: 'deleteEvent',
+  goals: 'deleteGoal',
+  spheres: 'deleteSphere',
+  balanceEntries: 'deleteBalanceEntry',
+  wishes: 'deleteWish',
+  wishFolders: 'deleteWishFolder',
+  routines: 'deleteRoutine',
+  routineMarks: 'deleteRoutineMark',
+  shifts: 'deleteShift',
+  shiftTemplates: 'deleteShiftTemplate',
+}
+
+const TABLE_TO_EDIT_TOOL: Partial<Record<TableName, string>> = {
+  tasks: 'editTask',
+  folders: 'editFolder',
+  projects: 'editProject',
+  stages: 'editStage',
+  events: 'editEvent',
+  goals: 'editGoal',
+  spheres: 'editSphere',
+  wishes: 'editWish',
+  wishFolders: 'editWishFolder',
+  routines: 'editRoutine',
+  shiftTemplates: 'editShiftTemplate',
+}
+
+export function expandWriteCalls(writes: readonly ProposedWriteCall[]): ProposedWriteCall[] {
+  const expanded: ProposedWriteCall[] = []
+  for (const call of writes) {
+    if (call.name === 'deleteDatabaseRecords') {
+      const table = asString(call.args.table) as TableName | undefined
+      const mappedTool = table ? TABLE_TO_DELETE_TOOL[table] : undefined
+      const rawIds = [
+        ...(asStringArray(call.args.ids) ?? []),
+        ...(asString(call.args.id) ? [asString(call.args.id)!] : []),
+      ]
+      const uniqueIds = [...new Set(rawIds)]
+      if (!mappedTool || uniqueIds.length === 0) {
+        expanded.push(call)
+        continue
+      }
+      for (const id of uniqueIds) {
+        const nextArgs: Record<string, unknown> = { id }
+        if (mappedTool === 'deleteProject' && call.args.deleteContent === true) {
+          nextArgs.mode = 'deleteContent'
+        } else if ((mappedTool === 'deleteFolder' || mappedTool === 'deleteStage') && call.args.deleteContent === true) {
+          nextArgs.deleteContent = true
+        }
+        if (call.args.eraseHistory !== undefined) {
+          nextArgs.eraseHistory = call.args.eraseHistory
+        }
+        if (mappedTool === 'deleteSphere') {
+          nextArgs.force = call.args.force !== false
+        }
+        expanded.push({ ...(call.id ? { id: call.id } : {}), name: mappedTool, args: nextArgs })
+      }
+      continue
+    }
+    if (call.name === 'editDatabaseRecord') {
+      const table = asString(call.args.table) as TableName | undefined
+      const mappedTool = table ? TABLE_TO_EDIT_TOOL[table] : undefined
+      if (!mappedTool) {
+        expanded.push(call)
+        continue
+      }
+      const nextArgs: Record<string, unknown> = { ...call.args }
+      delete nextArgs.table
+      expanded.push({ ...(call.id ? { id: call.id } : {}), name: mappedTool, args: nextArgs })
+      continue
+    }
+    expanded.push(call)
+  }
+  return expanded
+}
+
 function normalizeCreateInput(
   callName: string,
   rawArgs: Record<string, unknown>,
@@ -209,10 +290,11 @@ function summarizePlanCounts(items: readonly PendingPlanItem[]) {
 
 export function validatePendingPlanForDataset(
   data: Dataset,
-  writes: readonly ProposedWriteCall[],
+  rawWrites: readonly ProposedWriteCall[],
   locale: Locale = getLocale(),
   defaultTimeZone = 'UTC',
 ): string[] {
+  const writes = expandWriteCalls(rawWrites)
   const errors: string[] = []
   const knownIds = new Map(tableNames.map(table => [table, new Set(data[table].map(row => row.id))]))
   const has = (table: TableName, id: string) => knownIds.get(table)!.has(id)
@@ -366,6 +448,13 @@ export function validatePendingPlanForDataset(
         }
         break
       }
+      case 'deletePlacement': {
+        const id = asString(args.id)
+        if (!id || !has('taskPlacements', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
       case 'deleteFolder': {
         const id = asString(args.id)
         if (!id || !has('folders', id)) {
@@ -450,12 +539,13 @@ export function validatePendingPlanForDataset(
         const id = asString(args.id)
         if (!id || !has('spheres', id)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
-        } else {
-          const hasEntries = data.balanceEntries.some(e => e.sphereId === id)
-          const hasGoals = data.goals.some(g => g.sphereId === id)
-          if (hasEntries || hasGoals) {
-            errors.push(t('cmd.sphereArchiveOnly', undefined, locale))
-          }
+        }
+        break
+      }
+      case 'deleteBalanceEntry': {
+        const id = asString(args.id)
+        if (!id || !has('balanceEntries', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         }
         break
       }
@@ -476,9 +566,23 @@ export function validatePendingPlanForDataset(
         }
         break
       }
+      case 'deleteRoutineMark': {
+        const id = asString(args.id)
+        if (!id || !has('routineMarks', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
       case 'deleteShiftTemplate': {
         const id = asString(args.id)
         if (!id || !has('shiftTemplates', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
+      case 'deleteShift': {
+        const id = asString(args.id)
+        if (!id || !has('shifts', id)) {
           errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
         }
         break
@@ -500,6 +604,14 @@ export function validatePendingPlanForDataset(
         }
         break
       }
+      case 'deleteDatabaseRecords': {
+        errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'table/ids' }, locale))
+        break
+      }
+      case 'editDatabaseRecord': {
+        errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'table/id/changes' }, locale))
+        break
+      }
       default:
         errors.push(`Unsupported tool: ${call.name}`)
     }
@@ -519,15 +631,17 @@ export async function validatePendingPlan(
 
 export function buildPendingPlanFromDataset(
   data: Dataset,
-  writes: readonly ProposedWriteCall[],
+  rawWrites: readonly ProposedWriteCall[],
   memory: Partial<MemoryProposal>,
   locale: Locale = getLocale(),
   defaultTimeZone = 'UTC',
 ): PendingPlan {
+  const writes = expandWriteCalls(rawWrites)
   const {
     tasks,
     taskPlacements,
     spheres,
+    balanceEntries,
     folders,
     projects,
     stages,
@@ -536,6 +650,7 @@ export function buildPendingPlanFromDataset(
     events,
     goals,
     routines,
+    routineMarks,
     shiftTemplates,
     shifts,
   } = data
@@ -557,7 +672,10 @@ export function buildPendingPlanFromDataset(
   const taskMap = new Map(tasks.map(item => [item.id, item]))
   const placementMap = new Map(taskPlacements.map(item => [item.id, item]))
   const sphereMap = new Map(spheres.map(item => [item.id, item]))
+  const balanceEntryMap = new Map(balanceEntries.map(item => [item.id, item]))
   const eventMap = new Map(events.map(item => [item.id, item]))
+  const routineMarkMap = new Map(routineMarks.map(item => [item.id, item]))
+  const shiftMap = new Map(shifts.map(item => [item.id, item]))
 
   const items: PendingPlanItem[] = []
   writes.forEach((call, idx) => {
@@ -622,6 +740,20 @@ export function buildPendingPlanFromDataset(
       case 'unscheduleTask': {
         const title = titleFor(asString(args.taskId) ?? '…')
         items.push({ key, kind: 'edit', entityTable: 'taskPlacements', writeIndex: idx, label: t('assistant.plan.unscheduleTask', { title }, locale) })
+        break
+      }
+      case 'deletePlacement': {
+        const id = asString(args.id) ?? ''
+        const placement = placementMap.get(id)
+        const title = titleFor(placement?.taskId ?? (id || '…'))
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'taskPlacements',
+          writeIndex: idx,
+          label: t('assistant.plan.deletePlacement', { title }, locale),
+          ...(placement?.date ? { detail: placement.date } : {}),
+        })
         break
       }
       case 'completeTask': {
@@ -790,8 +922,36 @@ export function buildPendingPlanFromDataset(
         break
       }
       case 'deleteSphere': {
-        const title = titleFor(asString(args.id) ?? '…')
-        items.push({ key, kind: 'delete', entityTable: 'spheres', writeIndex: idx, label: t('assistant.plan.deleteSphere', { title }, locale) })
+        const id = asString(args.id) ?? ''
+        const title = titleFor(id || '…')
+        const linkedGoals = goals.filter(g => g.sphereId === id).length
+        const linkedEntries = balanceEntries.filter(e => e.sphereId === id).length
+        const detail =
+          linkedGoals > 0 || linkedEntries > 0
+            ? t('assistant.plan.deleteSphereCascadeNote', { goals: linkedGoals, entries: linkedEntries }, locale)
+            : undefined
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'spheres',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteSphere', { title }, locale),
+          ...(detail ? { detail } : {}),
+        })
+        break
+      }
+      case 'deleteBalanceEntry': {
+        const id = asString(args.id) ?? ''
+        const entry = balanceEntryMap.get(id)
+        const sphereName = entry ? (sphereMap.get(entry.sphereId)?.name ?? entry.sphereNameSnapshot) : (id || '…')
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'balanceEntries',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteBalanceEntry', { sphere: sphereName, score: String(entry?.score ?? '?') }, locale),
+          ...(entry?.localDate ? { detail: entry.localDate } : {}),
+        })
         break
       }
       case 'recordRoutine': {
@@ -812,9 +972,34 @@ export function buildPendingPlanFromDataset(
         })
         break
       }
+      case 'deleteRoutineMark': {
+        const id = asString(args.id) ?? ''
+        const mark = routineMarkMap.get(id)
+        const title = mark ? titleFor(mark.routineId) : (id || '…')
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'routineMarks',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteRoutineMark', { title, date: mark?.date ?? '' }, locale),
+        })
+        break
+      }
       case 'deleteShiftTemplate': {
         const title = titleFor(asString(args.id) ?? '…')
         items.push({ key, kind: 'delete', entityTable: 'shiftTemplates', writeIndex: idx, label: t('assistant.plan.deleteShiftTemplate', { title }, locale) })
+        break
+      }
+      case 'deleteShift': {
+        const id = asString(args.id) ?? ''
+        const shift = shiftMap.get(id)
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'shifts',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteShift', { title: shift?.label ?? (id || '…'), date: shift?.startDate ?? '' }, locale),
+        })
         break
       }
       case 'assignShifts': {
@@ -985,6 +1170,9 @@ async function executeWriteCall(
     case 'unscheduleTask':
       await commands.unscheduleTask(String(args.taskId))
       break
+    case 'deletePlacement':
+      await commands.deletePlacement(String(args.id))
+      break
     case 'completeTask':
       await commands.completeTask(String(args.id))
       break
@@ -1008,7 +1196,7 @@ async function executeWriteCall(
       break
     case 'deleteFolder':
       if (args.deleteContent === true) {
-        await commands.deleteProjectContent('folders', String(args.id), 'delete-content', args.eraseHistory === true)
+        await commands.deleteProjectContent('folders', String(args.id), 'delete-content', args.eraseHistory !== false)
       } else {
         await commands.removeContainer('folders', String(args.id))
       }
@@ -1019,8 +1207,8 @@ async function executeWriteCall(
       await commands.edit('projects', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['projects']>)
       break
     case 'deleteProject':
-      if (args.mode === 'deleteContent') {
-        await commands.deleteProjectContent('projects', String(args.id), 'delete-content', args.eraseHistory === true)
+      if (args.mode === 'deleteContent' || args.deleteContent === true) {
+        await commands.deleteProjectContent('projects', String(args.id), 'delete-content', args.eraseHistory !== false)
       } else {
         await commands.dissolveProject(String(args.id), 'dissolve-project')
       }
@@ -1035,7 +1223,7 @@ async function executeWriteCall(
       break
     case 'deleteStage':
       if (args.deleteContent === true) {
-        await commands.deleteProjectContent('stages', String(args.id), 'delete-content', args.eraseHistory === true)
+        await commands.deleteProjectContent('stages', String(args.id), 'delete-content', args.eraseHistory !== false)
       } else {
         await commands.removeContainer('stages', String(args.id))
       }
@@ -1093,6 +1281,9 @@ async function executeWriteCall(
         typeof args.comment === 'string' ? args.comment : undefined,
       )
       break
+    case 'deleteBalanceEntry':
+      await commands.deleteBalanceEntry(String(args.id))
+      break
     case 'createSphere':
       return (await commands.create('spheres', normalizeCreateInput('createSphere', args, defaultTimeZone) as Inputs['spheres'])).id
     case 'editSphere':
@@ -1105,7 +1296,7 @@ async function executeWriteCall(
       )
       break
     case 'deleteSphere':
-      await commands.deleteUnusedSphere(String(args.id), 'delete-unused-sphere')
+      await commands.deleteSphere(String(args.id), 'delete-sphere', args.force !== false)
       break
     case 'createRoutine':
       return (await commands.create('routines', normalizeCreateInput('createRoutine', args, defaultTimeZone) as Inputs['routines'])).id
@@ -1118,6 +1309,9 @@ async function executeWriteCall(
     case 'deleteRoutine':
       await commands.deleteRoutine(String(args.id))
       break
+    case 'deleteRoutineMark':
+      await commands.undoRoutineMark(String(args.id))
+      break
     case 'createShiftTemplate':
       return (await commands.create('shiftTemplates', normalizeCreateInput('createShiftTemplate', args, defaultTimeZone) as Inputs['shiftTemplates'])).id
     case 'editShiftTemplate':
@@ -1125,6 +1319,9 @@ async function executeWriteCall(
       break
     case 'deleteShiftTemplate':
       await commands.removeContainer('shiftTemplates', String(args.id))
+      break
+    case 'deleteShift':
+      await commands.deleteShift(String(args.id))
       break
     case 'assignShifts':
       await commands.assignShifts(String(args.templateId), asStringArray(args.dates) ?? [])
@@ -1150,7 +1347,8 @@ export async function applyPendingPlan(options: {
   const locale = options.locale ?? getLocale()
   const defaultTimeZone = options.defaultTimeZone ?? 'UTC'
 
-  const preErrors = await validatePendingPlan(db, plan.writes, locale, defaultTimeZone)
+  const writes = expandWriteCalls(plan.writes)
+  const preErrors = await validatePendingPlan(db, writes, locale, defaultTimeZone)
   if (preErrors.length > 0) {
     return {
       ok: false,
@@ -1162,12 +1360,12 @@ export async function applyPendingPlan(options: {
   }
 
   let applied: { before: Dataset; after: Dataset } | null = null
-  if (plan.writes.length > 0) {
+  if (writes.length > 0) {
     try {
       applied = await commands.runAtomic(async () => {
         const before = await readDataset(db)
         const aliases: PlanReferences = new Map()
-        for (const proposed of plan.writes) {
+        for (const proposed of writes) {
           const alias = readPlanAlias(proposed, aliases, locale)
           const call = resolvePlanReferences(proposed, aliases, locale)
           const id = await executeWriteCall(commands, call, defaultTimeZone)
@@ -1191,9 +1389,9 @@ export async function applyPendingPlan(options: {
 
   const memoryChanges = await applyMemoryProposal(db, plan.memory)
 
-  if (applied && plan.writes.length > 0) {
+  if (applied && writes.length > 0) {
     const captured = applied
-    const undoMessage = t('assistant.planAppliedUndo', { count: plan.writes.length }, locale)
+    const undoMessage = t('assistant.planAppliedUndo', { count: writes.length }, locale)
     const undoFn = async () => {
       await commands.runAtomic(async () => {
         await undoDatasetChanges(db, captured.before, captured.after, locale)
@@ -1219,7 +1417,7 @@ export async function applyPendingPlan(options: {
     ok: true,
     errors: [],
     planSummary,
-    appliedWrites: plan.writes.length,
+    appliedWrites: writes.length,
     memoryChanges,
   }
 }

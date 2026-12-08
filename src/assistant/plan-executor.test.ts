@@ -22,8 +22,11 @@ const IDS = {
   goal: '99999999-9999-4999-8999-999999999999',
   wish: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   routine: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  routineMark: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
   shiftTpl: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
   shift: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+  balanceEntry: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+  placement: '12121212-1212-4121-8121-121212121212',
 }
 
 function makeDataset(): Dataset {
@@ -55,7 +58,21 @@ function makeDataset(): Dataset {
         order: 1,
       },
     ],
-    balanceEntries: [],
+    balanceEntries: [
+      {
+        id: IDS.balanceEntry,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        sphereId: IDS.sphereUsed,
+        score: 7,
+        assessedAt: NOW,
+        timeZone: 'Europe/Kyiv',
+        localDate: '2026-12-08',
+        tenDescriptionSnapshot: 'Фокус',
+        sphereNameSnapshot: 'Робота',
+      },
+    ],
     goals: [
       {
         id: IDS.goal,
@@ -168,7 +185,23 @@ function makeDataset(): Dataset {
         order: 1,
       },
     ],
-    taskPlacements: [],
+    taskPlacements: [
+      {
+        id: IDS.placement,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        taskId: IDS.taskOpen,
+        date: '2026-12-08',
+        startInstant: '2026-12-08T08:00:00.000000000Z',
+        endInstant: '2026-12-08T08:30:00.000000000Z',
+        timeZone: 'Europe/Kyiv',
+        durationMinutes: 30,
+        activeTaskId: IDS.taskOpen,
+        endedAt: null,
+        endReason: null,
+      },
+    ],
     shiftTemplates: [
       {
         id: IDS.shiftTpl,
@@ -250,7 +283,16 @@ function makeDataset(): Dataset {
         weeklyTarget: null,
       },
     ],
-    routineMarks: [],
+    routineMarks: [
+      {
+        id: IDS.routineMark,
+        createdAt: NOW,
+        updatedAt: NOW,
+        schemaVersion: 1,
+        routineId: IDS.routine,
+        date: '2026-12-08',
+      },
+    ],
   }
 }
 
@@ -302,15 +344,19 @@ test('buildPendingPlanFromDataset stages edits and deletes with accurate counts 
   assert.equal(plan.items[3]!.kind, 'delete')
 })
 
-test('validatePendingPlanForDataset prevents deleting a used sphere and allows deleting an unused sphere', () => {
+test('buildPendingPlanFromDataset allows deleting a used sphere with explicit cascade detail', () => {
   const ds = makeDataset()
-  const usedErrors = validatePendingPlanForDataset(
+  const usedPlan = buildPendingPlanFromDataset(
     ds,
-    [{ name: 'deleteSphere', args: { id: IDS.sphereUsed } }],
-    'en',
+    [{ name: 'deleteSphere', args: { id: IDS.sphereUsed, force: true } }],
+    {},
+    'uk',
     'Europe/Kyiv',
   )
-  assert.equal(usedErrors.length, 1)
+  assert.deepEqual(usedPlan.validationErrors, [])
+  assert.equal(usedPlan.hasDeletes, true)
+  assert.match(usedPlan.items[0]!.detail ?? '', /цілей — 1/)
+  assert.match(usedPlan.items[0]!.detail ?? '', /оцінок балансу — 1/)
 
   const unusedErrors = validatePendingPlanForDataset(
     ds,
@@ -319,6 +365,36 @@ test('validatePendingPlanForDataset prevents deleting a used sphere and allows d
     'Europe/Kyiv',
   )
   assert.deepEqual(unusedErrors, [])
+})
+
+test('deleteDatabaseRecords and editDatabaseRecord expand into individual selectable permission items across all tables', () => {
+  const ds = makeDataset()
+  const plan = buildPendingPlanFromDataset(
+    ds,
+    [
+      { name: 'deleteDatabaseRecords', args: { table: 'tasks', ids: [IDS.taskOpen, IDS.taskDone] } },
+      { name: 'deleteDatabaseRecords', args: { table: 'balanceEntries', id: IDS.balanceEntry } },
+      { name: 'deleteDatabaseRecords', args: { table: 'routineMarks', ids: [IDS.routineMark] } },
+      { name: 'deleteDatabaseRecords', args: { table: 'taskPlacements', ids: [IDS.placement] } },
+      { name: 'deleteDatabaseRecords', args: { table: 'shifts', ids: [IDS.shift] } },
+      { name: 'editDatabaseRecord', args: { table: 'events', id: IDS.event, changes: { title: 'Оновлений стоматолог' } } },
+    ],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+
+  assert.deepEqual(plan.validationErrors, [])
+  assert.equal(plan.deleteCount, 6)
+  assert.equal(plan.editCount, 1)
+  assert.equal(plan.writes.length, 7)
+  assert.equal(plan.writes[0]!.name, 'deleteTask')
+  assert.equal(plan.writes[1]!.name, 'deleteTask')
+  assert.equal(plan.writes[2]!.name, 'deleteBalanceEntry')
+  assert.equal(plan.writes[3]!.name, 'deleteRoutineMark')
+  assert.equal(plan.writes[4]!.name, 'deletePlacement')
+  assert.equal(plan.writes[5]!.name, 'deleteShift')
+  assert.equal(plan.writes[6]!.name, 'editEvent')
 })
 
 test('filterPendingPlanBySelection retains only user-approved operations and recomputes destructive state', () => {

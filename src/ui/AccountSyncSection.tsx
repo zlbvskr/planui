@@ -28,6 +28,22 @@ function statusLabelKey(status: SyncState) {
   }
 }
 
+export function formatSyncErrorForUi(raw: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: unknown; authInfo?: unknown }
+      if (typeof parsed.error === 'string' && parsed.error.trim().length > 0 && 'authInfo' in parsed) {
+        return parsed.error.trim()
+      }
+    } catch {
+      // Not JSON; fall through to raw message
+    }
+  }
+  return raw
+}
+
 export function AccountSyncSection({
   activeTimeZone,
 }: {
@@ -139,7 +155,9 @@ export function AccountSyncSection({
         )
       : t('sync.lastSyncedNever', undefined, locale)
 
-  const displayedError = localError ?? authError ?? firstSignIn.error ?? syncStatus.error
+  const displayedError = formatSyncErrorForUi(
+    localError ?? authError ?? firstSignIn.error ?? syncStatus.error,
+  )
   const initials = (user?.displayName || user?.email || 'P').trim().charAt(0).toUpperCase()
 
   return (

@@ -1,14 +1,19 @@
 import { Temporal } from '@js-temporal/polyfill'
+import { ZodError } from 'zod'
 import { applyMemoryProposal } from '../data/assistant'
 import type { PlannerCommands } from '../data/commands'
 import type { PlannerDatabase } from '../data/database'
+import { StorageError } from '../data/errors'
 import { readDataset } from '../data/repository'
 import { checkGenericInput, taskCreateInput, taskEditInput } from '../domain/command-inputs'
-import { DateOnly, tableNames } from '../domain/schemas'
-import type { Dataset, Inputs, TableName } from '../domain/types'
+import { validateDataset } from '../domain/integrity'
+import { detectDependencyCycles, getProjectLifecycle } from '../domain/mission-graph'
+import { DateOnly, schemas, tableNames } from '../domain/schemas'
+import type { Dataset, Entities, Inputs, TableName } from '../domain/types'
 import { formatInstantDateTime, getLocale, t, type Locale, type TranslationKey } from '../i18n'
 import { getTimeFormatPreference } from '../settings/preferences'
 import { deepEqualSyncValue } from '../sync/types'
+import { localDate, now } from '../time/intervals'
 import { showUndoToast } from '../ui/undo-toast'
 import { MEMORY_NOTE_MAX_CHARS } from './limits'
 import {
@@ -189,12 +194,174 @@ export function expandWriteCalls(writes: readonly ProposedWriteCall[]): Proposed
   return expanded
 }
 
+const NULLABLE_STRING_FIELDS = new Set([
+  'deadline',
+  'startDate',
+  'unlockAt',
+  'followUpAt',
+  'waitingOn',
+  'gateLabel',
+  'context',
+  'blocker',
+  'projectId',
+  'stageId',
+  'folderId',
+  'budgetGoalId',
+  'wishFolderId',
+  'parentFolderId',
+  'blockedByWishId',
+  'blockedByProjectId',
+  'blockedByStageId',
+  'unlocksProjectId',
+  'reassignGoalsToSphereId',
+  'energy',
+  'stepSize',
+  'seasonTag',
+])
+
+const DEPENDENCY_LIST_FIELDS = new Set([
+  'dependsOnTaskIds',
+  'dependsOnProjectIds',
+  'dependsOnStageIds',
+])
+
+function normalizeWishMoneyField(value: unknown, fallbackCurrency?: string): unknown {
+  if (value === null || value === undefined) return value
+  if (typeof value !== 'object' || Array.isArray(value)) return value
+  const rec = { ...(value as Record<string, unknown>) }
+  if (typeof rec.amount === 'number' && Number.isFinite(rec.amount)) {
+    rec.amount = String(rec.amount)
+  } else if (typeof rec.amount === 'string') {
+    rec.amount = rec.amount.trim()
+  }
+  if (typeof rec.currency === 'string' && rec.currency.trim()) {
+    rec.currency = rec.currency.trim().toUpperCase()
+  } else if (fallbackCurrency) {
+    rec.currency = fallbackCurrency
+  }
+  return rec
+}
+
+const NON_NULLABLE_OPTIONAL_FIELDS = new Set([
+  'executionMode',
+  'progressMode',
+  'lifecycle',
+  'status',
+  'priority',
+  'horizon',
+  'kind',
+  'urgency',
+  'currency',
+  'isReady',
+  'folderActiveOnly',
+  'defaultDurationMinutes',
+  'order',
+])
+
+function sanitizeFieldMap(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue
+    if (NULLABLE_STRING_FIELDS.has(key) && typeof value === 'string' && value.trim().length === 0) {
+      out[key] = null
+      continue
+    }
+    if (key === 'comment' && typeof value === 'string' && value.trim().length === 0) {
+      continue
+    }
+    if (NON_NULLABLE_OPTIONAL_FIELDS.has(key) && (value === null || (typeof value === 'string' && value.trim().length === 0))) {
+      continue
+    }
+    if ((key === 'number' || key === 'weeklyTarget') && value === '') {
+      out[key] = null
+      continue
+    }
+    if (key === 'number' && typeof value === 'number' && (!Number.isInteger(value) || value <= 0)) {
+      out[key] = null
+      continue
+    }
+    if (DEPENDENCY_LIST_FIELDS.has(key)) {
+      if (value === null) {
+        out[key] = []
+        continue
+      }
+      if (Array.isArray(value)) {
+        const seen = new Set<string>()
+        const clean: string[] = []
+        for (const item of value) {
+          if (typeof item !== 'string') continue
+          const trimmed = item.trim()
+          if (!trimmed || seen.has(trimmed)) continue
+          seen.add(trimmed)
+          clean.push(trimmed)
+        }
+        out[key] = clean
+        continue
+      }
+    }
+    if (key === 'tags') {
+      if (value === null) continue
+      if (Array.isArray(value)) {
+        out[key] = value
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map(item => item.trim())
+        continue
+      }
+    }
+    if (key === 'subtasks') {
+      if (value === null) continue
+      if (Array.isArray(value)) {
+        out[key] = value
+          .map(item => {
+            if (typeof item === 'string') {
+              const title = item.trim()
+              return title ? { id: crypto.randomUUID(), title, done: false } : null
+            }
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const rec = item as Record<string, unknown>
+              const title = asString(rec.title)
+              if (!title) return null
+              return {
+                id: asString(rec.id) ?? crypto.randomUUID(),
+                title,
+                done: typeof rec.done === 'boolean' ? rec.done : false,
+              }
+            }
+            return null
+          })
+          .filter((item): item is { id: string; title: string; done: boolean } => item !== null)
+        continue
+      }
+    }
+    if (key === 'recurrence' && value && typeof value === 'object' && !Array.isArray(value)) {
+      const rec = { ...(value as Record<string, unknown>) }
+      if (typeof rec.untilDate === 'string' && rec.untilDate.trim().length === 0) {
+        rec.untilDate = null
+      }
+      out[key] = rec
+      continue
+    }
+    out[key] = value
+  }
+  return out
+}
+
 function normalizeCreateInput(
   callName: string,
   rawArgs: Record<string, unknown>,
   defaultTimeZone: string,
+  stageProjectById?: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
-  const args = { ...rawArgs }
+  const args = sanitizeFieldMap(rawArgs)
+  if (callName === 'createTask') {
+    const stageId = asString(args.stageId)
+    if (stageId && !asString(args.projectId)) {
+      const inferredProjectId = stageProjectById?.get(stageId)
+      if (inferredProjectId) {
+        args.projectId = inferredProjectId
+      }
+    }
+  }
   if (callName === 'createFolder' && !asString(args.color)) {
     args.color = DEFAULT_COLOR
   }
@@ -214,13 +381,143 @@ function normalizeCreateInput(
   if (callName === 'createShiftTemplate' && !asString(args.color)) {
     args.color = DEFAULT_COLOR
   }
+  if (callName === 'createEvent') {
+    if (!asString(args.color)) args.color = DEFAULT_COLOR
+    if (!asString(args.timeZone)) args.timeZone = defaultTimeZone
+    if (!args.timing) args.timing = { kind: 'allDay' }
+  }
+  if (callName === 'createWish') {
+    if (typeof args.currency === 'string' && args.currency.trim()) {
+      args.currency = args.currency.trim().toUpperCase()
+    }
+    const baseCurrency = typeof args.currency === 'string' && args.currency ? args.currency : 'UAH'
+    if (args.price !== undefined) {
+      args.price = normalizeWishMoneyField(args.price, baseCurrency)
+      const priceCurrency =
+        args.price && typeof args.price === 'object' && !Array.isArray(args.price)
+          ? asString((args.price as Record<string, unknown>).currency)
+          : undefined
+      if (priceCurrency && !args.currency) {
+        args.currency = priceCurrency
+      } else if (priceCurrency && args.currency !== priceCurrency) {
+        args.currency = priceCurrency
+      }
+    }
+    if (args.saved !== undefined) {
+      args.saved = normalizeWishMoneyField(args.saved, typeof args.currency === 'string' ? args.currency : baseCurrency)
+    }
+  }
   return args
+}
+
+function normalizeEditChanges(
+  editTable: TableName,
+  rawChanges: Record<string, unknown>,
+): Record<string, unknown> {
+  const changes = sanitizeFieldMap(rawChanges)
+  if (editTable === 'wishes') {
+    if (typeof changes.currency === 'string' && changes.currency.trim()) {
+      changes.currency = changes.currency.trim().toUpperCase()
+    }
+    const baseCurrency = typeof changes.currency === 'string' && changes.currency ? changes.currency : undefined
+    if (changes.price !== undefined) {
+      changes.price = normalizeWishMoneyField(changes.price, baseCurrency)
+    }
+    if (changes.saved !== undefined) {
+      changes.saved = normalizeWishMoneyField(changes.saved, baseCurrency)
+    }
+  }
+  return changes
+}
+
+function extractZodError(error: unknown, depth = 0): ZodError | null {
+  if (!error || depth > 4) return null
+  if (error instanceof ZodError) return error
+  if (typeof error === 'object' && 'cause' in error) {
+    return extractZodError((error as { cause?: unknown }).cause, depth + 1)
+  }
+  return null
+}
+
+function formatZodIssues(error: ZodError, locale: Locale): string {
+  const parts: string[] = []
+  for (const issue of error.issues.slice(0, 3)) {
+    const path = issue.path.length > 0 ? issue.path.join('.') : ''
+    let message = issue.message
+    const keys = (issue as { keys?: unknown }).keys
+    if (issue.code === 'unrecognized_keys' && Array.isArray(keys) && keys.length > 0) {
+      message = locale === 'uk'
+        ? `невідомі поля (${keys.join(', ')})`
+        : `unknown field(s) (${keys.join(', ')})`
+    }
+    parts.push(path ? `${path}: ${message}` : message)
+  }
+  return parts.join('; ') || t('error.validation', undefined, locale)
+}
+
+export function formatPlanExecutionError(
+  error: unknown,
+  stepContext: { index: number; label: string } | null,
+  locale: Locale = getLocale(),
+): string {
+  const zodErr = extractZodError(error)
+  let reason: string
+  if (zodErr) {
+    reason = formatZodIssues(zodErr, locale)
+  } else if (error instanceof StorageError) {
+    reason = error.message
+  } else if (error instanceof Error) {
+    reason = error.message
+  } else {
+    reason = String(error)
+  }
+  if (stepContext) {
+    return t('assistant.planStepError', {
+      step: stepContext.index + 1,
+      label: stepContext.label,
+      reason,
+    }, locale)
+  }
+  return reason
+}
+
+function simulateProjectChanges(
+  patch: Record<string, unknown>,
+  current: Entities['projects'] | undefined,
+  today: string,
+  locale: Locale,
+): Record<string, unknown> {
+  if (typeof patch.lifecycle === 'string') {
+    const lifecycle = patch.lifecycle as Entities['projects']['lifecycle']
+    const status =
+      lifecycle === 'limited' ? 'active'
+        : lifecycle === 'frozen' ? 'inactive'
+          : lifecycle === 'archived' ? (current?.status === 'completed' ? 'completed' : 'inactive')
+            : lifecycle
+    return { ...patch, status }
+  }
+  const status = (patch.status ?? current?.status) as Entities['projects']['status'] | undefined
+  const startDate = patch.startDate === undefined ? current?.startDate : (patch.startDate as string | null)
+  if (status === 'scheduled' && (current?.status !== status || current?.startDate !== startDate)) {
+    if (!startDate || startDate <= today) {
+      throw new Error(t('projects.futureStartRequired', undefined, locale))
+    }
+  }
+  return patch.status && current?.lifecycle && patch.status !== current.status
+    ? { ...patch, lifecycle: getProjectLifecycle({ status: patch.status as Entities['projects']['status'] }) }
+    : patch
 }
 
 function aliasLabelForCreate(callName: string, args: Record<string, unknown>): string {
   if (callName === 'createSphere') return asString(args.name) ?? '…'
   if (callName === 'createShiftTemplate') return asString(args.label) ?? '…'
   return asString(args.title) ?? '…'
+}
+
+function stepLabelForCall(call: ProposedWriteCall): string {
+  const title = asString(call.args.title) ?? asString(call.args.name) ?? asString(call.args.label)
+  if (title) return title.length > 60 ? `${title.slice(0, 59)}…` : title
+  return call.name
 }
 
 function summarizeChangedFields(
@@ -300,8 +597,39 @@ export function validatePendingPlanForDataset(
   const has = (table: TableName, id: string) => knownIds.get(table)!.has(id)
   const aliases: PlanReferences = new Map()
   const archivedSphereIds = new Set(data.spheres.filter(s => s.archivedAt).map(s => s.id))
+  const stageProjectById = new Map<string, string>(data.stages.map(s => [s.id, s.projectId]))
+  const goalFolders = new Set<string>(data.goals.map(g => g.folderId).filter((id): id is string => Boolean(id)))
 
-  for (const proposed of writes) {
+  const sim: Dataset = {
+    spheres: [...data.spheres],
+    balanceEntries: [...data.balanceEntries],
+    goals: [...data.goals],
+    folders: [...data.folders],
+    projects: [...data.projects],
+    stages: [...data.stages],
+    tasks: [...data.tasks],
+    taskPlacements: [...data.taskPlacements],
+    shiftTemplates: [...data.shiftTemplates],
+    shifts: [...data.shifts],
+    events: [...data.events],
+    wishFolders: [...data.wishFolders],
+    wishes: [...data.wishes],
+    routines: [...data.routines],
+    routineMarks: [...data.routineMarks],
+    settings: [...data.settings],
+  }
+  const recordsByTable = new Map<TableName, Map<string, Record<string, unknown>>>(
+    tableNames.map(table => [
+      table,
+      new Map(sim[table].map(row => [row.id, row as unknown as Record<string, unknown>])),
+    ]),
+  )
+  const syntheticNow = now()
+  const today = localDate(syntheticNow, defaultTimeZone)
+
+  for (let stepIndex = 0; stepIndex < writes.length; stepIndex += 1) {
+    const proposed = writes[stepIndex]!
+    const stepCtx = { index: stepIndex, label: stepLabelForCall(proposed) }
     let call: ProposedWriteCall
     try {
       const alias = readPlanAlias(proposed, aliases, locale)
@@ -310,68 +638,123 @@ export function validatePendingPlanForDataset(
       const editTable = missionEdits[call.name]
 
       if (createTable) {
-        const normalized = normalizeCreateInput(call.name, call.args, defaultTimeZone)
+        const normalized = normalizeCreateInput(call.name, call.args, defaultTimeZone, stageProjectById)
         if (createTable === 'spheres') {
           const name = asString(normalized.name)
           if (!name) {
-            errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'name' }, locale))
+            errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'name' }, locale)), stepCtx, locale))
             continue
           }
           checkGenericInput('spheres', normalized)
+          const syntheticId = crypto.randomUUID()
+          const parsed = schemas.spheres.parse({ ...normalized, id: syntheticId, createdAt: syntheticNow, updatedAt: syntheticNow, schemaVersion: 1 })
+          sim.spheres.push(parsed)
+          recordsByTable.get('spheres')!.set(syntheticId, parsed as unknown as Record<string, unknown>)
+          knownIds.get('spheres')!.add(syntheticId)
           if (alias) {
-            const id = crypto.randomUUID()
-            aliases.set(alias, { id, table: 'spheres', title: name })
-            knownIds.get('spheres')!.add(id)
+            aliases.set(alias, { id: syntheticId, table: 'spheres', title: name })
           }
           continue
         }
         if (createTable === 'shiftTemplates') {
           const label = asString(normalized.label)
           if (!label || !asString(normalized.startTime) || !asString(normalized.endTime) || (normalized.endDayOffset !== 0 && normalized.endDayOffset !== 1)) {
-            errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'label/startTime/endTime/endDayOffset' }, locale))
+            errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'label/startTime/endTime/endDayOffset' }, locale)), stepCtx, locale))
             continue
           }
           checkGenericInput('shiftTemplates', normalized)
+          const syntheticId = crypto.randomUUID()
+          const parsed = schemas.shiftTemplates.parse({ ...normalized, id: syntheticId, createdAt: syntheticNow, updatedAt: syntheticNow, schemaVersion: 1 })
+          sim.shiftTemplates.push(parsed)
+          recordsByTable.get('shiftTemplates')!.set(syntheticId, parsed as unknown as Record<string, unknown>)
+          knownIds.get('shiftTemplates')!.add(syntheticId)
           if (alias) {
-            const id = crypto.randomUUID()
-            aliases.set(alias, { id, table: 'shiftTemplates', title: label })
-            knownIds.get('shiftTemplates')!.add(id)
+            aliases.set(alias, { id: syntheticId, table: 'shiftTemplates', title: label })
           }
           continue
         }
         const title = asString(normalized.title)
         if (!title) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'title' }, locale))
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'title' }, locale)), stepCtx, locale))
           continue
         }
         if (createTable === 'stages' && !asString(normalized.projectId)) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'projectId' }, locale))
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'projectId' }, locale)), stepCtx, locale))
           continue
         }
         if (createTable === 'goals') {
           const sphereId = asString(normalized.sphereId)
           if (!sphereId || !has('spheres', sphereId)) {
-            errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+            errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidNotFound', { action: call.name }, locale)), stepCtx, locale))
             continue
           }
           if (archivedSphereIds.has(sphereId)) {
-            errors.push(t('cmd.sphereArchived', undefined, locale))
+            errors.push(formatPlanExecutionError(new Error(t('cmd.sphereArchived', undefined, locale)), stepCtx, locale))
+            continue
+          }
+          const folderId = asString(normalized.folderId)
+          if (folderId && goalFolders.has(folderId)) {
+            errors.push(formatPlanExecutionError(new Error(t('cmd.folderAlreadyLinked', undefined, locale)), stepCtx, locale))
             continue
           }
         }
         if (createTable === 'routines') {
           if (normalized.kind !== 'daily' && normalized.kind !== 'weekly') {
-            errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'kind' }, locale))
+            errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'kind' }, locale)), stepCtx, locale))
             continue
           }
         }
         if (createTable === 'tasks') taskCreateInput.parse(normalized)
         else checkGenericInput(createTable, normalized)
         validateMissionReferences(normalized, has, locale)
+
+        const syntheticId = crypto.randomUUID()
+        let payload: Record<string, unknown> = {
+          ...normalized,
+          id: syntheticId,
+          createdAt: syntheticNow,
+          updatedAt: syntheticNow,
+          schemaVersion: 1,
+        }
+        if (createTable === 'tasks') {
+          const isReady = (normalized.isReady as boolean | undefined) ?? !normalized.projectId
+          payload = {
+            defaultDurationMinutes: data.settings[0]?.defaultDurationMinutes ?? 30,
+            ...payload,
+            isReady,
+            readyState: isReady ? 'ready' : 'waiting',
+          }
+        } else if (createTable === 'projects') {
+          payload = {
+            ...simulateProjectChanges(normalized, undefined, today, locale),
+            id: syntheticId,
+            createdAt: syntheticNow,
+            updatedAt: syntheticNow,
+            schemaVersion: 1,
+          }
+        }
+
+        const parsed = schemas[createTable].parse(payload) as Record<string, unknown>
+        if (createTable === 'tasks') {
+          const taskRow = parsed as unknown as Entities['tasks']
+          if (taskRow.stageId && stageProjectById.get(taskRow.stageId) !== taskRow.projectId) {
+            throw new Error(t('integrity.stageOtherProject', undefined, locale))
+          }
+        }
+        if (createTable === 'stages') {
+          const stageRow = parsed as unknown as Entities['stages']
+          stageProjectById.set(syntheticId, stageRow.projectId)
+        }
+        if (createTable === 'goals') {
+          const goalRow = parsed as unknown as Entities['goals']
+          if (goalRow.folderId) goalFolders.add(goalRow.folderId)
+        }
+
+        ;(sim[createTable] as unknown[]).push(parsed)
+        recordsByTable.get(createTable)!.set(syntheticId, parsed)
+        knownIds.get(createTable)!.add(syntheticId)
         if (alias) {
-          const id = crypto.randomUUID()
-          aliases.set(alias, { id, table: createTable, title })
-          knownIds.get(createTable)!.add(id)
+          aliases.set(alias, { id: syntheticId, table: createTable, title })
         }
         continue
       }
@@ -379,37 +762,74 @@ export function validatePendingPlanForDataset(
       if (editTable) {
         const id = asString(call.args.id)
         if (!id || !has(editTable, id)) {
-          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidNotFound', { action: call.name }, locale)), stepCtx, locale))
           continue
         }
-        const changes = extractEditChanges(call.args)
-        if (!changes) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'changes' }, locale))
+        const rawChanges = extractEditChanges(call.args)
+        if (!rawChanges) {
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'changes' }, locale)), stepCtx, locale))
           continue
         }
+        const changes = normalizeEditChanges(editTable, rawChanges)
         if (editTable === 'tasks') taskEditInput.parse(changes)
         else checkGenericInput(editTable, changes)
         validateMissionReferences(changes, has, locale)
+
+        const existing = recordsByTable.get(editTable)?.get(id)
+        if (existing) {
+          let mergedChanges = changes
+          if (editTable === 'projects') {
+            mergedChanges = simulateProjectChanges(changes, existing as unknown as Entities['projects'], today, locale)
+          } else if (editTable === 'tasks' && typeof changes.isReady === 'boolean') {
+            const existingTask = existing as unknown as Entities['tasks']
+            mergedChanges = {
+              ...changes,
+              readyState: existingTask.completedAt ? 'completed' : changes.isReady ? 'ready' : 'waiting',
+            }
+          }
+          const parsed = schemas[editTable].parse({
+            ...existing,
+            ...mergedChanges,
+            id: existing.id,
+            createdAt: existing.createdAt,
+            updatedAt: syntheticNow,
+            schemaVersion: 1,
+          }) as Record<string, unknown>
+          recordsByTable.get(editTable)!.set(id, parsed)
+          const list = sim[editTable] as Array<{ id: string }>
+          const idx = list.findIndex(item => item.id === id)
+          if (idx >= 0) list[idx] = parsed as unknown as { id: string }
+        }
         continue
       }
     } catch (error) {
-      errors.push(
-        error instanceof Error && error.name !== 'ZodError'
-          ? error.message
-          : t('assistant.planInvalidValues', { action: proposed.name }, locale),
-      )
+      errors.push(formatPlanExecutionError(error, stepCtx, locale))
       continue
     }
 
     const args = call.args
     switch (call.name) {
-      case 'moveTask':
+      case 'moveTask': {
+        const id = asString(args.id)
+        if (!id || !has('tasks', id)) {
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidNotFound', { action: call.name }, locale)), stepCtx, locale))
+        } else {
+          const stageId = asString(args.stageId)
+          const projectId = asString(args.projectId) ?? (stageId ? stageProjectById.get(stageId) : undefined)
+          if (stageId && (!has('stages', stageId) || (projectId && stageProjectById.get(stageId) !== projectId))) {
+            errors.push(formatPlanExecutionError(new Error(t('integrity.stageOtherProject', undefined, locale)), stepCtx, locale))
+          } else if (projectId && !has('projects', projectId)) {
+            errors.push(formatPlanExecutionError(new Error(t('integrity.missingRef', { table: 'projects' }, locale)), stepCtx, locale))
+          }
+        }
+        break
+      }
       case 'completeTask':
       case 'restoreTask':
       case 'deleteTask': {
         const id = asString(args.id)
         if (!id || !has('tasks', id)) {
-          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidNotFound', { action: call.name }, locale)), stepCtx, locale))
         }
         break
       }
@@ -494,8 +914,25 @@ export function validatePendingPlanForDataset(
         break
       }
       case 'createEvent': {
-        if (!asString(args.title) || !asString(args.date)) {
-          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'title/date' }, locale))
+        try {
+          const normalized = normalizeCreateInput('createEvent', args, defaultTimeZone, stageProjectById)
+          if (!asString(normalized.title) || !asString(normalized.date)) {
+            errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'title/date' }, locale)), stepCtx, locale))
+            break
+          }
+          checkGenericInput('events', normalized)
+          const syntheticId = crypto.randomUUID()
+          const parsed = schemas.events.parse({
+            ...normalized,
+            id: syntheticId,
+            createdAt: syntheticNow,
+            updatedAt: syntheticNow,
+            schemaVersion: 1,
+          })
+          sim.events.push(parsed)
+          knownIds.get('events')!.add(syntheticId)
+        } catch (error) {
+          errors.push(formatPlanExecutionError(error, stepCtx, locale))
         }
         break
       }
@@ -614,6 +1051,17 @@ export function validatePendingPlanForDataset(
       }
       default:
         errors.push(`Unsupported tool: ${call.name}`)
+    }
+  }
+  if (errors.length === 0) {
+    if (sim.settings.length === 1) {
+      try {
+        validateDataset(sim)
+      } catch (error) {
+        errors.push(formatPlanExecutionError(error, null, locale))
+      }
+    } else if (detectDependencyCycles(sim).length > 0) {
+      errors.push(t('integrity.missionCycle', undefined, locale))
     }
   }
   return errors
@@ -1136,25 +1584,34 @@ async function executeWriteCall(
   commands: PlannerCommands,
   call: ProposedWriteCall,
   defaultTimeZone: string,
+  stageProjectById: Map<string, string>,
 ): Promise<string | undefined> {
   const args = call.args
   switch (call.name) {
-    case 'createTask':
-      return (await commands.createTask(args as Parameters<PlannerCommands['createTask']>[0])).id
+    case 'createTask': {
+      const normalized = normalizeCreateInput('createTask', args, defaultTimeZone, stageProjectById)
+      return (await commands.createTask(normalized as Parameters<PlannerCommands['createTask']>[0])).id
+    }
     case 'editTask':
       await commands.editTask(
         String(args.id),
-        (extractEditChanges(args) ?? {}) as Parameters<PlannerCommands['editTask']>[1],
+        normalizeEditChanges('tasks', extractEditChanges(args) ?? {}) as Parameters<PlannerCommands['editTask']>[1],
       )
       break
-    case 'moveTask':
+    case 'moveTask': {
+      const sanitized = sanitizeFieldMap(args)
+      const stageId = (sanitized.stageId as string | null | undefined) ?? null
+      const projectId =
+        (sanitized.projectId as string | null | undefined) ??
+        (stageId ? (stageProjectById.get(stageId) ?? null) : null)
       await commands.moveTask(
         String(args.id),
-        (args.projectId as string | null) ?? null,
-        (args.stageId as string | null | undefined) ?? null,
-        typeof args.order === 'number' ? args.order : undefined,
+        projectId,
+        stageId,
+        typeof sanitized.order === 'number' ? sanitized.order : undefined,
       )
       break
+    }
     case 'scheduleTask':
       await commands.scheduleTask(
         String(args.taskId),
@@ -1190,9 +1647,9 @@ async function executeWriteCall(
       break
     }
     case 'createFolder':
-      return (await commands.create('folders', normalizeCreateInput('createFolder', args, defaultTimeZone) as Inputs['folders'])).id
+      return (await commands.create('folders', normalizeCreateInput('createFolder', args, defaultTimeZone, stageProjectById) as Inputs['folders'])).id
     case 'editFolder':
-      await commands.edit('folders', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['folders']>)
+      await commands.edit('folders', String(args.id), normalizeEditChanges('folders', extractEditChanges(args) ?? {}) as Partial<Inputs['folders']>)
       break
     case 'deleteFolder':
       if (args.deleteContent === true) {
@@ -1202,9 +1659,9 @@ async function executeWriteCall(
       }
       break
     case 'createProject':
-      return (await commands.create('projects', args as Inputs['projects'])).id
+      return (await commands.create('projects', normalizeCreateInput('createProject', args, defaultTimeZone, stageProjectById) as Inputs['projects'])).id
     case 'editProject':
-      await commands.edit('projects', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['projects']>)
+      await commands.edit('projects', String(args.id), normalizeEditChanges('projects', extractEditChanges(args) ?? {}) as Partial<Inputs['projects']>)
       break
     case 'deleteProject':
       if (args.mode === 'deleteContent' || args.deleteContent === true) {
@@ -1213,10 +1670,14 @@ async function executeWriteCall(
         await commands.dissolveProject(String(args.id), 'dissolve-project')
       }
       break
-    case 'createStage':
-      return (await commands.create('stages', args as Inputs['stages'])).id
+    case 'createStage': {
+      const normalized = normalizeCreateInput('createStage', args, defaultTimeZone, stageProjectById)
+      const created = await commands.create('stages', normalized as Inputs['stages'])
+      stageProjectById.set(created.id, created.projectId)
+      return created.id
+    }
     case 'editStage':
-      await commands.edit('stages', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['stages']>)
+      await commands.edit('stages', String(args.id), normalizeEditChanges('stages', extractEditChanges(args) ?? {}) as Partial<Inputs['stages']>)
       break
     case 'completeStage':
       await commands.completeStage(String(args.id))
@@ -1229,9 +1690,9 @@ async function executeWriteCall(
       }
       break
     case 'createWish':
-      return (await commands.create('wishes', args as Inputs['wishes'])).id
+      return (await commands.create('wishes', normalizeCreateInput('createWish', args, defaultTimeZone, stageProjectById) as Inputs['wishes'])).id
     case 'editWish':
-      await commands.edit('wishes', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['wishes']>)
+      await commands.edit('wishes', String(args.id), normalizeEditChanges('wishes', extractEditChanges(args) ?? {}) as Partial<Inputs['wishes']>)
       break
     case 'purchaseWish':
       await commands.purchaseWish(String(args.id))
@@ -1243,26 +1704,26 @@ async function executeWriteCall(
       await commands.deleteWish(String(args.id), 'delete-wish')
       break
     case 'createWishFolder':
-      return (await commands.create('wishFolders', args as Inputs['wishFolders'])).id
+      return (await commands.create('wishFolders', normalizeCreateInput('createWishFolder', args, defaultTimeZone, stageProjectById) as Inputs['wishFolders'])).id
     case 'editWishFolder':
-      await commands.edit('wishFolders', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['wishFolders']>)
+      await commands.edit('wishFolders', String(args.id), normalizeEditChanges('wishFolders', extractEditChanges(args) ?? {}) as Partial<Inputs['wishFolders']>)
       break
     case 'deleteWishFolder':
       await commands.removeContainer('wishFolders', String(args.id))
       break
     case 'createEvent':
-      await commands.create('events', args as Inputs['events'])
+      await commands.create('events', normalizeCreateInput('createEvent', args, defaultTimeZone, stageProjectById) as Inputs['events'])
       break
     case 'editEvent':
-      await commands.edit('events', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['events']>)
+      await commands.edit('events', String(args.id), normalizeEditChanges('events', extractEditChanges(args) ?? {}) as Partial<Inputs['events']>)
       break
     case 'deleteEvent':
       await commands.deleteEvent(String(args.id), 'delete-event')
       break
     case 'createGoal':
-      return (await commands.create('goals', normalizeCreateInput('createGoal', args, defaultTimeZone) as Inputs['goals'])).id
+      return (await commands.create('goals', normalizeCreateInput('createGoal', args, defaultTimeZone, stageProjectById) as Inputs['goals'])).id
     case 'editGoal':
-      await commands.saveGoal(String(args.id), (extractEditChanges(args) ?? {}) as Parameters<PlannerCommands['saveGoal']>[1])
+      await commands.saveGoal(String(args.id), normalizeEditChanges('goals', extractEditChanges(args) ?? {}) as Parameters<PlannerCommands['saveGoal']>[1])
       break
     case 'completeGoal':
       await commands.completeGoal(String(args.id))
@@ -1278,16 +1739,16 @@ async function executeWriteCall(
         String(args.sphereId),
         Number(args.score),
         String(args.description),
-        typeof args.comment === 'string' ? args.comment : undefined,
+        typeof args.comment === 'string' && args.comment.trim() ? args.comment.trim() : undefined,
       )
       break
     case 'deleteBalanceEntry':
       await commands.deleteBalanceEntry(String(args.id))
       break
     case 'createSphere':
-      return (await commands.create('spheres', normalizeCreateInput('createSphere', args, defaultTimeZone) as Inputs['spheres'])).id
+      return (await commands.create('spheres', normalizeCreateInput('createSphere', args, defaultTimeZone, stageProjectById) as Inputs['spheres'])).id
     case 'editSphere':
-      await commands.edit('spheres', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['spheres']>)
+      await commands.edit('spheres', String(args.id), normalizeEditChanges('spheres', extractEditChanges(args) ?? {}) as Partial<Inputs['spheres']>)
       break
     case 'archiveSphere':
       await commands.archiveSphere(
@@ -1299,9 +1760,9 @@ async function executeWriteCall(
       await commands.deleteSphere(String(args.id), 'delete-sphere', args.force !== false)
       break
     case 'createRoutine':
-      return (await commands.create('routines', normalizeCreateInput('createRoutine', args, defaultTimeZone) as Inputs['routines'])).id
+      return (await commands.create('routines', normalizeCreateInput('createRoutine', args, defaultTimeZone, stageProjectById) as Inputs['routines'])).id
     case 'editRoutine':
-      await commands.edit('routines', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['routines']>)
+      await commands.edit('routines', String(args.id), normalizeEditChanges('routines', extractEditChanges(args) ?? {}) as Partial<Inputs['routines']>)
       break
     case 'recordRoutine':
       await commands.recordRoutine(String(args.routineId), String(args.date))
@@ -1313,9 +1774,9 @@ async function executeWriteCall(
       await commands.undoRoutineMark(String(args.id))
       break
     case 'createShiftTemplate':
-      return (await commands.create('shiftTemplates', normalizeCreateInput('createShiftTemplate', args, defaultTimeZone) as Inputs['shiftTemplates'])).id
+      return (await commands.create('shiftTemplates', normalizeCreateInput('createShiftTemplate', args, defaultTimeZone, stageProjectById) as Inputs['shiftTemplates'])).id
     case 'editShiftTemplate':
-      await commands.edit('shiftTemplates', String(args.id), (extractEditChanges(args) ?? {}) as Partial<Inputs['shiftTemplates']>)
+      await commands.edit('shiftTemplates', String(args.id), normalizeEditChanges('shiftTemplates', extractEditChanges(args) ?? {}) as Partial<Inputs['shiftTemplates']>)
       break
     case 'deleteShiftTemplate':
       await commands.removeContainer('shiftTemplates', String(args.id))
@@ -1360,26 +1821,31 @@ export async function applyPendingPlan(options: {
   }
 
   let applied: { before: Dataset; after: Dataset } | null = null
+  let activeStep: { index: number; label: string } | null = null
   if (writes.length > 0) {
     try {
       applied = await commands.runAtomic(async () => {
         const before = await readDataset(db)
+        const stageProjectById = new Map<string, string>(before.stages.map(s => [s.id, s.projectId]))
         const aliases: PlanReferences = new Map()
-        for (const proposed of writes) {
+        for (let idx = 0; idx < writes.length; idx += 1) {
+          const proposed = writes[idx]!
+          activeStep = { index: idx, label: stepLabelForCall(proposed) }
           const alias = readPlanAlias(proposed, aliases, locale)
           const call = resolvePlanReferences(proposed, aliases, locale)
-          const id = await executeWriteCall(commands, call, defaultTimeZone)
+          const id = await executeWriteCall(commands, call, defaultTimeZone, stageProjectById)
           const table = missionCreates[call.name]
           if (alias && id && table) {
             aliases.set(alias, { id, table, title: aliasLabelForCreate(call.name, call.args) })
           }
         }
+        activeStep = null
         return { before, after: await readDataset(db) }
       })
     } catch (error) {
       return {
         ok: false,
-        errors: [error instanceof Error ? error.message : String(error)],
+        errors: [formatPlanExecutionError(error, activeStep, locale)],
         planSummary: '',
         appliedWrites: 0,
         memoryChanges: { added: [], removed: [] },

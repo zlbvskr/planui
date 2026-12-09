@@ -21,5 +21,6 @@ Desktop.ini
 *.swo
 *~
 
-# Local screenshots
+# Local screenshots & chat attachments
 /screenshots/
+/public/assets/aistudio/

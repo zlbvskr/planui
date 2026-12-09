@@ -8,6 +8,7 @@ import {
   useFirstSignInState,
   type FirstSignInChoice,
 } from '../sync'
+import { formatSyncErrorForUi } from './AccountSyncSection'
 
 export function FirstSignInSheet() {
   const locale = useLocale()
@@ -87,7 +88,7 @@ export function FirstSignInSheet() {
 
         {state.error && (
           <p className="ds-field-error" role="alert">
-            {state.error}
+            {formatSyncErrorForUi(state.error)}
           </p>
         )}
 

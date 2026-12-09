@@ -550,6 +550,28 @@
   border-color: color-mix(in srgb, var(--ds-danger) 58%, transparent);
 }
 
+.assistant-plan-errors {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ds-danger) 46%, transparent);
+  background: color-mix(in srgb, var(--ds-danger) 8%, var(--ds-surface-2));
+}
+
+.assistant-plan-error-line {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.assistant-plan-inline-fix-btn {
+  margin-top: 6px;
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
 .assistant-error-banner {
   padding: 10px 12px;
   border-radius: var(--ds-r-field);

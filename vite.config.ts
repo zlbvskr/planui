@@ -50,6 +50,7 @@ export default defineConfig(() => {
         workbox: {
           cacheId: 'planui-v3',
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2}'],
+          globIgnores: ['assets/aistudio/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: `${assetPrefix}index.html`,
           cleanupOutdatedCaches: true,

@@ -22,11 +22,18 @@ import {
 } from './attachments'
 import {
   CONTEXT_RECENT_MESSAGES,
+  MAX_AUTO_REPAIR_ROUNDS,
   MAX_MODEL_CALLS_PER_TURN,
   SUMMARIZE_THRESHOLD_MESSAGES,
   THREAD_SUMMARY_MAX_CHARS,
 } from './limits'
-import { buildPendingPlan, type MemoryProposal, type PendingPlan, type ProposedWriteCall } from './plan-executor'
+import {
+  buildPendingPlan,
+  validatePendingPlanForDataset,
+  type MemoryProposal,
+  type PendingPlan,
+  type ProposedWriteCall,
+} from './plan-executor'
 import { buildCachedProfile, buildFirstTurnSnapshot } from './profile'
 import { DEFAULT_ASSISTANT_MODEL } from './settings'
 import {
@@ -203,12 +210,18 @@ export interface AssistantTurnResult {
   model: string
 }
 
+export interface PlanRepairContext {
+  failedWrites: readonly ProposedWriteCall[]
+  errors: readonly string[]
+}
+
 export async function runAssistantTurn(options: {
   db: PlannerDatabase
   threadId: string
   userText: string
   userMessageId?: string
   attachments?: readonly PreparedAttachment[]
+  repairContext?: PlanRepairContext
   apiKey: string
   model?: string
   today: string
@@ -219,7 +232,7 @@ export async function runAssistantTurn(options: {
   retryBackoffMs?: number
   isOnline?: () => boolean
 }): Promise<AssistantTurnResult> {
-  const { db, threadId, userText, userMessageId, apiKey, today, timeZone } = options
+  const { db, threadId, userText, userMessageId, repairContext, apiKey, today, timeZone } = options
   const locale = options.locale ?? getLocale()
   const model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL
   const attachments = options.attachments ?? []
@@ -248,6 +261,19 @@ export async function runAssistantTurn(options: {
       parts.push({ text: trimmedUserText })
     } else if (attachments.length > 0) {
       parts.push({ text: t('assistant.defaultAttachmentPrompt', undefined, locale) })
+    }
+    if (repairContext && repairContext.errors.length > 0) {
+      const serializedWrites = JSON.stringify(repairContext.failedWrites).slice(0, 12000)
+      parts.push({
+        text: [
+          '[FAILED_PLAN_REPAIR_CONTEXT]',
+          'The previous proposed plan failed local database validation and was NOT applied.',
+          'Validation errors:',
+          ...repairContext.errors.map(err => `- ${err}`),
+          'Previous proposed write calls (fix the invalid fields/references and re-emit ALL required write tool calls for the complete corrected plan):',
+          serializedWrites,
+        ].join('\n'),
+      })
     }
     return parts.length > 0 ? parts : [{ text: '' }]
   }
@@ -307,6 +333,23 @@ export async function runAssistantTurn(options: {
   const collectedWrites: ProposedWriteCall[] = []
   const collectedMemory: MemoryProposal = { add: [], remove: [] }
   let finalText = ''
+  let autoRepairAttempts = 0
+
+  const pushModelTurn = (response: GenerateContentResponse, calls: ExtractedCall[]) => {
+    const candidateContent = response.candidates?.[0]?.content
+    if (candidateContent?.parts && candidateContent.parts.length > 0) {
+      contents.push({
+        role: 'model',
+        parts: candidateContent.parts,
+      })
+    } else {
+      const modelParts: Part[] = calls.map(c => ({
+        functionCall: { ...(c.id ? { id: c.id } : {}), name: c.name, args: c.args },
+        ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
+      }))
+      contents.push({ role: 'model', parts: modelParts })
+    }
+  }
 
   for (let round = 0; round < MAX_MODEL_CALLS_PER_TURN; round += 1) {
     const response = await callGeminiWithRetry(
@@ -328,7 +371,8 @@ export async function runAssistantTurn(options: {
       },
     )
 
-    const text = typeof response.text === 'string' ? response.text.trim() : ''
+    const rawText = response.text
+    const text = typeof rawText === 'string' ? rawText.trim() : ''
     if (text) finalText = text
 
     const calls = extractFunctionCalls(response)
@@ -355,23 +399,57 @@ export async function runAssistantTurn(options: {
     }
 
     if (readCalls.length === 0) {
-      // Model only proposed writes/memory -> stop loop and present plan for user approval
+      if (collectedWrites.length > 0) {
+        const validationErrors = validatePendingPlanForDataset(dataset, collectedWrites, locale, timeZone)
+        if (
+          validationErrors.length > 0 &&
+          autoRepairAttempts < MAX_AUTO_REPAIR_ROUNDS &&
+          round < MAX_MODEL_CALLS_PER_TURN - 1
+        ) {
+          autoRepairAttempts += 1
+          pushModelTurn(response, calls)
+
+          const repairParts: Part[] = []
+          let reportedFirstWrite = false
+          for (const call of calls) {
+            if (WRITE_TOOL_NAMES.has(call.name)) {
+              const payload = !reportedFirstWrite
+                ? {
+                    rejectedValidation: true,
+                    errors: validationErrors.slice(0, 10),
+                    instruction:
+                      'The proposed write plan failed local database validation and was discarded. Fix every listed error and re-emit ALL required write tool calls for the complete corrected plan in your next response. Ensure tasks with stageId also include matching projectId, omit optional fields or use null instead of empty strings, use YYYY-MM-DD dates with deadline >= startDate, and avoid dependency cycles.',
+                  }
+                : { rejectedValidation: true, seeFirstWriteError: true }
+              reportedFirstWrite = true
+              repairParts.push({
+                functionResponse: {
+                  ...(call.id ? { id: call.id } : {}),
+                  name: call.name,
+                  response: payload,
+                },
+              })
+            } else {
+              repairParts.push({
+                functionResponse: {
+                  ...(call.id ? { id: call.id } : {}),
+                  name: call.name,
+                  response: { queuedForUserApproval: true },
+                },
+              })
+            }
+          }
+          contents.push({ role: 'user', parts: repairParts })
+          collectedWrites.length = 0
+          finalText = ''
+          continue
+        }
+      }
+      // Model proposed valid writes/memory (or exhausted repair rounds) -> stop loop and present plan for user approval
       break
     }
 
-    const candidateContent = response.candidates?.[0]?.content
-    if (candidateContent?.parts && candidateContent.parts.length > 0) {
-      contents.push({
-        role: 'model',
-        parts: candidateContent.parts,
-      })
-    } else {
-      const modelParts: Part[] = calls.map(c => ({
-        functionCall: { ...(c.id ? { id: c.id } : {}), name: c.name, args: c.args },
-        ...(c.thoughtSignature ? { thoughtSignature: c.thoughtSignature } : {}),
-      }))
-      contents.push({ role: 'model', parts: modelParts })
-    }
+    pushModelTurn(response, calls)
 
     const responseParts: Part[] = []
     for (const call of calls) {

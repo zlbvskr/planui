@@ -13,15 +13,21 @@ const KIND_BADGE_KEYS: Record<PlanItemKind, TranslationKey> = {
 export function AssistantPermissionCard({
   plan,
   applying,
+  fixing = false,
+  applyError = null,
   locale,
   onApprove,
   onDecline,
+  onFixWithAi,
 }: {
   plan: PendingPlan
   applying: boolean
+  fixing?: boolean
+  applyError?: string | null
   locale: Locale
   onApprove: (approvedPlan: PendingPlan) => void
   onDecline: () => void
+  onFixWithAi?: () => void
 }) {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
     () => new Set(plan.items.map(item => item.key)),
@@ -40,6 +46,15 @@ export function AssistantPermissionCard({
   const selectedCount = filteredPlan.items.length
   const hasDeletes = filteredPlan.hasDeletes
   const hasNonDeletes = filteredPlan.createCount + filteredPlan.editCount + filteredPlan.memoryCount > 0
+  const hasValidationErrors = plan.validationErrors.length > 0
+  const allErrors = useMemo(
+    () => [
+      ...plan.validationErrors,
+      ...(applyError && !plan.validationErrors.includes(applyError) ? [applyError] : []),
+    ],
+    [plan.validationErrors, applyError],
+  )
+  const busy = applying || fixing
 
   const titleKey: TranslationKey = hasDeletes
     ? hasNonDeletes
@@ -121,7 +136,7 @@ export function AssistantPermissionCard({
                     type="checkbox"
                     className="assistant-plan-checkbox"
                     checked={checked}
-                    disabled={applying}
+                    disabled={busy}
                     onChange={() => toggleItem(item.key)}
                   />
                   <span className="assistant-plan-item-body">
@@ -161,29 +176,59 @@ export function AssistantPermissionCard({
         </div>
       )}
 
-      {plan.validationErrors.length > 0 && (
-        <div className="ds-stack-1" role="alert">
-          {plan.validationErrors.map((err, idx) => (
-            <p key={idx} className="ds-field-error">{err}</p>
+      {allErrors.length > 0 && (
+        <div className="assistant-plan-errors ds-stack-1" role="alert">
+          {allErrors.map((err, idx) => (
+            <p key={idx} className="ds-field-error assistant-plan-error-line">{err}</p>
           ))}
+          {!hasValidationErrors && onFixWithAi && (
+            <DsButton
+              variant="secondary"
+              className="assistant-plan-inline-fix-btn"
+              disabled={busy}
+              onClick={onFixWithAi}
+            >
+              <DsIcon name="assistant" size={15} />
+              <span>
+                {fixing
+                  ? t('assistant.permission.fixingWithAi', undefined, locale)
+                  : t('assistant.permission.fixWithAi', undefined, locale)}
+              </span>
+            </DsButton>
+          )}
         </div>
       )}
 
       <div className="assistant-permission-actions">
         <DsButton
           variant="secondary"
-          disabled={applying}
+          disabled={busy}
           onClick={onDecline}
         >
           {t('assistant.permission.decline', undefined, locale)}
         </DsButton>
-        <DsButton
-          variant={hasDeletes ? 'danger' : 'primary'}
-          disabled={applying || selectedCount === 0 || plan.validationErrors.length > 0}
-          onClick={() => onApprove(filteredPlan)}
-        >
-          {approveLabel}
-        </DsButton>
+        {hasValidationErrors && onFixWithAi ? (
+          <DsButton
+            variant="primary"
+            disabled={busy}
+            onClick={onFixWithAi}
+          >
+            <DsIcon name="assistant" size={16} />
+            <span>
+              {fixing
+                ? t('assistant.permission.fixingWithAi', undefined, locale)
+                : t('assistant.permission.fixWithAi', undefined, locale)}
+            </span>
+          </DsButton>
+        ) : (
+          <DsButton
+            variant={hasDeletes ? 'danger' : 'primary'}
+            disabled={busy || selectedCount === 0 || hasValidationErrors}
+            onClick={() => onApprove(filteredPlan)}
+          >
+            {approveLabel}
+          </DsButton>
+        )}
       </div>
     </section>
   )

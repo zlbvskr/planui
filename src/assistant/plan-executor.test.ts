@@ -1,9 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import type { Dataset } from '../domain/types'
+import type { GenerateContentResponse } from '@google/genai'
+import type { PlannerDatabase } from '../data/database'
+import { StorageError } from '../data/errors'
+import { TaskSchema } from '../domain/schemas'
+import type { Dataset, TableName } from '../domain/types'
+import { getLocale, setLocale } from '../i18n'
+import { runAssistantTurn } from './gemini'
 import {
   buildPendingPlanFromDataset,
   filterPendingPlanBySelection,
+  formatPlanExecutionError,
   validatePendingPlanForDataset,
 } from './plan-executor'
 import { DELETE_TOOL_NAMES, queryDatabaseRecords, WRITE_TOOL_NAMES } from './tools'
@@ -444,3 +451,296 @@ test('validatePendingPlanForDataset accepts both nested changes and flat edit fi
   )
   assert.equal(missingErrors.length, 1)
 })
+
+test('validatePendingPlanForDataset auto-infers projectId from stageId and sanitizes empty optional strings', () => {
+  const ds = makeDataset()
+  const writes = [
+    { name: 'createProject', args: { title: 'Перехід у СА', lifecycle: null, progressMode: '', saveAs: 'saProj' } },
+    {
+      name: 'createStage',
+      args: {
+        title: 'Підпроєкт 2: Базовий стек',
+        projectId: '$saProj',
+        number: 0,
+        executionMode: null,
+        dependsOnStageIds: null,
+        saveAs: 'sub2',
+      },
+    },
+    {
+      name: 'createTask',
+      args: {
+        title: 'UML: Sequence, State Machine, Class/ER Diagram',
+        stageId: '$sub2', // intentionally omitted projectId
+        context: 'pc',
+        stepSize: 'deep',
+        waitingOn: '   ', // whitespace-only optional string
+        deadline: '', // empty string optional date
+        dependsOnTaskIds: null,
+        subtasks: null,
+        isReady: null,
+        saveAs: 't1',
+      },
+    },
+    {
+      name: 'createTask',
+      args: {
+        title: 'Рев’ю наприкінці 3-го місяця',
+        stageId: IDS.stage, // existing DB stage without projectId
+        dependsOnTaskIds: ['$t1', '$t1', ''],
+        subtasks: [{ title: 'Зібрати нотатки' }],
+      },
+    },
+    {
+      name: 'createWish',
+      args: {
+        title: 'Книга по SA',
+        price: { amount: 1200, currency: 'uah' },
+      },
+    },
+    {
+      name: 'createEvent',
+      args: {
+        title: 'Технічна співбесіда',
+        date: '2026-12-15',
+      },
+    },
+  ]
+  const errors = validatePendingPlanForDataset(ds, writes, 'uk', 'Europe/Kyiv')
+  assert.deepEqual(errors, [])
+
+  const plan = buildPendingPlanFromDataset(ds, writes, {}, 'uk', 'Europe/Kyiv')
+  assert.deepEqual(plan.validationErrors, [])
+  assert.doesNotMatch(plan.items[2]!.detail ?? '', /Зовнішня умова/)
+  const depDetail = plan.items[3]!.detail ?? ''
+  assert.equal(depDetail.split('UML: Sequence, State Machine, Class/ER Diagram').length - 1, 1)
+})
+
+test('validatePendingPlanForDataset catches full-schema cross-field rules and cycles with exact step and reason', () => {
+  const prevLocale = getLocale()
+  setLocale('uk', { persistCache: false })
+  try {
+    const ds = makeDataset()
+
+    // Goal with deadline earlier than startDate
+    const goalErrors = validatePendingPlanForDataset(
+      ds,
+      [
+        {
+          name: 'createGoal',
+          args: {
+            title: 'Отримати офер',
+            sphereId: IDS.sphereUsed,
+            startDate: '2026-12-20',
+            deadline: '2026-12-10',
+          },
+        },
+      ],
+      'uk',
+      'Europe/Kyiv',
+    )
+    assert.equal(goalErrors.length, 1)
+    assert.match(goalErrors[0]!, /Крок 1/)
+    assert.match(goalErrors[0]!, /Отримати офер/)
+    assert.match(goalErrors[0]!, /Дедлайн раніше початку/)
+
+    // Dependency cycle across tasks
+    const cycleErrors = validatePendingPlanForDataset(
+      ds,
+      [
+        { name: 'createTask', args: { title: 'Крок А', saveAs: 'a' } },
+        { name: 'createTask', args: { title: 'Крок Б', dependsOnTaskIds: ['$a'], saveAs: 'b' } },
+        { name: 'editTask', args: { id: '$a', changes: { dependsOnTaskIds: ['$b'] } } },
+      ],
+      'uk',
+      'Europe/Kyiv',
+    )
+    assert.equal(cycleErrors.length, 1)
+    assert.match(cycleErrors[0]!, /Цикліч|цикл/i)
+
+    // Task assigned to stage from another project
+    const mismatchErrors = validatePendingPlanForDataset(
+      ds,
+      [
+        { name: 'createProject', args: { title: 'Інший проєкт', saveAs: 'otherProj' } },
+        { name: 'createTask', args: { title: 'Помилкове завдання', projectId: '$otherProj', stageId: IDS.stage } },
+      ],
+      'uk',
+      'Europe/Kyiv',
+    )
+    assert.equal(mismatchErrors.length, 1)
+    assert.match(mismatchErrors[0]!, /Крок 2/)
+    assert.match(mismatchErrors[0]!, /Помилкове завдання/)
+  } finally {
+    setLocale(prevLocale, { persistCache: false })
+  }
+})
+
+test('formatPlanExecutionError unwraps StorageError wrapping ZodError to expose exact field and refine message', () => {
+  const prevLocale = getLocale()
+  setLocale('uk', { persistCache: false })
+  try {
+    const parsed = TaskSchema.safeParse({
+      id: IDS.taskOpen,
+      createdAt: NOW,
+      updatedAt: NOW,
+      schemaVersion: 1,
+      title: 'Задача без проєкту',
+      projectId: null,
+      stageId: IDS.stage,
+      isReady: true,
+      state: 'open',
+      readyState: 'ready',
+      defaultDurationMinutes: 30,
+      completedAt: null,
+      completionContext: null,
+      completionHistory: [],
+      subtasks: [],
+      deadline: null,
+      measure: null,
+      order: 0,
+    })
+    assert.equal(parsed.success, false)
+    const wrapped = new StorageError('validation', 'Перевірте введені значення.', parsed.error)
+    const formatted = formatPlanExecutionError(wrapped, { index: 13, label: 'Рев’ю наприкінці 3-го місяця' }, 'uk')
+    assert.match(formatted, /Крок 14/)
+    assert.match(formatted, /Рев’ю наприкінці 3-го місяця/)
+    assert.match(formatted, /Етап потребує проєкту/)
+    assert.doesNotMatch(formatted, /^Перевірте введені значення\.$/)
+  } finally {
+    setLocale(prevLocale, { persistCache: false })
+  }
+})
+
+test('runAssistantTurn automatically feeds validation errors back to Gemini and returns the self-repaired plan', async () => {
+  const prevLocale = getLocale()
+  setLocale('uk', { persistCache: false })
+  try {
+    const ds = makeDataset()
+    const emptyQuery = {
+      filter: () => emptyQuery,
+      reverse: () => emptyQuery,
+      limit: () => emptyQuery,
+      sortBy: async () => [],
+      first: async () => undefined,
+      toArray: async () => [],
+    }
+    const fakeDb = {
+      domainTables: [],
+      entity: (table: TableName) => ({
+        toArray: async () => ds[table],
+        count: async () => ds[table].length,
+        get: async () => undefined,
+        bulkGet: async () => [],
+        toCollection: () => emptyQuery,
+        filter: () => emptyQuery,
+        orderBy: () => emptyQuery,
+        where: () => ({
+          between: () => emptyQuery,
+          equals: () => emptyQuery,
+          anyOf: () => emptyQuery,
+          above: () => emptyQuery,
+          below: () => emptyQuery,
+          belowOrEqual: () => emptyQuery,
+          aboveOrEqual: () => emptyQuery,
+        }),
+      }),
+      transaction: async (_mode: string, _tables: unknown, fn: () => Promise<unknown>) => fn(),
+      assistantThreads: { get: async () => undefined },
+      assistantMemory: {
+        get: async () => undefined,
+        toArray: async () => [],
+        where: () => ({ equals: () => ({ toArray: async () => [] }) }),
+      },
+      assistantMessages: {
+        where: () => ({
+          equals: () => ({
+            toArray: async () => [],
+          }),
+        }),
+      },
+    } as unknown as PlannerDatabase
+
+    let callCount = 0
+    let secondCallContentsText = ''
+
+    const result = await runAssistantTurn({
+      db: fakeDb,
+      threadId: 'thread-1',
+      userText: 'Створи ціль на грудень',
+      apiKey: 'test-key',
+      today: '2026-12-08',
+      timeZone: 'Europe/Kyiv',
+      locale: 'uk',
+      isOnline: () => true,
+      generateContent: async params => {
+        callCount += 1
+        if (callCount === 1) {
+          // Invalid plan: deadline is earlier than startDate
+          return {
+            text: 'Пропоную створити ціль.',
+            candidates: [
+              {
+                content: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        id: 'fc-1',
+                        name: 'createGoal',
+                        args: {
+                          title: 'Отримати офер SA',
+                          sphereId: IDS.sphereUsed,
+                          startDate: '2026-12-20',
+                          deadline: '2026-12-05',
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          } as unknown as GenerateContentResponse
+        }
+
+        secondCallContentsText = JSON.stringify(params.contents)
+        // Repaired plan: deadline >= startDate
+        return {
+          text: 'Підготував виправлений план цілі.',
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  {
+                    functionCall: {
+                      id: 'fc-2',
+                      name: 'createGoal',
+                      args: {
+                        title: 'Отримати офер SA',
+                        sphereId: IDS.sphereUsed,
+                        startDate: '2026-12-08',
+                        deadline: '2026-12-28',
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        } as unknown as GenerateContentResponse
+      },
+    })
+
+    assert.equal(callCount, 2, 'Should trigger 1 automatic self-repair round')
+    assert.match(secondCallContentsText, /rejectedValidation/)
+    assert.match(secondCallContentsText, /Дедлайн раніше початку/)
+    assert.ok(result.pendingPlan)
+    assert.deepEqual(result.pendingPlan.validationErrors, [])
+    assert.equal(result.pendingPlan.writes.length, 1)
+    assert.equal(result.pendingPlan.writes[0]!.args.deadline, '2026-12-28')
+  } finally {
+    setLocale(prevLocale, { persistCache: false })
+  }
+})
+

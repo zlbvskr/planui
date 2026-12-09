@@ -138,26 +138,35 @@ export function describeMissionFields(fields: Record<string, unknown>, lookup: (
   const execution = fields.executionMode
   if (execution === 'parallel' || execution === 'sequential') details.push(t(`assistant.plan.${execution}`, undefined, locale))
   const selectedLists = Object.keys(lists).flatMap(key => Array.isArray(fields[key]) ? [fields[key] as unknown[]] : [])
-  const dependencyIds = selectedLists.flat().filter((id): id is string => typeof id === 'string')
+  const dependencyIds = selectedLists
+    .flat()
+    .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    .map(id => id.trim())
   for (const key of ['blockedByWishId', 'blockedByProjectId', 'blockedByStageId']) {
     const id = fields[key]
-    if (typeof id === 'string') dependencyIds.push(id)
+    if (typeof id === 'string' && id.trim()) dependencyIds.push(id.trim())
     if (id === null) details.push(t(key === 'blockedByWishId' ? 'assistant.plan.unlinkWish' : 'assistant.plan.clearDependency', undefined, locale))
   }
-  if (dependencyIds.length) details.push(t('assistant.plan.dependencies', { titles: dependencyIds.map(lookup).join(', ') }, locale))
+  const uniqueDependencyIds = Array.from(new Set(dependencyIds))
+  if (uniqueDependencyIds.length) details.push(t('assistant.plan.dependencies', { titles: uniqueDependencyIds.map(lookup).join(', ') }, locale))
   else if (selectedLists.length) details.push(t('assistant.plan.clearDependency', undefined, locale))
-  const parent = fields.stageId || fields.projectId
-  if (typeof parent === 'string') details.push(t('assistant.plan.missionParent', { title: lookup(parent) }, locale))
-  if (typeof fields.unlocksProjectId === 'string') details.push(t('wishes.link.unlocks', undefined, locale) + ' · ' + lookup(fields.unlocksProjectId))
-  if (typeof fields.unlockAt === 'string') details.push(`${t('mission.unlockAt', undefined, locale)} · ${fields.unlockAt}`)
+  const parent =
+    typeof fields.stageId === 'string' && fields.stageId.trim()
+      ? fields.stageId.trim()
+      : typeof fields.projectId === 'string' && fields.projectId.trim()
+        ? fields.projectId.trim()
+        : null
+  if (parent) details.push(t('assistant.plan.missionParent', { title: lookup(parent) }, locale))
+  if (typeof fields.unlocksProjectId === 'string' && fields.unlocksProjectId.trim()) details.push(t('wishes.link.unlocks', undefined, locale) + ' · ' + lookup(fields.unlocksProjectId.trim()))
+  if (typeof fields.unlockAt === 'string' && fields.unlockAt.trim()) details.push(`${t('mission.unlockAt', undefined, locale)} · ${fields.unlockAt.trim()}`)
   if (fields.unlockAt === null) details.push(t('assistant.plan.noDate', undefined, locale))
-  if (typeof fields.waitingOn === 'string' && fields.waitingOn) details.push(`${t('mission.waitingOn', undefined, locale)} · ${fields.waitingOn}`)
+  if (typeof fields.waitingOn === 'string' && fields.waitingOn.trim()) details.push(`${t('mission.waitingOn', undefined, locale)} · ${fields.waitingOn.trim()}`)
   if (fields.waitingOn === null) details.push(t('assistant.plan.clearWait', undefined, locale))
-  if (typeof fields.followUpAt === 'string') details.push(`${t('mission.followUpAt', undefined, locale)} · ${fields.followUpAt}`)
-  if (typeof fields.gateLabel === 'string' && fields.gateLabel) details.push(fields.gateLabel)
+  if (typeof fields.followUpAt === 'string' && fields.followUpAt.trim()) details.push(`${t('mission.followUpAt', undefined, locale)} · ${fields.followUpAt.trim()}`)
+  if (typeof fields.gateLabel === 'string' && fields.gateLabel.trim()) details.push(fields.gateLabel.trim())
   const season = fields.seasonTag
   if (season === 'any' || season === 'winter' || season === 'warm') details.push(t(`wishes.season.${season}`, undefined, locale))
-  if (typeof fields.context === 'string' && fields.context) details.push(`${t('mission.context', undefined, locale)} · ${fields.context}`)
+  if (typeof fields.context === 'string' && fields.context.trim()) details.push(`${t('mission.context', undefined, locale)} · ${fields.context.trim()}`)
   const stepSize = fields.stepSize
   if (stepSize === 'quick' || stepSize === 'normal' || stepSize === 'deep') details.push(t(`mission.stepSize.${stepSize}`, undefined, locale))
   return details

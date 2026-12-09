@@ -35,7 +35,7 @@ import {
 import { runAssistantTurn, scheduleIdleSummarization } from './gemini'
 import { MAX_ATTACHMENTS_PER_MESSAGE } from './limits'
 import { AssistantPermissionCard } from './AssistantPermissionCard'
-import { applyPendingPlan, type PendingPlan } from './plan-executor'
+import { applyPendingPlan, formatPlanExecutionError, type PendingPlan } from './plan-executor'
 import {
   getLastActiveThreadId,
   setLastActiveThreadId,
@@ -73,6 +73,7 @@ export function AssistantScreen({
   const [sending, setSending] = useState(false)
   const [applyingPlan, setApplyingPlan] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [planApplyError, setPlanApplyError] = useState<string | null>(null)
   const [pendingPlan, setPendingPlan] = useState<PendingPlan | null>(null)
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
@@ -279,6 +280,7 @@ export function AssistantScreen({
 
   async function handleNewThread() {
     setErrorMsg(null)
+    setPlanApplyError(null)
     setPendingPlan(null)
     setPendingAttachments([])
     const created = await createThread(database)
@@ -290,6 +292,7 @@ export function AssistantScreen({
   async function handleDeleteThread(id: string) {
     if (activeThreadId === id) {
       setPendingPlan(null)
+      setPlanApplyError(null)
     }
     await deleteThread(database, id)
     if (renamingId === id) setRenamingId(null)
@@ -308,6 +311,7 @@ export function AssistantScreen({
 
     setSending(true)
     setErrorMsg(null)
+    setPlanApplyError(null)
     setPendingPlan(null)
 
     try {
@@ -384,6 +388,7 @@ export function AssistantScreen({
     if (approvedPlan.items.length === 0) return
     setApplyingPlan(true)
     setErrorMsg(null)
+    setPlanApplyError(null)
     try {
       const res = await applyPendingPlan({
         db: database,
@@ -393,7 +398,7 @@ export function AssistantScreen({
         defaultTimeZone: timeZone,
       })
       if (!res.ok) {
-        setErrorMsg(res.errors.join(' '))
+        setPlanApplyError(res.errors.join(' '))
         return
       }
       if (activeThreadId && res.planSummary) {
@@ -405,15 +410,80 @@ export function AssistantScreen({
         })
       }
       setPendingPlan(null)
+      setPlanApplyError(null)
       commands.syncGeneration()
+    } catch (error) {
+      setPlanApplyError(formatPlanExecutionError(error, null, locale))
     } finally {
       setApplyingPlan(false)
     }
   }
 
-  async function handleDeclinePlan() {
-    if (!pendingPlan || applyingPlan) return
+  async function handleFixPlanWithAi() {
+    if (!pendingPlan || sending || applyingPlan || needsSetup || !online) return
+    const failedPlan = pendingPlan
+    const repairErrors = [
+      ...failedPlan.validationErrors,
+      ...(planApplyError && !failedPlan.validationErrors.includes(planApplyError) ? [planApplyError] : []),
+    ]
+    if (repairErrors.length === 0) return
+
+    setSending(true)
+    setErrorMsg(null)
+    setPlanApplyError(null)
     setPendingPlan(null)
+
+    try {
+      const threadId = await ensureThread()
+      const repairPrompt = t('assistant.permission.fixWithAiPrompt', undefined, locale)
+      const savedUserMsg = await appendMessage(database, {
+        threadId,
+        role: 'user',
+        text: repairPrompt,
+      })
+      const today = Temporal.Now.plainDateISO(timeZone).toString()
+      const result = await runAssistantTurn({
+        db: database,
+        threadId,
+        userText: repairPrompt,
+        userMessageId: savedUserMsg.id,
+        repairContext: {
+          failedWrites: failedPlan.writes,
+          errors: repairErrors,
+        },
+        apiKey: settings.apiKey,
+        model: settings.model,
+        today,
+        timeZone,
+        locale,
+      })
+      await appendMessage(database, {
+        threadId,
+        role: 'assistant',
+        text: result.text,
+      })
+      if (result.pendingPlan) {
+        setPendingPlan(result.pendingPlan)
+      }
+      scheduleIdleSummarization({
+        db: database,
+        threadId,
+        apiKey: settings.apiKey,
+        model: settings.model,
+        locale,
+      })
+    } catch (error) {
+      setPendingPlan(failedPlan)
+      setErrorMsg(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function handleDeclinePlan() {
+    if (!pendingPlan || applyingPlan || sending) return
+    setPendingPlan(null)
+    setPlanApplyError(null)
     setErrorMsg(null)
     if (activeThreadId) {
       await appendMessage(database, {
@@ -560,9 +630,12 @@ export function AssistantScreen({
           <AssistantPermissionCard
             plan={pendingPlan}
             applying={applyingPlan}
+            fixing={sending}
+            applyError={planApplyError}
             locale={locale}
             onApprove={approved => { void handleApplyPlan(approved) }}
             onDecline={() => { void handleDeclinePlan() }}
+            onFixWithAi={!needsSetup && online ? () => { void handleFixPlanWithAi() } : undefined}
           />
         )}
 
@@ -706,6 +779,7 @@ export function AssistantScreen({
                         setActiveThreadId(thread.id)
                         setLastActiveThreadId(thread.id)
                         setPendingPlan(null)
+                        setPlanApplyError(null)
                         setThreadsSheetOpen(false)
                       }}
                     >

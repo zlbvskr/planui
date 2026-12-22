@@ -396,6 +396,15 @@ export function DsFormRow({
 }
 
 /* Centered Empty State with soft circular icon, max-width 260px text, and optional CTA */
+export function DsLoading({ label }: { label: string }) {
+  return (
+    <div className="ds-loading" role="status">
+      <span className="ds-t-meta">{label}</span>
+      <div aria-hidden="true"><i /><i /><i /></div>
+    </div>
+  )
+}
+
 export function DsEmptyState({
   icon,
   message,

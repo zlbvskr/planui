@@ -525,7 +525,9 @@ export function GoalsTimeline({
               if (!goal.deadline) return null
               const expanded = expandedGoalId === goal.id
               const contentsId = `${contentsPrefix}-${goal.id}`
-              const label = [goal.title, formatGoalValueLabel(view, today)].filter(Boolean).join(' · ')
+              const progress = view.effectiveRawRatio ?? view.effectiveProgress
+              const value = formatGoalValueLabel(view, today) ?? (progress === null ? null : `${Math.round(progress * 100)}%`)
+              const label = [goal.title, value].filter(Boolean).join(' · ')
               const sphereColor = view.sphere?.color ?? DEFAULT_SPHERE_COLOR
               const geom = goalBarGeometry(
                 { startDate: goal.startDate, deadline: goal.deadline },
@@ -538,89 +540,75 @@ export function GoalsTimeline({
               const barWidth = Math.max(1, geom.width)
               const barRight = barLeft + barWidth
               const fillPercent = Math.max(0, Math.min(100, (geom.fillWidth / barWidth) * 100))
-              const showInside = barWidth >= 72
               const hasViewport = viewportBounds.right > viewportBounds.left
               const clippedLeft = geom.clippedStart || (hasViewport && barLeft < viewportBounds.left && barRight > viewportBounds.left)
               const clippedRight = geom.clippedEnd || (hasViewport && barRight > viewportBounds.right && barLeft < viewportBounds.right)
               const fadeLeftPx = hasViewport ? Math.max(0, viewportBounds.left - barLeft) : 0
               const fadeRightPx = hasViewport ? Math.max(0, barRight - viewportBounds.right) : 0
-              const labelPadLeft = clippedLeft ? Math.min(Math.max(12, barWidth - 48), fadeLeftPx + 16) : 12
-              const rightControlInset = Math.max(0, Math.min(44, barRight - viewportBounds.right + 44))
-              const labelPadRight = Math.min(Math.max(12, barWidth - 48), fadeRightPx + rightControlInset + 12)
-              const stickyLabelStyle: CSSProperties = {
-                paddingLeft: `${labelPadLeft}px`,
-                paddingRight: `${labelPadRight}px`,
-              }
-
+              const laneWidth = viewportBounds.right - viewportBounds.left
               return (
                 <div key={goal.id} className="goal-lane" data-goal-id={goal.id}>
                   <div className="goal-lane-track">
+                    <button
+                      type="button"
+                      className="goal-lane-label"
+                      style={{ width: laneWidth || undefined }}
+                      aria-label={label}
+                      title={label}
+                      onClick={() => onSelect(goal.id)}
+                    >
+                      <span className="data-dot" style={{ background: sphereColor }} />
+                      <span className="goal-lane-title">{goal.title}</span>
+                      {value && <span className="goal-lane-value ds-num">{value}</span>}
+                    </button>
                     {geom.side === 'visible' ? (
-                      <>
-                        <button
-                          type="button"
-                          className="goal-bar-hit"
+                      <button
+                        type="button"
+                        className="goal-bar-hit"
+                        style={{ left: barLeft, width: Math.max(44, barWidth) }}
+                        aria-label={label}
+                        tabIndex={-1}
+                        onClick={() => onSelect(goal.id)}
+                      >
+                        <span
+                          className={`goal-bar ${goal.completedAt ? 'goal-bar-completed' : ''}`}
+                          data-clip-left={clippedLeft ? 'true' : undefined}
+                          data-clip-right={clippedRight ? 'true' : undefined}
                           style={{
-                            left: `${barLeft}px`,
-                            width: `${Math.max(44, barWidth)}px`,
-                          }}
-                          aria-label={label}
-                          title={label}
-                          onClick={() => onSelect(goal.id)}
+                            width: `${barWidth}px`,
+                            '--sphere-color': sphereColor,
+                          } as CSSProperties}
                         >
-                          <span
-                            className={`goal-bar ${goal.completedAt ? 'goal-bar-completed' : ''}`}
-                            data-clip-left={clippedLeft ? 'true' : undefined}
-                            data-clip-right={clippedRight ? 'true' : undefined}
-                            style={{
-                              width: `${barWidth}px`,
-                              '--sphere-color': sphereColor,
-                            } as CSSProperties}
-                          >
-                            {fillPercent > 0 && (
-                              <span
-                                className="goal-bar-fill"
-                                style={{ width: `${fillPercent}%` }}
-                                aria-hidden="true"
-                              />
-                            )}
-                            {showInside && (
-                              <span className="goal-bar-layer">
-                                <span className="goal-bar-sticky" style={stickyLabelStyle}>
-                                  <span className="goal-bar-title">{label}</span>
-                                </span>
-                              </span>
-                            )}
-                            {clippedLeft && (
-                              <span
-                                className="goal-bar-fade goal-bar-fade-left"
-                                style={{ left: `${fadeLeftPx}px` }}
-                                aria-hidden="true"
-                              />
-                            )}
-                            {clippedRight && (
-                              <span
-                                className="goal-bar-fade goal-bar-fade-right"
-                                style={{ right: `${fadeRightPx}px` }}
-                                aria-hidden="true"
-                              />
-                            )}
-                          </span>
-                          {!showInside && (
-                            <span className="goal-bar-overflow-label" style={{ left: `${barWidth + 8}px` }}>
-                              <span className="goal-bar-overflow-title">{label}</span>
-                            </span>
+                          {fillPercent > 0 && (
+                            <span
+                              className="goal-bar-fill"
+                              style={{ width: `${fillPercent}%` }}
+                              aria-hidden="true"
+                            />
                           )}
-                        </button>
-                      </>
+                          {clippedLeft && (
+                            <span
+                              className="goal-bar-fade goal-bar-fade-left"
+                              style={{ left: `${fadeLeftPx}px` }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {clippedRight && (
+                            <span
+                              className="goal-bar-fade goal-bar-fade-right"
+                              style={{ right: `${fadeRightPx}px` }}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                      </button>
                     ) : (
                       <button
                         type="button"
                         className="goal-jump-chip"
                         onClick={() => focusDate(goal.deadline!)}
                       >
-                        <span className="data-dot" style={{ background: sphereColor }} />
-                        <span>{label}</span>
+                        {goal.deadline}
                       </button>
                     )}
                     <InlineContentsButton

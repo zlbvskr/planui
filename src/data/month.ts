@@ -7,6 +7,7 @@ import { buildMissionGraph, type MissionDataset } from '../domain/mission-graph'
 
 export type MonthTimedItem = {
   id: string
+  eventId?: string
   kind: 'shift' | 'event'
   startDate?: string
   title: string
@@ -68,7 +69,7 @@ export async function readMonth(db:PlannerDatabase,first:string,last:string,zone
     const occurrences = eventsInRange(events, first, last, zone)
     return {allDay:occurrences.filter(e=>e.timing.kind==='allDay'),
       timed:[...shifts.map(s=>({id:s.id,kind:'shift' as const,startDate:s.startDate,title:s.label,color:s.color,startInstant:s.startInstant,endInstant:s.endInstant,timeZone:zone})),
-        ...occurrences.flatMap(e=>e.timing.kind==='timed'?[{id:e.occurrenceId,kind:'event' as const,title:e.title,color:e.color,startInstant:e.timing.startInstant,endInstant:e.timing.endInstant,timeZone:e.timeZone}]:[])]}
+        ...occurrences.flatMap(e=>e.timing.kind==='timed'?[{id:e.occurrenceId,eventId:e.id,kind:'event' as const,title:e.title,color:e.color,startInstant:e.timing.startInstant,endInstant:e.timing.endInstant,timeZone:e.timeZone}]:[])]}
   })
 }
 export async function readShiftTemplates(db:PlannerDatabase) {

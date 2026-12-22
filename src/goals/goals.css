@@ -146,33 +146,60 @@
 
 .goal-lane-track {
   position: relative;
-  height: 2.75rem;
   width: 100%;
+  padding-bottom: 1.5rem;
   z-index: 2;
 }
 
 .goal-lane-track .goal-lane-toggle { position: absolute; top: 0; z-index: 5; background: var(--ds-bg); }
 .goal-lane-contents { position: sticky; left: 0; }
 
+.goal-lane-label {
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  min-height: 44px;
+  padding: 5px 46px 5px 8px;
+  background: var(--ds-bg);
+  text-align: left;
+  color: var(--ds-text);
+  border: 0;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.goal-lane-title {
+  flex: 1 1 8rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.goal-lane-value {
+  color: var(--ds-meta);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .goal-bar-hit {
   position: absolute;
-  top: 0;
-  height: 2.75rem;
+  bottom: 0;
+  height: 1.5rem;
   display: flex;
   align-items: center;
   border: 0;
   padding: 0;
   background: transparent;
   cursor: pointer;
-  text-align: left;
-  border-radius: var(--ds-r-control);
 }
 
-/* Uniform goal bar: 2.75rem height, track + progress fill + high-contrast title */
 .goal-bar {
   position: relative;
   width: 100%;
-  height: 2.75rem;
+  height: 0.875rem;
   border-radius: var(--ds-r-control);
   overflow: clip;
   isolation: isolate;
@@ -227,83 +254,18 @@
   background: color-mix(in srgb, var(--sphere-color) 46%, var(--ds-card));
 }
 
-.goal-bar-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  pointer-events: none;
-}
-
-.goal-bar-sticky {
-  position: sticky;
-  left: 0.75rem;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  padding: 0 0.75rem;
-  box-sizing: border-box;
-}
-
-.goal-bar-title {
-  display: block;
-  width: 100%;
-  color: var(--ds-text);
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.goal-bar-overflow-label {
-  position: absolute;
-  top: 0;
-  height: 2.75rem;
-  display: inline-flex;
-  align-items: center;
-  max-width: 15rem;
-  padding: 0 0.5rem;
-  border: 0;
-  background: var(--ds-bg);
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.goal-bar-overflow-title {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--ds-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.goal-lane-track:has(.goal-jump-chip) { padding-bottom: 0; }
 
 .goal-jump-chip {
   position: sticky;
-  left: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  max-width: 100%;
-  height: 2.25rem;
-  min-height: 2.25rem;
+  left: 8px;
+  min-height: 2rem;
   padding: 0 0.75rem;
   border: 1px solid var(--ds-line);
   border-radius: var(--ds-r-control);
   background: var(--ds-card);
   color: var(--ds-text);
   font-size: 0.8125rem;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* Sphere-grouped goal cards below timeline */
@@ -418,7 +380,7 @@
   z-index: 1;
   background: var(--ds-card);
   border-radius: var(--ds-r-card);
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   transition: background-color var(--motion-press-release) var(--motion-small-ease);

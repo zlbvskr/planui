@@ -14,10 +14,12 @@ import {
   DsIconButton,
   DsSegmented,
   DsShell,
+  DsLoading,
   useIsDesktopLayout,
 } from './ds/components'
 import type { BentoFolderLink, BentoNavItem, CommandPaletteEntry, DsIconName } from './ds/components'
 import { useLongPressAction } from './ds/useLongPressAction'
+import { initAppServiceWorker, usePwaUpdateState } from './pwa/sw'
 import { DataPanel } from './ui/DataPanel'
 import { FirstSignInSheet } from './ui/FirstSignInSheet'
 import { SyncIndicator } from './ui/SyncIndicator'
@@ -92,7 +94,12 @@ export function App() {
     strategy: 0,
     wishes: 0,
   })
-  const [dataOpen, setDataOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<'general' | 'assistant' | null>(null)
+  const [searchTarget, setSearchTarget] = useState<{ kind: 'goal' | 'wish'; id: string } | null>(null)
+  const clearSearchTarget = useCallback(() => setSearchTarget(null), [])
+  const pwa = usePwaUpdateState()
+  const updateReady = pwa.needRefresh || pwa.needReload
+  useEffect(() => initAppServiceWorker(), [])
   const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
   const [quickNewOpen, setQuickNewOpen] = useState(false)
   const [tabletInspectorOpen, setTabletInspectorOpen] = useState(false)
@@ -130,6 +137,16 @@ export function App() {
     saveNavPatch({ activeTab: next.activeTab, strategyView: next.strategyView })
     if (typeof window !== 'undefined') replaceRouteHash(next)
   }, [])
+
+  const revealTask = useCallback(() => {
+    setTabletInspectorOpen(true)
+    if (routeRef.current.assistantOpen) applyRoute({ ...routeRef.current, assistantOpen: false })
+  }, [applyRoute])
+
+  const openAssistantSettings = useCallback(() => {
+    applyRoute({ ...routeRef.current, assistantOpen: false })
+    setSettingsSection('assistant')
+  }, [applyRoute])
 
   const openTab = useCallback((tab: NavTabId) => {
     applyRoute({ ...routeRef.current, activeTab: tab, assistantOpen: false })
@@ -302,7 +319,7 @@ export function App() {
       setBackupReminderTick(tick => tick + 1)
     } catch {
       // If export fails, open Settings/Data panel so user sees the localized error
-      setDataOpen(true)
+      setSettingsSection('general')
     } finally {
       setBackupBannerExporting(false)
     }
@@ -468,7 +485,7 @@ export function App() {
         title: t('shell.settings', undefined, locale),
         icon: 'gear',
         keywords: 'settings backup sync data налаштування бекап',
-        onSelect: () => setDataOpen(true),
+        onSelect: () => setSettingsSection('general'),
       },
       ...sortedFolders.map<CommandPaletteEntry>(folder => ({
         id: `folder:${folder.id}`,
@@ -490,7 +507,6 @@ export function App() {
         })),
       ...tasks
         .filter(task => !task.completedAt)
-        .slice(0, 40)
         .map<CommandPaletteEntry>(task => ({
           id: `task:${task.id}`,
           group: 'tasks',
@@ -507,7 +523,10 @@ export function App() {
           title: goal.title,
           meta: goal.deadline ?? undefined,
           icon: 'goals',
-          onSelect: () => applyRoute({ ...routeRef.current, activeTab: 'strategy', strategyView: 'goals', assistantOpen: false }),
+          onSelect: () => {
+            setSearchTarget({ kind: 'goal', id: goal.id })
+            applyRoute({ ...routeRef.current, activeTab: 'strategy', strategyView: 'goals', assistantOpen: false })
+          },
         })),
       ...wishes
         .filter(w => !w.purchasedAt)
@@ -517,7 +536,10 @@ export function App() {
           title: wish.title,
           meta: wish.price ? `${wish.price.amount} ${wish.price.currency}` : undefined,
           icon: 'wishes',
-          onSelect: () => openTab('wishes'),
+          onSelect: () => {
+            setSearchTarget({ kind: 'wish', id: wish.id })
+            openTab('wishes')
+          },
         })),
     ]
 
@@ -531,7 +553,7 @@ export function App() {
   if (auth.loading && !auth.localMode) {
     return (
       <div className="auth-gate-screen" role="status" aria-label={t('common.loading', undefined, locale)}>
-        <p className="ds-t-meta">{t('common.loading', undefined, locale)}</p>
+        <DsLoading label={t('common.loading', undefined, locale)} />
       </div>
     )
   }
@@ -563,11 +585,9 @@ export function App() {
           </DsButton>
         </div>
       ) : !storage ? (
-        <p className="ds-t-meta" role="status">
-          {dbLifecycle.blocked
-            ? t('storage.openingBlocked', undefined, locale)
-            : t('storage.opening', undefined, locale)}
-        </p>
+        <DsLoading label={dbLifecycle.blocked
+          ? t('storage.openingBlocked', undefined, locale)
+          : t('storage.opening', undefined, locale)} />
       ) : (
         <>
           {(mountedTabs.has('day') || mountedTabs.has('month')) && (
@@ -626,7 +646,13 @@ export function App() {
               </div>
               <div className="strategy-content">
                 <div className={`tab-pane ${strategyView === 'goals' ? '' : 'tab-pane-hidden'}`} inert={strategyView !== 'goals'}>
-                  <GoalsView timeZone={timeZone} isActive={active.id === 'strategy' && strategyView === 'goals'} resetRequest={resetRequests.strategy} />
+                  <GoalsView
+                    timeZone={timeZone}
+                    isActive={active.id === 'strategy' && strategyView === 'goals'}
+                    resetRequest={resetRequests.strategy}
+                    openGoalId={searchTarget?.kind === 'goal' ? searchTarget.id : undefined}
+                    onOpened={clearSearchTarget}
+                  />
                 </div>
                 <div className={`tab-pane ${strategyView === 'balance' ? '' : 'tab-pane-hidden'}`} inert={strategyView !== 'balance'}>
                   <BalanceView isActive={active.id === 'strategy' && strategyView === 'balance'} resetRequest={resetRequests.strategy} />
@@ -643,6 +669,8 @@ export function App() {
               <WishesView
                 isActive={active.id === 'wishes'}
                 resetRequest={resetRequests.wishes}
+                openWishId={searchTarget?.kind === 'wish' ? searchTarget.id : undefined}
+                onOpened={clearSearchTarget}
                 onHeaderBackChange={handleWishesHeaderBackChange}
               />
             </div>
@@ -685,7 +713,7 @@ export function App() {
           )}
         </div>
         <div className="app-header-actions">
-          <SyncIndicator onOpenSettings={() => setDataOpen(true)} />
+          <SyncIndicator onOpenSettings={() => setSettingsSection('general')} />
           <DsIconButton
             variant="ghost"
             aria-label={t('header.openAssistant', undefined, locale)}
@@ -697,9 +725,10 @@ export function App() {
           </DsIconButton>
           <DsIconButton
             variant="ghost"
-            aria-label={t('header.settingsAndData', undefined, locale)}
+            data-update-ready={updateReady || undefined}
+            aria-label={[t('header.settingsAndData', undefined, locale), updateReady && t('sw.updateReady', undefined, locale)].filter(Boolean).join(' · ')}
             aria-haspopup="dialog"
-            onClick={() => setDataOpen(true)}
+            onClick={() => setSettingsSection('general')}
           >
             <DsIcon name="gear" size={20} />
           </DsIconButton>
@@ -736,7 +765,7 @@ export function App() {
       )}
       {mainStageContent}
       <div ref={bottomZoneRef} className="app-bottom-zone">
-        <UndoToast />
+        {!assistantOpen && <UndoToast />}
         <div ref={setBottomDockEl} className="app-bottom-dock-slot" />
         <nav className="ds-nav-bar app-bottom-nav" aria-label={t('nav.sectionsAria', undefined, locale)}>
           {tabs.map(tab => (
@@ -747,7 +776,7 @@ export function App() {
               aria-current={active.id === tab.id ? 'page' : undefined}
               onClick={() => {
                 if (tab.id === active.id) {
-                  setDataOpen(false)
+                  setSettingsSection(null)
                   setResetRequests(prev => ({ ...prev, [tab.id]: prev[tab.id] + 1 }))
                   return
                 }
@@ -760,16 +789,14 @@ export function App() {
           ))}
         </nav>
       </div>
+      {assistantOpen && <UndoToast />}
       <AssistantScreen
         open={assistantOpen}
         timeZone={timeZone}
         onClose={() => {
           applyRoute({ ...routeRef.current, assistantOpen: false })
         }}
-        onOpenSettings={() => {
-          applyRoute({ ...routeRef.current, assistantOpen: false })
-          setDataOpen(true)
-        }}
+        onOpenSettings={openAssistantSettings}
       />
     </>
   )
@@ -841,29 +868,33 @@ export function App() {
           centerTitle={desktopTitle}
           centerSubtitle={desktopSubtitle}
           centerActions={desktopCenterActions}
-          syncSlot={<SyncIndicator onOpenSettings={() => setDataOpen(true)} compact />}
+          syncSlot={<SyncIndicator onOpenSettings={() => setSettingsSection('general')} compact />}
           assistantDocked={isDesktopLayout && assistantOpen}
           assistantSlot={
-            isDesktopLayout && assistantOpen ? (
+            isDesktopLayout ? (
               <AssistantScreen
-                open
+                open={assistantOpen}
                 docked
                 timeZone={timeZone}
                 onClose={() => {
                   applyRoute({ ...routeRef.current, assistantOpen: false })
                 }}
-                onOpenSettings={() => {
-                  applyRoute({ ...routeRef.current, assistantOpen: false })
-                  setDataOpen(true)
-                }}
+                onOpenSettings={openAssistantSettings}
               />
             ) : null
           }
           tabletInspectorOpen={tabletInspectorOpen}
-          onToggleTabletInspector={() => setTabletInspectorOpen(prev => !prev)}
+          updateReady={updateReady}
+          revealTask={revealTask}
+          onToggleTabletInspector={() => {
+            if (assistantOpen) {
+              applyRoute({ ...routeRef.current, assistantOpen: false })
+              setTabletInspectorOpen(false)
+            } else setTabletInspectorOpen(prev => !prev)
+          }}
           onSelectTab={tab => {
             if (tab === active.id) {
-              setDataOpen(false)
+              setSettingsSection(null)
               setResetRequests(prev => ({ ...prev, [tab]: prev[tab] + 1 }))
               return
             }
@@ -874,7 +905,7 @@ export function App() {
           onOpenSearch={() => setCmdPaletteOpen(true)}
           onToggleTheme={handleToggleTheme}
           onOpenAssistant={() => applyRoute({ ...routeRef.current, assistantOpen: !assistantOpen })}
-          onOpenSettings={() => setDataOpen(true)}
+          onOpenSettings={() => setSettingsSection('general')}
           mobileShell={mobileShell}
         >
           {mainStageContent}
@@ -895,11 +926,12 @@ export function App() {
         entries={shellMetadata.paletteEntries}
         onClose={() => setCmdPaletteOpen(false)}
       />
-      <DsBottomSheet open={dataOpen} title={t('header.dataSheetTitle', undefined, locale)} onClose={() => setDataOpen(false)}>
+      <DsBottomSheet open={settingsSection !== null} title={t('header.dataSheetTitle', undefined, locale)} onClose={() => setSettingsSection(null)}>
         <DataPanel
+          focusAssistant={settingsSection === 'assistant'}
           onBackupExported={() => setBackupReminderTick(tick => tick + 1)}
           onOpenAssistant={() => {
-            setDataOpen(false)
+            setSettingsSection(null)
             applyRoute({ ...routeRef.current, assistantOpen: true })
           }}
         />

@@ -111,14 +111,13 @@ function scheduleSyncMark(
     throw new Error(`Sync tracking requires 'syncRows' in transaction scope (${table})`)
   }
 
-  let prevBaseServerVersion: SyncServerVersion | null = null
+  let previous: SyncRow | undefined
   let lookupKey: string | null = null
   if (rawId !== undefined) {
     lookupKey = makeSyncKey(table, rawId)
     const getReq = transaction.idbtrans.objectStore('syncRows').get(lookupKey)
     getReq.onsuccess = () => {
-      const existing = getReq.result as SyncRow | undefined
-      prevBaseServerVersion = existing?.baseServerVersion ?? null
+      previous = getReq.result as SyncRow | undefined
     }
   }
 
@@ -133,10 +132,10 @@ function scheduleSyncMark(
       key,
       table,
       id,
-      modifiedAt: Date.now(),
+      modifiedAt: Math.max(Date.now(), (previous?.modifiedAt ?? 0) + 1),
       dirty: true,
       deleted,
-      baseServerVersion: prevBaseServerVersion,
+      baseServerVersion: previous?.baseServerVersion ?? null,
     }
     void transaction.table<SyncRow, string>('syncRows').put(syncRow)
     if (!dirtyTxNotified.has(transaction)) {
@@ -192,15 +191,20 @@ export async function markSyncedForDb(
   db: PlannerDatabase,
   key: string,
   serverVersion: SyncServerVersion | null,
-): Promise<void> {
-  await db.transaction('rw', db.syncRows, async () => {
+  sent?: SyncRow,
+): Promise<boolean> {
+  return db.transaction('rw', db.syncRows, async () => {
     const existing = await db.syncRows.get(key)
-    if (!existing) return
+    // A second tab may have edited the row during the request. Check and
+    // acknowledge in the same transaction so a new edit stays queued.
+    if (!existing) return false
+    if (sent && (existing.modifiedAt !== sent.modifiedAt || existing.deleted !== sent.deleted)) return false
     await db.syncRows.put({
       ...existing,
       dirty: false,
       baseServerVersion: serverVersion,
     })
+    return true
   })
 }
 

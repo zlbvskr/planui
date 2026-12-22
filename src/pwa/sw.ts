@@ -125,6 +125,7 @@ export function initAppServiceWorker(): void {
       },
       onRegisteredSW(_swUrl, registration) {
         registrationRef = registration
+        if (registration?.active) setState({ offlineReady: true })
         if (registration?.waiting) {
           setState({ needRefresh: true })
         }

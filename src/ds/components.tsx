@@ -21,6 +21,7 @@ export {
   DsSwitch as Switch,
   DsFormGroup,
   DsFormRow,
+  DsLoading,
   DsEmptyState,
   DsEmptyState as EmptyState,
 } from './DsPrimitives'
@@ -43,7 +44,7 @@ export { DsDetentDrawer } from './DsDetentDrawer'
 export type { DsDetentDrawerProps } from './DsDetentDrawer'
 export { DsBadge } from './DsBadge'
 export type { DsBadgeTone } from './DsBadge'
-export { DsShell, DsInspectorSlot, useDesktopInspectorAvailable } from './DsShell'
+export { DsShell, DsInspectorSlot, useInspectorTask, useDesktopInspectorAvailable } from './DsShell'
 export type { BentoNavItem, BentoFolderLink } from './DsShell'
 export { DsCommandPalette } from './DsCommandPalette'
 export type { CommandPaletteEntry } from './DsCommandPalette'

@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill'
+import type { Table } from 'dexie'
 import { ZodError } from 'zod'
-import { applyMemoryProposal } from '../data/assistant'
+import { applyMemoryProposal, listMemoryNotes, type MemoryNoteReference } from '../data/assistant'
 import type { PlannerCommands } from '../data/commands'
 import type { PlannerDatabase } from '../data/database'
 import { StorageError } from '../data/errors'
@@ -15,7 +16,7 @@ import { getTimeFormatPreference } from '../settings/preferences'
 import { deepEqualSyncValue } from '../sync/types'
 import { localDate, now } from '../time/intervals'
 import { showUndoToast } from '../ui/undo-toast'
-import { MEMORY_NOTE_MAX_CHARS } from './limits'
+import { MEMORY_NOTE_MAX_CHARS, MEMORY_NOTES_MAX } from './limits'
 import {
   describeMissionFields,
   missionCreates,
@@ -46,12 +47,12 @@ export interface PendingPlanItem {
   detail?: string
   entityTable?: TableName
   writeIndex?: number
-  memoryChange?: { op: 'add' | 'remove'; text: string }
+  memoryChange?: { op: 'add'; text: string } | { op: 'remove'; note: MemoryNoteReference }
 }
 
 export interface PendingPlan {
   writes: ProposedWriteCall[]
-  memory: MemoryProposal
+  memory: { add: string[]; remove: MemoryNoteReference[] }
   items: PendingPlanItem[]
   validationErrors: string[]
   hasDeletes: boolean
@@ -571,7 +572,7 @@ function summarizePlanCounts(items: readonly PendingPlanItem[]) {
   let createCount = 0
   let memoryCount = 0
   for (const item of items) {
-    if (item.kind === 'delete') deleteCount += 1
+    if (item.kind === 'delete' || item.memoryChange?.op === 'remove') deleteCount += 1
     else if (item.kind === 'edit') editCount += 1
     else if (item.kind === 'create') createCount += 1
     else if (item.kind === 'memory') memoryCount += 1
@@ -1083,6 +1084,7 @@ export function buildPendingPlanFromDataset(
   memory: Partial<MemoryProposal>,
   locale: Locale = getLocale(),
   defaultTimeZone = 'UTC',
+  memoryNotes: readonly MemoryNoteReference[] = [],
 ): PendingPlan {
   const writes = expandWriteCalls(rawWrites)
   const {
@@ -1482,13 +1484,13 @@ export function buildPendingPlanFromDataset(
     }
   })
 
-  const cleanMemory: MemoryProposal = {
+  const requestedRemovals = new Set((memory.remove ?? []).map(text => text.trim().toLowerCase()).filter(Boolean))
+  const matchingNotes = memoryNotes.filter(note => requestedRemovals.has(note.text.trim().toLowerCase()))
+  const cleanMemory: PendingPlan['memory'] = {
     add: (memory.add ?? [])
       .map(s => s.trim().slice(0, MEMORY_NOTE_MAX_CHARS))
       .filter(Boolean),
-    remove: (memory.remove ?? [])
-      .map(s => s.trim().slice(0, MEMORY_NOTE_MAX_CHARS))
-      .filter(Boolean),
+    remove: matchingNotes.map(({ id, text }) => ({ id, text })),
   }
 
   cleanMemory.add.forEach((text, i) => {
@@ -1499,16 +1501,19 @@ export function buildPendingPlanFromDataset(
       memoryChange: { op: 'add', text },
     })
   })
-  cleanMemory.remove.forEach((text, i) => {
+  cleanMemory.remove.forEach(note => {
     items.push({
-      key: `mem-rem-${i}`,
+      key: `mem-rem-${note.id}`,
       kind: 'memory',
-      label: t('assistant.plan.forget', { text }, locale),
-      memoryChange: { op: 'remove', text },
+      label: t('assistant.plan.forget', { text: note.text }, locale),
+      memoryChange: { op: 'remove', note },
     })
   })
 
   const validationErrors = validatePendingPlanForDataset(data, writes, locale, defaultTimeZone)
+  if (new Set(matchingNotes.map(note => note.text.trim().toLowerCase())).size !== requestedRemovals.size) {
+    validationErrors.push(t('assistant.memoryMismatch', undefined, locale))
+  }
   const counts = summarizePlanCounts(items)
   return {
     writes: [...writes],
@@ -1525,9 +1530,10 @@ export async function buildPendingPlan(
   memory: Partial<MemoryProposal>,
   locale: Locale = getLocale(),
   defaultTimeZone = 'UTC',
+  memoryNotes: readonly MemoryNoteReference[] = [],
 ): Promise<PendingPlan> {
   const data = await db.transaction('r', db.domainTables, () => readDataset(db))
-  return buildPendingPlanFromDataset(data, writes, memory, locale, defaultTimeZone)
+  return buildPendingPlanFromDataset(data, writes, memory, locale, defaultTimeZone, memoryNotes)
 }
 
 export function filterPendingPlanBySelection(
@@ -1537,7 +1543,7 @@ export function filterPendingPlanBySelection(
   const selectedItems: PendingPlanItem[] = []
   const selectedWrites: ProposedWriteCall[] = []
   const memoryAdd: string[] = []
-  const memoryRemove: string[] = []
+  const memoryRemove: MemoryNoteReference[] = []
 
   for (const item of plan.items) {
     if (!selectedKeys.has(item.key)) continue
@@ -1549,7 +1555,7 @@ export function filterPendingPlanBySelection(
       selectedItems.push({ ...item, writeIndex: nextIndex })
     } else if (item.memoryChange) {
       if (item.memoryChange.op === 'add') memoryAdd.push(item.memoryChange.text)
-      else memoryRemove.push(item.memoryChange.text)
+      else memoryRemove.push(item.memoryChange.note)
       selectedItems.push(item)
     }
   }
@@ -1563,20 +1569,20 @@ export function filterPendingPlanBySelection(
   }
 }
 
-async function undoDatasetChanges(db: PlannerDatabase, before: Dataset, after: Dataset, locale: Locale) {
-  for (const table of tableNames) {
-    const previous = new Map(before[table].map(row => [row.id, row]))
-    const applied = new Map(after[table].map(row => [row.id, row]))
-    const store = db.entity(table)
-    const ids = new Set([...previous.keys(), ...applied.keys()])
-    for (const id of ids) {
-      const old = previous.get(id)
-      const next = applied.get(id)
-      if (deepEqualSyncValue(old, next)) continue
-      if (!deepEqualSyncValue(await store.get(id), next)) throw new Error(t('assistant.planUndoConflict', undefined, locale))
-      if (old) await store.put(old as never)
-      else await store.delete(id)
+async function undoRowChanges<T extends { id: string }>(
+  store: Table<T, string>, before: readonly T[], after: readonly T[], locale: Locale,
+) {
+  const previous = new Map(before.map(row => [row.id, row]))
+  const applied = new Map(after.map(row => [row.id, row]))
+  for (const id of new Set([...previous.keys(), ...applied.keys()])) {
+    const old = previous.get(id)
+    const next = applied.get(id)
+    if (deepEqualSyncValue(old, next)) continue
+    if (!deepEqualSyncValue(await store.get(id), next)) {
+      throw new StorageError('conflict', t('assistant.planUndoConflict', undefined, locale))
     }
+    if (old) await store.put(old)
+    else await store.delete(id)
   }
 }
 
@@ -1820,47 +1826,58 @@ export async function applyPendingPlan(options: {
     }
   }
 
-  let applied: { before: Dataset; after: Dataset } | null = null
+  const hasMemory = plan.memory.add.length > 0 || plan.memory.remove.length > 0
+  let applied
   let activeStep: { index: number; label: string } | null = null
-  if (writes.length > 0) {
-    try {
-      applied = await commands.runAtomic(async () => {
-        const before = await readDataset(db)
-        const stageProjectById = new Map<string, string>(before.stages.map(s => [s.id, s.projectId]))
-        const aliases: PlanReferences = new Map()
-        for (let idx = 0; idx < writes.length; idx += 1) {
-          const proposed = writes[idx]!
-          activeStep = { index: idx, label: stepLabelForCall(proposed) }
-          const alias = readPlanAlias(proposed, aliases, locale)
-          const call = resolvePlanReferences(proposed, aliases, locale)
-          const id = await executeWriteCall(commands, call, defaultTimeZone, stageProjectById)
-          const table = missionCreates[call.name]
-          if (alias && id && table) {
-            aliases.set(alias, { id, table, title: aliasLabelForCreate(call.name, call.args) })
-          }
+  try {
+    applied = await commands.runAtomic(async () => {
+      const before = writes.length ? await readDataset(db) : null
+      const stageProjectById = new Map((before?.stages ?? []).map(s => [s.id, s.projectId]))
+      const aliases: PlanReferences = new Map()
+      for (let idx = 0; idx < writes.length; idx += 1) {
+        const proposed = writes[idx]!
+        activeStep = { index: idx, label: stepLabelForCall(proposed) }
+        const alias = readPlanAlias(proposed, aliases, locale)
+        const call = resolvePlanReferences(proposed, aliases, locale)
+        const id = await executeWriteCall(commands, call, defaultTimeZone, stageProjectById)
+        const table = missionCreates[call.name]
+        if (alias && id && table) {
+          aliases.set(alias, { id, table, title: aliasLabelForCreate(call.name, call.args) })
         }
-        activeStep = null
-        return { before, after: await readDataset(db) }
-      })
-    } catch (error) {
-      return {
-        ok: false,
-        errors: [formatPlanExecutionError(error, activeStep, locale)],
-        planSummary: '',
-        appliedWrites: 0,
-        memoryChanges: { added: [], removed: [] },
       }
+      activeStep = null
+      const notesBefore = hasMemory ? await listMemoryNotes(db) : []
+      const memoryChanges = await applyMemoryProposal(db, plan.memory)
+      const notesAfter = hasMemory ? await listMemoryNotes(db) : []
+      return { before, after: before ? await readDataset(db) : null, notesBefore, notesAfter, memoryChanges }
+    })
+  } catch (error) {
+    return {
+      ok: false,
+      errors: [formatPlanExecutionError(error, activeStep, locale)],
+      planSummary: '',
+      appliedWrites: 0,
+      memoryChanges: { added: [], removed: [] },
     }
   }
 
-  const memoryChanges = await applyMemoryProposal(db, plan.memory)
-
-  if (applied && writes.length > 0) {
-    const captured = applied
-    const undoMessage = t('assistant.planAppliedUndo', { count: writes.length }, locale)
+  const { before, after, notesBefore, notesAfter, memoryChanges } = applied
+  const count = writes.length + memoryChanges.added.length + memoryChanges.removed.length
+  if (count > 0) {
+    const undoMessage = t('assistant.planAppliedUndo', { count }, locale)
     const undoFn = async () => {
       await commands.runAtomic(async () => {
-        await undoDatasetChanges(db, captured.before, captured.after, locale)
+        if (hasMemory) {
+          await undoRowChanges(db.assistantMemory, notesBefore, notesAfter, locale)
+          if (notesBefore.length > notesAfter.length && (await listMemoryNotes(db)).length > MEMORY_NOTES_MAX) {
+            throw new StorageError('conflict', t('assistant.planUndoConflict', undefined, locale))
+          }
+        }
+        if (before && after) {
+          for (const table of tableNames) {
+            await undoRowChanges(db.entity(table), before[table], after[table], locale)
+          }
+        }
       })
     }
     if (options.onShowUndo) {

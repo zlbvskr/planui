@@ -1,5 +1,5 @@
 import { TaskSubtasksEditor } from './TaskSubtasksEditor'
-import { useState } from 'react'
+import { useImperativeHandle, useState, type Ref } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
@@ -43,6 +43,7 @@ export function TaskDetails({
   schedule,
   openMissionRef,
   inline = false,
+  guardRef,
 }: {
   db: PlannerDatabase
   id: string
@@ -51,6 +52,7 @@ export function TaskDetails({
   schedule: (id: string) => void
   openMissionRef?: (ref: MissionRef) => boolean | void
   inline?: boolean
+  guardRef?: Ref<(action: () => void) => void>
 }) {
   const locale = useLocale()
   const timeFormat = useTimeFormat()
@@ -64,6 +66,7 @@ export function TaskDetails({
   const [error, setError] = useState('')
   const [confirmDelete, setConfirmDelete] = useState<'none' | 'normal' | 'history'>('none')
   const [confirmEarly, setConfirmEarly] = useState(false)
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
   const commands = usePlannerCommands(db)
 
   async function run(fn: () => Promise<unknown>, finish = false) {
@@ -74,6 +77,7 @@ export function TaskDetails({
     if (!r.ok) setError(r.error.message)
     else if (finish) close()
     else { setDraft(null); setDraftFocus(undefined); setDraftWait(undefined) }
+    return r.ok
   }
 
   const currentTitle = draft ?? view?.task.title ?? ''
@@ -86,11 +90,37 @@ export function TaskDetails({
     wait.unlockAt !== originalWait.unlockAt || wait.followUpAt !== originalWait.followUpAt
   const needsOverride = view?.mission.state === 'locked' || view?.mission.state === 'waiting'
 
+  function requestAction(action: () => void) {
+    if (busy) return
+    if (dirty) setPendingAction(() => action)
+    else action()
+  }
+
+  useImperativeHandle(guardRef, () => requestAction)
+
+  function saveDraft() {
+    return run(() => commands.editTask(id, {
+      title: currentTitle,
+      context: focus.context.trim() || null,
+      stepSize: focus.stepSize,
+      waitingOn: wait.waitingOn.trim() || null,
+      unlockAt: wait.unlockAt || null,
+      followUpAt: wait.followUpAt || null,
+    }))
+  }
+
+  async function continueAction(save: boolean) {
+    if (!pendingAction || busy) return
+    if (save && !(await saveDraft())) return
+    setPendingAction(null)
+    pendingAction()
+  }
+
   function completeTask(confirmed: boolean) {
-    void run(async () => {
+    requestAction(() => void run(async () => {
       const completed = await commands.completeTask(id, confirmed)
       showMissionUnlocks(completed.newlyUnlocked, schedule)
-    }, true)
+    }, true))
   }
 
   const formId = `task-details-${id}`
@@ -126,14 +156,7 @@ export function TaskDetails({
             className="ds-stack-3"
             onSubmit={e => {
               e.preventDefault()
-              void run(() => commands.editTask(id, {
-                title: currentTitle,
-                context: focus.context.trim() || null,
-                stepSize: focus.stepSize,
-                waitingOn: wait.waitingOn.trim() || null,
-                unlockAt: wait.unlockAt || null,
-                followUpAt: wait.followUpAt || null,
-              }))
+              void saveDraft()
             }}
           >
             <DsTextArea
@@ -197,10 +220,10 @@ export function TaskDetails({
                 </DsButton>
               )}
               {(!needsOverride || view.placement) && (
-                <DsButton variant="secondary" disabled={busy} onClick={() => {
+                <DsButton variant="secondary" disabled={busy} onClick={() => requestAction(() => {
                   close()
                   schedule(id)
-                }}>
+                })}>
                   {t(view.placement ? 'schedule.changeTime' : 'schedule.plan', undefined, locale)}
                 </DsButton>
               )}
@@ -208,7 +231,7 @@ export function TaskDetails({
                 <DsButton
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => { void run(() => commands.unscheduleTask(id), true) }}
+                  onClick={() => requestAction(() => void run(() => commands.unscheduleTask(id), true))}
                 >
                   {t('task.unschedule', undefined, locale)}
                 </DsButton>
@@ -216,7 +239,7 @@ export function TaskDetails({
             </div>
           )}
 
-          {view.task.completedAt && <DsButton onClick={() => void run(() => commands.restoreTask(id), true)} disabled={busy}>{t('common.returnToActive')}</DsButton>}
+          {view.task.completedAt && <DsButton onClick={() => requestAction(() => void run(() => commands.restoreTask(id), true))} disabled={busy}>{t('common.returnToActive')}</DsButton>}
 
           {confirmDelete === 'none' ? (
             <DsButton
@@ -259,28 +282,24 @@ export function TaskDetails({
     </>
   )
 
-  if (inline) {
-    return (
-      <section className="bento-inspector-details" aria-label={t('common.edit', undefined, locale)}>
-        <div className="bento-inspector-head">
-          <h2 className="ds-t-card">{t('common.edit', undefined, locale)}</h2>
-          <DsIconButton
-            variant="subtle"
-            aria-label={t('common.close', undefined, locale)}
-            onClick={() => { if (!busy) close() }}
-          >
-            <DsIcon name="close" size={16} />
-          </DsIconButton>
-        </div>
-        <div className="bento-inspector-details-body">
-          {bodyContent}
-          {saveButton}
-        </div>
-      </section>
-    )
-  }
-
-  return (
+  const editor = inline ? (
+    <section className="bento-inspector-details" aria-label={t('common.edit', undefined, locale)}>
+      <div className="bento-inspector-head">
+        <h2 className="ds-t-card">{t('common.edit', undefined, locale)}</h2>
+        <DsIconButton
+          variant="subtle"
+          aria-label={t('common.close', undefined, locale)}
+          onClick={() => requestAction(close)}
+        >
+          <DsIcon name="close" size={16} />
+        </DsIconButton>
+      </div>
+      <div className="bento-inspector-details-body">
+        {bodyContent}
+        {saveButton}
+      </div>
+    </section>
+  ) : (
     <DsBottomSheet
       open
       title={t('common.edit', undefined, locale)}
@@ -290,5 +309,25 @@ export function TaskDetails({
     >
       {bodyContent}
     </DsBottomSheet>
+  )
+
+  return (
+    <>
+      {editor}
+      {pendingAction && (
+        <DsBottomSheet open title={t('task.saveChanges')} onClose={() => setPendingAction(null)}>
+          <div className="ds-stack-2">
+            {error && <p className="ds-field-error" role="alert">{error}</p>}
+            <DsButton variant="primary" disabled={busy || !currentTitle.trim()} onClick={() => void continueAction(true)}>
+              {t(busy ? 'common.saving' : 'common.save')}
+            </DsButton>
+            <DsButton variant="secondary" disabled={busy} onClick={() => void continueAction(false)}>
+              {t('task.continueWithoutSaving')}
+            </DsButton>
+            <DsButton disabled={busy} onClick={() => setPendingAction(null)}>{t('common.keepEditing')}</DsButton>
+          </div>
+        </DsBottomSheet>
+      )}
+    </>
   )
 }

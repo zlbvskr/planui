@@ -2,9 +2,33 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Temporal } from '@js-temporal/polyfill'
 import { resolveLocal } from '../time/intervals'
+import {
+  agendaStartOffset, layoutDays, resolveActiveDateForScroll, timeToY, upperThirdScrollTop, windowDays,
+} from '../time/timeline'
 import { buildWeekShiftLabels } from './timelineFormat'
 
 const ZONE = 'Europe/Kyiv'
+
+test('jumping to the upper third keeps the active date at and just after midnight', () => {
+  const date = '2026-12-21'
+  const days = layoutDays(windowDays(date), ZONE)
+  for (const height of [640, 720, 900, 1080]) {
+    for (const time of ['00:00', '00:30']) {
+      const offset = timeToY(date, resolveLocal(date, time, ZONE), ZONE)
+      const top = upperThirdScrollTop(days, date, offset, height)
+      assert.notEqual(top, null)
+      assert.equal(resolveActiveDateForScroll(days, Math.round(top!), height), date)
+    }
+  }
+})
+
+test('selecting a date prioritizes the first appointment, then a shift, then 08:00 in the planner zone', () => {
+  const date = '2026-03-29' // Spring DST transition in Kyiv
+  const shifts = [{ top: 120 }]
+  assert.equal(agendaStartOffset(date, ZONE, [{ top: 540 }, { top: 300 }], shifts), 300)
+  assert.equal(agendaStartOffset(date, ZONE, [], shifts), 120)
+  assert.equal(agendaStartOffset(date, ZONE, [], []), timeToY(date, resolveLocal(date, '08:00', ZONE), ZONE))
+})
 
 test('buildWeekShiftLabels returns discrete chronological segments for consecutive overnight shifts', () => {
   const weekDays = Array.from({ length: 7 }, (_, i) =>

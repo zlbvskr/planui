@@ -21,6 +21,7 @@ import {
   type PreparedAttachment,
 } from './attachments'
 import {
+  ASSISTANT_TURN_TIMEOUT_MS,
   CONTEXT_RECENT_MESSAGES,
   MAX_AUTO_REPAIR_ROUNDS,
   MAX_MODEL_CALLS_PER_TURN,
@@ -52,6 +53,8 @@ export type AssistantErrorCode =
   | 'unauthorized'
   | 'rate_limited'
   | 'unavailable'
+  | 'timeout'
+  | 'cancelled'
   | 'upstream'
 
 export class AssistantError extends Error {
@@ -77,9 +80,17 @@ function defaultGenerateContent(
   return ai.models.generateContent(params)
 }
 
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise(resolve => {
-    setTimeout(resolve, ms)
+function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop)
+      resolve()
+    }, ms)
+    function stop() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', stop, { once: true })
   })
 }
 
@@ -137,6 +148,8 @@ export async function callGeminiWithRetry(
     sleep?: (ms: number) => Promise<void>
     retryBackoffMs?: number
     isOnline?: () => boolean
+    signal?: AbortSignal
+    timeoutMs?: number
   },
 ): Promise<GenerateContentResponse> {
   const locale = options?.locale ?? getLocale()
@@ -152,20 +165,40 @@ export async function callGeminiWithRetry(
   const generateContent = options?.generateContent ?? defaultGenerateContent
   const sleep = options?.sleep ?? defaultSleep
   const backoff = options?.retryBackoffMs ?? 1200
-
+  const controller = new AbortController()
+  const signal = controller.signal
+  const external = options?.signal ?? params.config?.abortSignal
+  const cancel = () => controller.abort(new AssistantError('cancelled', t('assistant.stopped', undefined, locale)))
+  const timeout = () => controller.abort(new AssistantError('timeout', t('assistant.errorTimeout', undefined, locale)))
+  const timeoutMs = options?.timeoutMs ?? ASSISTANT_TURN_TIMEOUT_MS
+  if (external?.aborted) cancel()
+  if (timeoutMs <= 0) timeout()
+  signal.throwIfAborted()
+  external?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(timeout, timeoutMs)
+  const interrupted = new Promise<never>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+  const request = () => {
+    signal.throwIfAborted()
+    return generateContent({ ...params, config: { ...params.config, abortSignal: signal } }, trimmedKey)
+  }
   try {
-    return await generateContent(params, trimmedKey)
-  } catch (firstError) {
-    const status = extractHttpStatus(firstError)
-    if (status === 429 || status === 503) {
-      await sleep(backoff)
-      try {
-        return await generateContent(params, trimmedKey)
-      } catch (retryError) {
-        throw mapGeminiError(retryError, locale)
-      }
+    try {
+      return await Promise.race([request(), interrupted])
+    } catch (firstError) {
+      signal.throwIfAborted()
+      const status = extractHttpStatus(firstError)
+      if (status !== 429 && status !== 503) throw firstError
+      await Promise.race([sleep(backoff, signal), interrupted])
+      return await Promise.race([request(), interrupted])
     }
-    throw mapGeminiError(firstError, locale)
+  } catch (error) {
+    signal.throwIfAborted()
+    throw mapGeminiError(error, locale)
+  } finally {
+    clearTimeout(timer)
+    external?.removeEventListener('abort', cancel)
   }
 }
 
@@ -222,6 +255,7 @@ export async function runAssistantTurn(options: {
   userMessageId?: string
   attachments?: readonly PreparedAttachment[]
   repairContext?: PlanRepairContext
+  signal?: AbortSignal
   apiKey: string
   model?: string
   today: string
@@ -233,6 +267,7 @@ export async function runAssistantTurn(options: {
   isOnline?: () => boolean
 }): Promise<AssistantTurnResult> {
   const { db, threadId, userText, userMessageId, repairContext, apiKey, today, timeZone } = options
+  const deadline = Date.now() + ASSISTANT_TURN_TIMEOUT_MS
   const locale = options.locale ?? getLocale()
   const model = options.model?.trim() || DEFAULT_ASSISTANT_MODEL
   const attachments = options.attachments ?? []
@@ -364,12 +399,15 @@ export async function runAssistantTurn(options: {
       apiKey,
       {
         locale,
+        signal: options.signal,
+        timeoutMs: deadline - Date.now(),
         generateContent: options.generateContent,
         sleep: options.sleep,
         retryBackoffMs: options.retryBackoffMs,
         isOnline: options.isOnline,
       },
     )
+    options.signal?.throwIfAborted()
 
     const rawText = response.text
     const text = typeof rawText === 'string' ? rawText.trim() : ''
@@ -479,7 +517,7 @@ export async function runAssistantTurn(options: {
   const hasPlan =
     collectedWrites.length > 0 || collectedMemory.add.length > 0 || collectedMemory.remove.length > 0
   const pendingPlan = hasPlan
-    ? await buildPendingPlan(db, collectedWrites, collectedMemory, locale, timeZone)
+    ? await buildPendingPlan(db, collectedWrites, collectedMemory, locale, timeZone, notes)
     : null
 
   if (!finalText) {
@@ -504,6 +542,7 @@ export async function summarizeThreadIfNeeded(options: {
   retryBackoffMs?: number
   isOnline?: () => boolean
   sessionSummarized?: Set<string>
+  signal?: AbortSignal
 }): Promise<boolean> {
   const { db, threadId, apiKey } = options
   const sessionSet = options.sessionSummarized ?? defaultSessionSummarized
@@ -555,6 +594,7 @@ export async function summarizeThreadIfNeeded(options: {
     apiKey,
     {
       locale: options.locale,
+      signal: options.signal,
       generateContent: options.generateContent,
       sleep: options.sleep,
       retryBackoffMs: options.retryBackoffMs,
@@ -567,17 +607,28 @@ export async function summarizeThreadIfNeeded(options: {
     .slice(0, THREAD_SUMMARY_MAX_CHARS)
   if (!nextSummary) return false
 
+  options.signal?.throwIfAborted()
   await updateThreadSummary(db, threadId, nextSummary, newestOlderStamp)
   return true
 }
 
-export function scheduleIdleSummarization(options: Parameters<typeof summarizeThreadIfNeeded>[0]): void {
+export function scheduleIdleSummarization(options: Parameters<typeof summarizeThreadIfNeeded>[0]): () => void {
+  const controller = new AbortController()
   const run = () => {
-    void summarizeThreadIfNeeded(options).catch(() => undefined)
+    void summarizeThreadIfNeeded({ ...options, signal: controller.signal }).catch(() => {
+      defaultSessionSummarized.delete(options.threadId)
+    })
   }
   if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-    window.requestIdleCallback(run, { timeout: 4000 })
-  } else {
-    setTimeout(run, 1500)
+    const id = window.requestIdleCallback(run, { timeout: 4000 })
+    return () => {
+      window.cancelIdleCallback(id)
+      controller.abort()
+    }
+  }
+  const timer = setTimeout(run, 1500)
+  return () => {
+    clearTimeout(timer)
+    controller.abort()
   }
 }

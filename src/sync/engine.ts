@@ -21,10 +21,12 @@ import {
 } from '../data/sync-tracking'
 import { schemas } from '../domain/schemas'
 import type { TableName, Task } from '../domain/types'
+import { t } from '../i18n'
 import { applyRemoteChanges } from './apply-remote'
 import { firebaseAuth } from './firebase'
 import { createFirestoreSyncAdapter } from './firestore-adapter'
 import { refreshSyncCounts, setSyncStatusPatch } from './status'
+import { openSyncChannel } from './tab-channel'
 import {
   areCloudRecordsEquivalent,
   clampClientModifiedAt,
@@ -62,9 +64,9 @@ export interface SyncEngineOptions {
   acquireLeaderLock?: LeaderLockAcquirer
 }
 
-function defaultLeaderLockAcquirer(): LeaderLockAcquirer {
+function defaultLeaderLockAcquirer(canRelay: boolean): LeaderLockAcquirer {
   return async (lockName, signal, callback) => {
-    if (typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
+    if (canRelay && typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function') {
       try {
         await navigator.locks.request(
           lockName,
@@ -111,10 +113,11 @@ export class SyncEngine {
   private readonly tombstoneRetentionMs: number
   private readonly nowMs: () => number
   private readonly isOnlineFn: () => boolean
-  private readonly acquireLeaderLock: LeaderLockAcquirer
+  private readonly acquireLeaderLock?: LeaderLockAcquirer
 
   private activeUid: string | null = null
   private activeSession = false
+  private channel: ReturnType<typeof openSyncChannel> = null
   private runToken = 0
   private leaderAbortController: AbortController | null = null
   private leaderHoldResolve: (() => void) | null = null
@@ -140,7 +143,7 @@ export class SyncEngine {
     this.isOnlineFn =
       options.isOnline ??
       (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
-    this.acquireLeaderLock = options.acquireLeaderLock ?? defaultLeaderLockAcquirer()
+    this.acquireLeaderLock = options.acquireLeaderLock
   }
 
   get isRunning(): boolean {
@@ -172,7 +175,25 @@ export class SyncEngine {
     const abortController = new AbortController()
     this.leaderAbortController = abortController
 
-    void this.acquireLeaderLock(
+    const onDirty = () => {
+      if (this.runToken !== token) return
+      if (this.isOnlineFn()) setSyncStatusPatch({ status: 'syncing' })
+      void refreshSyncCounts(this.db)
+      this.schedulePush()
+    }
+    this.channel = openSyncChannel(this.db.name, uid, onDirty, () => {
+      if (this.isOnlineFn()) setSyncStatusPatch({ status: 'syncing' })
+      void this.flushPush().catch(error => {
+        if (this.runToken === token) setSyncStatusPatch({ status: 'error', error: String(error) })
+      })
+    })
+    this.unsubscribes.push(subscribeSyncDirty(this.db.name, () => {
+      if (this.activeSession) onDirty()
+      else this.channel?.notifyDirty()
+    }))
+
+    const acquire = this.acquireLeaderLock ?? defaultLeaderLockAcquirer(Boolean(this.channel))
+    void acquire(
       `${SYNC_LEADER_LOCK_NAME}:${this.db.name}`,
       abortController.signal,
       async () => {
@@ -197,6 +218,8 @@ export class SyncEngine {
     this.activeUid = null
     this.activeSession = false
     this.backoffAttempt = 0
+    this.channel?.close()
+    this.channel = null
 
     if (this.pushDebounceTimer !== null) {
       clearTimeout(this.pushDebounceTimer)
@@ -244,7 +267,8 @@ export class SyncEngine {
       clearTimeout(this.backoffTimer)
       this.backoffTimer = null
     }
-    if (!this.activeSession || !this.activeUid) return
+    if (!this.activeUid) return
+    if (!this.activeSession) return this.channel?.requestFlush()
     if (this.pushInFlight) {
       this.pushRequestedDuringFlight = true
       await this.pushInFlight
@@ -299,7 +323,8 @@ export class SyncEngine {
         'rw',
         [this.db.syncMeta, this.db.syncRows, this.db.syncConflicts, ...this.db.domainTables, ...this.db.assistantTables],
         async () => {
-          await this.db.syncMeta.put({ key: 'userId', value: null })
+          // The retained local records still belong to the signed-out account.
+          await this.db.syncMeta.put({ key: 'userId', value: uid })
           await this.db.syncMeta.put({ key: 'onboardedUserId', value: null })
           await this.db.syncMeta.put({ key: 'lastSyncedAt', value: null })
           for (const table of SYNC_TABLE_NAMES) {
@@ -409,36 +434,12 @@ export class SyncEngine {
   }
 
   private async beginLeaderSession(uid: string, token: number): Promise<void> {
-    const previousUserId = await getSyncMetaForDb(this.db, 'userId')
+    await this.db.transaction('rw', this.db.syncMeta, async () => {
+      const previousUserId = await getSyncMetaForDb(this.db, 'userId')
+      if (previousUserId && previousUserId !== uid) throw new Error(t('error.conflict'))
+      if (this.runToken === token) await setSyncMetaForDb(this.db, 'userId', uid)
+    })
     const deviceId = await getOrCreateSyncDeviceIdForDb(this.db)
-    if (this.runToken !== token) return
-
-    if (typeof previousUserId === 'string' && previousUserId.length > 0 && previousUserId !== uid) {
-      // Switching to a different account on this device: reset remote cursors & conflict state, mark existing rows for push
-      await this.db.transaction('rw', [this.db.syncMeta, this.db.syncRows, this.db.syncConflicts, ...this.db.domainTables, ...this.db.assistantTables], async () => {
-        for (const table of SYNC_TABLE_NAMES) {
-          await this.db.syncMeta.put({ key: `lastPulledAt:${table}`, value: null })
-        }
-        await this.db.syncMeta.put({ key: 'lastSyncedAt', value: null })
-        await this.db.syncConflicts.clear()
-        const now = this.nowMs()
-        const existingSyncRows = await this.db.syncRows.toArray()
-        const resetRows: SyncRow[] = existingSyncRows
-          .filter(row => !row.deleted)
-          .map(row => ({
-            ...row,
-            baseServerVersion: null,
-            dirty: true,
-            modifiedAt: now,
-          }))
-        await this.db.syncRows.clear()
-        if (resetRows.length > 0) {
-          await this.db.syncRows.bulkPut(resetRows)
-        }
-      })
-    }
-
-    await setSyncMetaForDb(this.db, 'userId', uid)
     if (this.runToken !== token) return
 
     // Purge acknowledged tombstones older than retention window
@@ -457,16 +458,10 @@ export class SyncEngine {
     } else if (counts.conflictCount > 0) {
       setSyncStatusPatch({ status: 'error' })
     } else {
-      setSyncStatusPatch({ status: 'idle', error: null })
+      setSyncStatusPatch({ status: counts.pendingCount > 0 ? 'syncing' : 'idle', error: null })
     }
 
-    // Listen for local dirty transactions
-    const unsubDirty = subscribeSyncDirty(this.db.name, () => {
-      if (this.runToken !== token || !this.activeSession) return
-      void refreshSyncCounts(this.db).catch(() => undefined)
-      this.schedulePush(this.pushDebounceMs)
-    })
-    this.unsubscribes.push(unsubDirty)
+    this.channel?.becomeLeader()
 
     // Listen for browser online/offline transitions
     if (typeof window !== 'undefined') {
@@ -745,18 +740,8 @@ export class SyncEngine {
 
         if (this.runToken !== token) return
 
-        // Re-check local syncRow to ensure no concurrent local edit happened while transaction was in-flight
-        const latestRow = await this.db.syncRows.get(row.key)
-        const modifiedDuringPush =
-          latestRow !== undefined &&
-          (latestRow.modifiedAt !== row.modifiedAt || latestRow.deleted !== row.deleted)
-
-        if (modifiedDuringPush) {
-          continue
-        }
-
         if (txResult.outcome === 'committed' || txResult.outcome === 'skipped') {
-          await markSyncedForDb(this.db, row.key, txResult.serverVersion)
+          if (!await markSyncedForDb(this.db, row.key, txResult.serverVersion, row)) continue
           if (
             txResult.outcome === 'committed' &&
             localMergeUpdateFromCloud !== null &&
@@ -772,6 +757,8 @@ export class SyncEngine {
             })
           }
         } else if (txResult.outcome === 'cloud-wins') {
+          const current = await this.db.syncRows.get(row.key)
+          if (current?.modifiedAt !== row.modifiedAt || current.deleted !== row.deleted) continue
           cloudWinners.push({
             table: row.table,
             recordId,

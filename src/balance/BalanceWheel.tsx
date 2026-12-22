@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
 import {
   averageBalanceScore,
@@ -88,8 +88,8 @@ export function BalanceWheel({
   useGSAP(
     () => {
       if (sectors.length === 0) return
-      if (lastSignatureRef.current === targetSignature) return
-
+      // A remount can interrupt the intro before the SVG paths have been drawn.
+      // The hook already tracks targetSignature and must restore those paths on setup.
       const isInitial = lastSignatureRef.current === null
       lastSignatureRef.current = targetSignature
       const reduced = isReducedMotion()
@@ -233,13 +233,16 @@ export function BalanceWheel({
     { dependencies: [averageLabel], scope: svgRef },
   )
 
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const preview = sectors.find(sector => sector.sphere.id === (previewId ?? selectedSphereId))
+
   return (
     <div className="balance-wheel-wrap">
       <svg
         ref={svgRef}
         className="balance-wheel-svg"
         viewBox="0 0 340 340"
-        role="img"
+        role="group"
         aria-label={
           average !== null
             ? t('balance.wheelAriaWithAvg', { count: spheres.length, avg: averageLabel })
@@ -291,7 +294,7 @@ export function BalanceWheel({
         />
 
         {sectors.map(sector => {
-          const isSelected = sector.sphere.id === selectedSphereId
+          const isSelected = sector.sphere.id === preview?.sphere.id
           const isUnrated = sector.score === null
           const label = `${sector.index}. ${sector.sphere.name}, ${
             sector.score !== null ? t('balance.scoreOutOfTen', { score: sector.score }) : t('balance.unassessed')
@@ -306,6 +309,10 @@ export function BalanceWheel({
               aria-label={label}
               data-sphere-id={sector.sphere.id}
               data-score={sector.score === null ? 'unassessed' : String(sector.score)}
+              onPointerEnter={() => setPreviewId(sector.sphere.id)}
+              onPointerLeave={() => setPreviewId(null)}
+              onFocus={() => setPreviewId(sector.sphere.id)}
+              onBlur={() => setPreviewId(null)}
               onClick={() => onSelect(sector.sphere.id)}
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -392,6 +399,13 @@ export function BalanceWheel({
           {averageLabel}
         </text>
       </svg>
+      <p className="balance-wheel-caption ds-t-meta">
+        {preview ? <>
+          <span className="data-dot" style={{ background: preview.sphere.color }} />
+          <strong>{preview.sphere.name}</strong>
+          <span className="ds-num">{preview.score === null ? t('balance.unassessed') : t('balance.scoreOutOfTen', { score: preview.score })}</span>
+        </> : t('balance.selectSector')}
+      </p>
     </div>
   )
 }

@@ -399,6 +399,7 @@ export function ProjectSwipeCard({
         >
           <span className={`ds-t-card proj-card-title ${archived ? 'ds-row-title-done' : ''}`.trim()}>
             {project.title}
+            {mode === 'queued' && <span className="proj-queued-badge">{t('mission.lifecycle.queued')}</span>}
           </span>
           {(summary.metaPrefix || summary.deadlineText) && (
             <span className="ds-t-meta ds-num">

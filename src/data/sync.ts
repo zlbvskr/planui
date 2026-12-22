@@ -61,12 +61,12 @@ export function listDirty(limit?: number, db: PlannerDatabase = database): Promi
   return listDirtyForDb(db, limit)
 }
 
-export function markSynced(
+export async function markSynced(
   key: string,
   serverVersion: SyncServerVersion | null,
   db: PlannerDatabase = database,
 ): Promise<void> {
-  return markSyncedForDb(db, key, serverVersion)
+  await markSyncedForDb(db, key, serverVersion)
 }
 
 export function getTombstones(db: PlannerDatabase = database): Promise<SyncRow[]> {

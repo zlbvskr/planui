@@ -1,16 +1,11 @@
 import type { PlannerDatabase } from './database'
+import { setLastActiveThreadId } from '../assistant/settings'
+import { clearBackupReminder } from '../backup/backup-reminder'
 import { clearDbAttachmentPreviews } from './assistant-media'
 import { getDbClientId, recordDbRestore, syncDbSessionEpoch, withDbWriteLock } from './coordination'
 import { runWithoutTracking } from './sync-tracking'
 import { removeLocalItem } from './web-storage'
 import { setSyncStatusPatch } from '../sync/status'
-
-const LOCAL_RESET_STORAGE_KEYS = [
-  'planui:ui.nav.v1',
-  'planui:assistant.activeThreadId.v1',
-  'planui:last-backup-at.v1',
-  'planui:first-seen-at.v1',
-] as const
 
 export interface ClearLocalDatabaseOptions {
   stopSync?: () => Promise<void> | void
@@ -44,9 +39,9 @@ export async function clearLocalDatabase(
   await clearDbAttachmentPreviews(db.name)
 
   if (options?.clearLocalStorage !== false) {
-    for (const key of LOCAL_RESET_STORAGE_KEYS) {
-      removeLocalItem(key)
-    }
+    setLastActiveThreadId(null)
+    clearBackupReminder()
+    removeLocalItem('planui:ui.nav.v1')
   }
 
   recordDbRestore(db.name, getDbClientId(db))

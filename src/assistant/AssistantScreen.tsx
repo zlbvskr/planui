@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import {
@@ -32,7 +32,7 @@ import {
   toMessageAttachment,
   type PreparedAttachment,
 } from './attachments'
-import { runAssistantTurn, scheduleIdleSummarization } from './gemini'
+import { runAssistantTurn, scheduleIdleSummarization, type PlanRepairContext } from './gemini'
 import { MAX_ATTACHMENTS_PER_MESSAGE } from './limits'
 import { AssistantPermissionCard } from './AssistantPermissionCard'
 import { applyPendingPlan, formatPlanExecutionError, type PendingPlan } from './plan-executor'
@@ -42,6 +42,39 @@ import {
   useAssistantSettings,
 } from './settings'
 import './assistant.css'
+
+interface ChatTurn {
+  text: string
+  attachments: PreparedAttachment[]
+  messageId?: string
+  repairContext?: PlanRepairContext
+}
+
+interface ChatState {
+  composerText: string
+  pendingAttachments: PreparedAttachment[]
+  preparingFiles: boolean
+  request: AbortController | null
+  retry: ChatTurn | null
+  errorMsg: string | null
+  pendingPlan: PendingPlan | null
+  selectedKeys: ReadonlySet<string>
+  applyingPlan: boolean
+  planApplyError: string | null
+}
+
+const emptyChat: ChatState = {
+  composerText: '',
+  pendingAttachments: [],
+  preparingFiles: false,
+  request: null,
+  retry: null,
+  errorMsg: null,
+  pendingPlan: null,
+  selectedKeys: new Set(),
+  applyingPlan: false,
+  planApplyError: null,
+}
 
 export function AssistantScreen({
   open,
@@ -60,30 +93,82 @@ export function AssistantScreen({
   const commands = usePlannerCommands(database)
   const settings = useAssistantSettings()
 
-  const threads = useLiveQuery(() => listThreads(database), []) ?? []
+  const loadedThreads = useLiveQuery(() => listThreads(database), [])
+  const threads = loadedThreads ?? []
   const [activeThreadId, setActiveThreadId] = useState<string | null>(() => getLastActiveThreadId())
   const [threadsSheetOpen, setThreadsSheetOpen] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
-  const [composerText, setComposerText] = useState('')
-  const [pendingAttachments, setPendingAttachments] = useState<PreparedAttachment[]>([])
+  const [chats, setChats] = useState(new Map<string | null, ChatState>())
+  const [creating, setCreating] = useState(false)
+  const chat = chats.get(activeThreadId) ?? emptyChat
+  const { composerText, pendingAttachments, preparingFiles, request, retry, errorMsg, pendingPlan, applyingPlan, planApplyError } = chat
+  const sending = request !== null
+  const needsSetup = !settings.enabled || !settings.apiKey
+  const jobs = useRef(new Map<string | null, () => void>())
   const [lightboxImage, setLightboxImage] = useState<LightboxImageState | null>(null)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [previewRevision, setPreviewRevision] = useState(0)
-  const [sending, setSending] = useState(false)
-  const [applyingPlan, setApplyingPlan] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [planApplyError, setPlanApplyError] = useState<string | null>(null)
-  const [pendingPlan, setPendingPlan] = useState<PendingPlan | null>(null)
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   )
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dragDepthRef = useRef(0)
   const copyTimerRef = useRef<number | null>(null)
+
+  function updateChat(changes: Partial<ChatState>, id = activeThreadId, expectedRequest?: AbortController) {
+    setChats(previous => {
+      const current = previous.get(id)
+      if (expectedRequest && current?.request !== expectedRequest) return previous
+      const next = new Map(previous)
+      next.set(id, { ...(current ?? emptyChat), ...changes })
+      return next
+    })
+  }
+
+  // A thread can disappear through sync or a wipe while a reply is in flight.
+  const previousThreads = useRef<string[]>([])
+  useEffect(() => {
+    if (!loadedThreads) return
+    const ids = new Set(loadedThreads.map(th => th.id))
+    setActiveThreadId(current => current && ids.has(current) ? current : loadedThreads[0]?.id ?? null)
+    const removed = previousThreads.current.filter(id => !ids.has(id))
+    previousThreads.current = [...ids]
+    if (!removed.length) return
+    for (const id of removed) {
+      jobs.current.get(id)?.()
+      jobs.current.delete(id)
+    }
+    setChats(previous => {
+      const next = new Map(previous)
+      for (const id of removed) next.delete(id)
+      return next
+    })
+  }, [loadedThreads])
+
+  useEffect(() => {
+    const running = jobs.current
+    return () => {
+      for (const stop of running.values()) stop()
+      running.clear()
+    }
+  }, [open, settings.apiKey, settings.enabled])
+
+  useLayoutEffect(() => {
+    const input = composerRef.current
+    if (!input) return
+    const resize = () => {
+      input.style.height = 'auto'
+      input.style.height = `${input.scrollHeight + 2}px`
+    }
+    resize()
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [open, composerText])
 
   useEffect(() => {
     return () => {
@@ -104,28 +189,21 @@ export function AssistantScreen({
     }
   }, [])
 
-  // Keep activeThreadId aligned with persisted threads; open the most recent thread by default.
   useEffect(() => {
-    if (threads.length === 0) {
-      if (activeThreadId !== null) {
-        setActiveThreadId(null)
-        setLastActiveThreadId(null)
-      }
-      return
-    }
-    const found = activeThreadId ? threads.find(th => th.id === activeThreadId) : undefined
-    const target = found ?? threads[0]!
-    if (target.id !== activeThreadId) {
-      setActiveThreadId(target.id)
-      setLastActiveThreadId(target.id)
-    }
-  }, [threads, activeThreadId])
+    setLastActiveThreadId(activeThreadId)
+    setLightboxImage(null)
+  }, [activeThreadId])
 
   const activeThread = threads.find(th => th.id === activeThreadId) ?? null
-  const messages = useLiveQuery(
-    () => (activeThreadId ? listThreadMessages(database, activeThreadId) : Promise.resolve([])),
+  const threadMessages = useLiveQuery(
+    async () => ({
+      id: activeThreadId,
+      messages: activeThreadId ? await listThreadMessages(database, activeThreadId) : [],
+    }),
     [activeThreadId],
-  ) ?? []
+  )
+  const messagesLoaded = threadMessages?.id === activeThreadId
+  const messages = messagesLoaded ? threadMessages.messages : []
 
   const [mediaPreviews, setMediaPreviews] = useState<Record<string, string>>({})
 
@@ -144,9 +222,9 @@ export function AssistantScreen({
   }, [open, activeThreadId, messages.length, previewRevision])
 
   useEffect(() => {
-    if (!open) return
+    if (!open || needsSetup) return
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
-  }, [open, messages.length, pendingPlan, sending])
+  }, [open, needsSetup, activeThreadId, messages.length, pendingPlan, sending, errorMsg])
 
   useEffect(() => {
     if (!open) return
@@ -161,30 +239,28 @@ export function AssistantScreen({
 
   if (!open) return null
 
-  const needsSetup = !settings.enabled || !settings.apiKey
-  const canAttach = !needsSetup && online && !sending && pendingAttachments.length < MAX_ATTACHMENTS_PER_MESSAGE
-  const canSend =
-    !needsSetup &&
-    online &&
-    !sending &&
-    (composerText.trim().length > 0 || pendingAttachments.length > 0)
+  const busy = !loadedThreads || creating || sending || applyingPlan || preparingFiles
+  const canRequest = !needsSetup && online && !busy
+  const canAttach = canRequest && pendingAttachments.length < MAX_ATTACHMENTS_PER_MESSAGE
+  const canSend = canRequest && (composerText.trim().length > 0 || pendingAttachments.length > 0)
 
   async function handleAddFiles(fileList: FileList | readonly File[] | null) {
-    if (!fileList || fileList.length === 0 || needsSetup || sending || !online) return
+    if (!fileList || fileList.length === 0 || !canRequest) return
     const files = Array.from(fileList)
-    const { accepted, errors } = await prepareFilesForAssistant(files, pendingAttachments, locale)
-    if (accepted.length > 0) {
-      setPendingAttachments(prev => [...prev, ...accepted])
-    }
-    if (errors.length > 0) {
-      setErrorMsg(errors.join(' '))
-    } else if (accepted.length > 0) {
-      setErrorMsg(null)
+    updateChat({ preparingFiles: true })
+    try {
+      const { accepted, errors } = await prepareFilesForAssistant(files, pendingAttachments, locale)
+      updateChat({
+        pendingAttachments: [...pendingAttachments, ...accepted],
+        errorMsg: errors.join(' ') || (retry ? errorMsg : null),
+      })
+    } finally {
+      updateChat({ preparingFiles: false })
     }
   }
 
   function handleRemoveAttachment(id: string) {
-    setPendingAttachments(prev => prev.filter(item => item.id !== id))
+    updateChat({ pendingAttachments: pendingAttachments.filter(item => item.id !== id) })
   }
 
   async function handleCopyMessage(messageId: string, text: string) {
@@ -270,30 +346,22 @@ export function AssistantScreen({
     void handleAddFiles(files)
   }
 
-  async function ensureThread(): Promise<string> {
-    if (activeThreadId) return activeThreadId
-    const created = await createThread(database)
-    setActiveThreadId(created.id)
-    setLastActiveThreadId(created.id)
-    return created.id
-  }
-
   async function handleNewThread() {
-    setErrorMsg(null)
-    setPlanApplyError(null)
-    setPendingPlan(null)
-    setPendingAttachments([])
-    const created = await createThread(database)
-    setActiveThreadId(created.id)
-    setLastActiveThreadId(created.id)
-    setThreadsSheetOpen(false)
+    if (creating) return
+    setCreating(true)
+    try {
+      const created = await createThread(database)
+      setActiveThreadId(created.id)
+      setThreadsSheetOpen(false)
+    } catch (error) {
+      updateChat({ errorMsg: formatPlanExecutionError(error, null, locale) })
+    } finally {
+      setCreating(false)
+    }
   }
 
   async function handleDeleteThread(id: string) {
-    if (activeThreadId === id) {
-      setPendingPlan(null)
-      setPlanApplyError(null)
-    }
+    jobs.current.get(id)?.()
     await deleteThread(database, id)
     if (renamingId === id) setRenamingId(null)
   }
@@ -304,91 +372,105 @@ export function AssistantScreen({
     setRenameDraft('')
   }
 
-  async function handleSend() {
-    const text = composerText.trim()
-    const attachmentsToSend = pendingAttachments
-    if ((!text && attachmentsToSend.length === 0) || sending || needsSetup || !online) return
-
-    setSending(true)
-    setErrorMsg(null)
-    setPlanApplyError(null)
-    setPendingPlan(null)
-
+  async function runTurn(turn: ChatTurn) {
+    if (!canRequest) return
+    const controller = new AbortController()
+    const stop = () => controller.abort()
+    let threadId = activeThreadId
+    let messageId = turn.messageId
+    const { text, attachments, repairContext } = turn
+    const starting = { request: controller, errorMsg: null, retry: null }
+    updateChat(starting)
+    jobs.current.get(threadId)?.()
+    jobs.current.set(threadId, stop)
     try {
-      const threadId = await ensureThread()
-      const attachmentMeta = attachmentsToSend.map(toMessageAttachment)
-      const attachmentPreviews = attachmentsToSend
-        .filter((item): item is PreparedAttachment & { previewDataUrl: string } => Boolean(item.previewDataUrl))
-        .map(item => ({
-          id: item.id,
-          mimeType: item.mimeType,
-          previewDataUrl: item.previewDataUrl,
-        }))
-
-      const savedUserMsg = await appendMessage(database, {
-        threadId,
-        role: 'user',
-        text,
-        ...(attachmentMeta.length > 0 ? { attachments: attachmentMeta } : {}),
-        ...(attachmentPreviews.length > 0 ? { attachmentPreviews } : {}),
-      })
-      if (attachmentPreviews.length > 0) {
-        setMediaPreviews(prev => {
-          const next = { ...prev }
-          for (const entry of attachmentPreviews) {
-            next[entry.id] = entry.previewDataUrl
-          }
+      if (!threadId) {
+        setCreating(true)
+        const created = await createThread(database)
+        jobs.current.delete(null)
+        threadId = created.id
+        jobs.current.set(threadId, stop)
+        setActiveThreadId(threadId)
+        setChats(previous => {
+          const next = new Map(previous)
+          next.set(created.id, { ...chat, ...starting })
+          next.delete(null)
           return next
         })
-        setPreviewRevision(prev => prev + 1)
+        setCreating(false)
       }
-      setComposerText('')
-      setPendingAttachments([])
 
-      const today = Temporal.Now.plainDateISO(timeZone).toString()
+      controller.signal.throwIfAborted()
+      // Retry the saved user message with its original files. Never append it twice.
+      if (!messageId) {
+        const previews = attachments.flatMap(item => item.previewDataUrl
+          ? [{ id: item.id, mimeType: item.mimeType, previewDataUrl: item.previewDataUrl }]
+          : [])
+        const saved = await appendMessage(database, {
+          threadId,
+          role: 'user',
+          text,
+          ...(attachments.length ? { attachments: attachments.map(toMessageAttachment) } : {}),
+          ...(previews.length ? { attachmentPreviews: previews } : {}),
+        })
+        messageId = saved.id
+        if (previews.length) setPreviewRevision(prev => prev + 1)
+        if (!repairContext) updateChat({ composerText: '', pendingAttachments: [] }, threadId, controller)
+      }
+
+      controller.signal.throwIfAborted()
       const result = await runAssistantTurn({
         db: database,
         threadId,
         userText: text,
-        userMessageId: savedUserMsg.id,
-        attachments: attachmentsToSend,
+        userMessageId: messageId,
+        attachments,
+        repairContext,
+        signal: controller.signal,
         apiKey: settings.apiKey,
         model: settings.model,
-        today,
+        today: Temporal.Now.plainDateISO(timeZone).toString(),
         timeZone,
         locale,
       })
-
-      await appendMessage(database, {
-        threadId,
-        role: 'assistant',
-        text: result.text,
-      })
-
-      if (result.pendingPlan) {
-        setPendingPlan(result.pendingPlan)
+      controller.signal.throwIfAborted()
+      await appendMessage(database, { threadId, role: 'assistant', text: result.text })
+      updateChat({
+        pendingPlan: result.pendingPlan,
+        selectedKeys: new Set(result.pendingPlan?.items.map(item => item.key)),
+        planApplyError: null,
+      }, threadId, controller)
+      if (!controller.signal.aborted) {
+        jobs.current.set(threadId, scheduleIdleSummarization({
+          db: database,
+          threadId,
+          apiKey: settings.apiKey,
+          model: settings.model,
+          locale,
+        }))
       }
-
-      scheduleIdleSummarization({
-        db: database,
-        threadId,
-        apiKey: settings.apiKey,
-        model: settings.model,
-        locale,
-      })
     } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : String(error))
+      updateChat({
+        retry: messageId ? { ...turn, messageId } : null,
+        errorMsg: controller.signal.aborted
+          ? t('assistant.stopped', undefined, locale)
+          : formatPlanExecutionError(error, null, locale),
+      }, threadId, controller)
     } finally {
-      setSending(false)
+      if (!threadId) setCreating(false)
+      if (jobs.current.get(threadId) === stop) jobs.current.delete(threadId)
+      updateChat({ request: null }, threadId, controller)
     }
   }
 
+  function handleSend() {
+    if (!canSend) return
+    void runTurn({ text: composerText.trim(), attachments: pendingAttachments })
+  }
+
   async function handleApplyPlan(approvedPlan: PendingPlan) {
-    if (!approvedPlan || applyingPlan || approvedPlan.validationErrors.length > 0) return
-    if (approvedPlan.items.length === 0) return
-    setApplyingPlan(true)
-    setErrorMsg(null)
-    setPlanApplyError(null)
+    if (busy || approvedPlan.validationErrors.length || !approvedPlan.items.length) return
+    updateChat({ applyingPlan: true, errorMsg: null, planApplyError: null, retry: null })
     try {
       const res = await applyPendingPlan({
         db: database,
@@ -398,93 +480,53 @@ export function AssistantScreen({
         defaultTimeZone: timeZone,
       })
       if (!res.ok) {
-        setPlanApplyError(res.errors.join(' '))
+        updateChat({ planApplyError: res.errors.join(' ') })
         return
       }
-      if (activeThreadId && res.planSummary) {
-        await appendMessage(database, {
-          threadId: activeThreadId,
-          role: 'assistant',
-          text: t('assistant.planAppliedUndo', { count: res.appliedWrites + res.memoryChanges.added.length + res.memoryChanges.removed.length }, locale),
-          planSummary: res.planSummary,
-        })
-      }
-      setPendingPlan(null)
-      setPlanApplyError(null)
+      // The changes are committed even if the chat confirmation fails.
+      updateChat({ pendingPlan: null })
       commands.syncGeneration()
+      if (activeThreadId && res.planSummary) {
+        const count = res.appliedWrites + res.memoryChanges.added.length + res.memoryChanges.removed.length
+        try {
+          await appendMessage(database, {
+            threadId: activeThreadId,
+            role: 'assistant',
+            text: t('assistant.planAppliedUndo', { count }, locale),
+            planSummary: res.planSummary,
+          })
+        } catch (error) {
+          updateChat({ errorMsg: formatPlanExecutionError(error, null, locale) })
+        }
+      }
     } catch (error) {
-      setPlanApplyError(formatPlanExecutionError(error, null, locale))
+      updateChat({ planApplyError: formatPlanExecutionError(error, null, locale) })
     } finally {
-      setApplyingPlan(false)
+      updateChat({ applyingPlan: false })
     }
   }
 
-  async function handleFixPlanWithAi() {
-    if (!pendingPlan || sending || applyingPlan || needsSetup || !online) return
-    const failedPlan = pendingPlan
-    const repairErrors = [
-      ...failedPlan.validationErrors,
-      ...(planApplyError && !failedPlan.validationErrors.includes(planApplyError) ? [planApplyError] : []),
-    ]
-    if (repairErrors.length === 0) return
-
-    setSending(true)
-    setErrorMsg(null)
-    setPlanApplyError(null)
-    setPendingPlan(null)
-
-    try {
-      const threadId = await ensureThread()
-      const repairPrompt = t('assistant.permission.fixWithAiPrompt', undefined, locale)
-      const savedUserMsg = await appendMessage(database, {
-        threadId,
-        role: 'user',
-        text: repairPrompt,
-      })
-      const today = Temporal.Now.plainDateISO(timeZone).toString()
-      const result = await runAssistantTurn({
-        db: database,
-        threadId,
-        userText: repairPrompt,
-        userMessageId: savedUserMsg.id,
-        repairContext: {
-          failedWrites: failedPlan.writes,
-          errors: repairErrors,
-        },
-        apiKey: settings.apiKey,
-        model: settings.model,
-        today,
-        timeZone,
-        locale,
-      })
-      await appendMessage(database, {
-        threadId,
-        role: 'assistant',
-        text: result.text,
-      })
-      if (result.pendingPlan) {
-        setPendingPlan(result.pendingPlan)
-      }
-      scheduleIdleSummarization({
-        db: database,
-        threadId,
-        apiKey: settings.apiKey,
-        model: settings.model,
-        locale,
-      })
-    } catch (error) {
-      setPendingPlan(failedPlan)
-      setErrorMsg(error instanceof Error ? error.message : String(error))
-    } finally {
-      setSending(false)
+  function handleFixPlanWithAi() {
+    if (!pendingPlan || !canRequest) return
+    if (retry?.repairContext) {
+      void runTurn(retry)
+      return
     }
+    const errors = [
+      ...pendingPlan.validationErrors,
+      ...(planApplyError && !pendingPlan.validationErrors.includes(planApplyError) ? [planApplyError] : []),
+    ]
+    if (!errors.length) return
+    void runTurn({
+      text: t('assistant.permission.fixWithAiPrompt', undefined, locale),
+      attachments: [],
+      repairContext: { failedWrites: pendingPlan.writes, errors },
+    })
   }
 
   async function handleDeclinePlan() {
-    if (!pendingPlan || applyingPlan || sending) return
-    setPendingPlan(null)
-    setPlanApplyError(null)
-    setErrorMsg(null)
+    if (!pendingPlan || busy) return
+    updateChat({ pendingPlan: null, planApplyError: null, errorMsg: null, retry: null })
     if (activeThreadId) {
       await appendMessage(database, {
         threadId: activeThreadId,
@@ -518,6 +560,7 @@ export function AssistantScreen({
         <button
           type="button"
           className="assistant-thread-trigger"
+          disabled={creating}
           onClick={() => setThreadsSheetOpen(true)}
         >
           <span className="assistant-thread-trigger-title">
@@ -530,6 +573,7 @@ export function AssistantScreen({
           <DsIconButton
             variant="ghost"
             aria-label={t('assistant.newThread', undefined, locale)}
+            disabled={creating}
             onClick={() => { void handleNewThread() }}
           >
             <DsIcon name="plus" size={20} />
@@ -564,7 +608,9 @@ export function AssistantScreen({
           </div>
         )}
 
-        {messages.length === 0 && !needsSetup ? (
+        {!loadedThreads || !messagesLoaded ? (
+          <p className="ds-t-meta" role="status">{t('common.loading', undefined, locale)}</p>
+        ) : messages.length === 0 && !needsSetup && !sending ? (
           <DsEmptyState
             icon="assistant"
             message={t('assistant.emptyHint', undefined, locale)}
@@ -629,7 +675,9 @@ export function AssistantScreen({
         {pendingPlan && (
           <AssistantPermissionCard
             plan={pendingPlan}
-            applying={applyingPlan}
+            selectedKeys={chat.selectedKeys}
+            onSelectionChange={selectedKeys => updateChat({ selectedKeys })}
+            applying={applyingPlan || preparingFiles || creating}
             fixing={sending}
             applyError={planApplyError}
             locale={locale}
@@ -640,9 +688,14 @@ export function AssistantScreen({
         )}
 
         {errorMsg && (
-          <p className="ds-field-error assistant-error-banner" role="alert">
-            {errorMsg}
-          </p>
+          <div className="assistant-error-banner" role="alert">
+            <p className="ds-field-error">{errorMsg}</p>
+            {retry && !retry.repairContext && (
+              <DsButton variant="secondary" disabled={!canRequest} onClick={() => { void runTurn(retry) }}>
+                {t('assistant.retry', undefined, locale)}
+              </DsButton>
+            )}
+          </div>
         )}
 
         <div ref={messagesEndRef} />
@@ -652,16 +705,19 @@ export function AssistantScreen({
         className="assistant-composer"
         onSubmit={e => {
           e.preventDefault()
-          void handleSend()
+          handleSend()
         }}
       >
         <ComposerAttachmentsTray
           attachments={pendingAttachments}
-          disabled={sending}
+          disabled={busy}
           locale={locale}
           onRemove={handleRemoveAttachment}
           onPreviewImage={setLightboxImage}
         />
+        {preparingFiles && (
+          <span className="ds-t-meta" role="status">{t('assistant.preparingFiles', undefined, locale)}</span>
+        )}
         <div className="assistant-composer-row">
           <input
             ref={fileInputRef}
@@ -687,29 +743,45 @@ export function AssistantScreen({
             <DsIcon name="paperclip" size={18} />
           </DsIconButton>
           <textarea
+            ref={composerRef}
             className="ds-input assistant-composer-input"
             rows={1}
+            enterKeyHint={docked ? 'send' : 'enter'}
+            aria-label={t('assistant.composerPlaceholder', undefined, locale)}
             value={composerText}
             placeholder={t('assistant.composerPlaceholder', undefined, locale)}
-            disabled={needsSetup || sending || !online}
-            onChange={e => setComposerText(e.target.value)}
+            disabled={!loadedThreads || needsSetup || creating || sending}
+            onChange={e => updateChat({ composerText: e.target.value })}
             onPaste={handleComposerPaste}
             onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (docked && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                void handleSend()
+                handleSend()
               }
             }}
           />
-          <DsButton
-            type="submit"
-            variant="circle-primary"
-            className="assistant-send-btn"
-            aria-label={sending ? t('assistant.sending', undefined, locale) : t('assistant.send', undefined, locale)}
-            disabled={!canSend}
-          >
-            <DsIcon name="send" size={18} />
-          </DsButton>
+          {request ? (
+            <DsButton
+              type="button"
+              variant="circle-primary"
+              className="assistant-send-btn"
+              aria-label={t('assistant.stop', undefined, locale)}
+              title={t('assistant.stop', undefined, locale)}
+              onClick={() => request.abort()}
+            >
+              <span className="assistant-stop-icon" aria-hidden="true" />
+            </DsButton>
+          ) : (
+            <DsButton
+              type="submit"
+              variant="circle-primary"
+              className="assistant-send-btn"
+              aria-label={t('assistant.send', undefined, locale)}
+              disabled={!canSend}
+            >
+              <DsIcon name="send" size={18} />
+            </DsButton>
+          )}
         </div>
       </form>
 
@@ -740,7 +812,7 @@ export function AssistantScreen({
         }}
       >
         <div className="ds-stack-2">
-          <DsButton variant="primary" onClick={() => { void handleNewThread() }}>
+          <DsButton variant="primary" disabled={creating} onClick={() => { void handleNewThread() }}>
             <DsIcon name="plus" size={18} />
             <span>{t('assistant.newThread', undefined, locale)}</span>
           </DsButton>
@@ -775,11 +847,9 @@ export function AssistantScreen({
                     <button
                       type="button"
                       className="assistant-thread-select"
+                      disabled={creating}
                       onClick={() => {
                         setActiveThreadId(thread.id)
-                        setLastActiveThreadId(thread.id)
-                        setPendingPlan(null)
-                        setPlanApplyError(null)
                         setThreadsSheetOpen(false)
                       }}
                     >
@@ -801,6 +871,7 @@ export function AssistantScreen({
                       <DsIconButton
                         variant="ghost"
                         aria-label={t('assistant.deleteThread', undefined, locale)}
+                        disabled={creating || chats.get(thread.id)?.applyingPlan}
                         onClick={() => { void handleDeleteThread(thread.id) }}
                       >
                         <DsIcon name="trash" size={16} />

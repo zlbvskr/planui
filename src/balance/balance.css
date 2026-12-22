@@ -31,15 +31,27 @@
 /* Frameless Balance Wheel — responsive via min(100%, 22rem) + aspect-ratio: 1 */
 .balance-wheel-wrap {
   width: min(100%, 22rem);
-  aspect-ratio: 1;
   margin-inline: auto;
   display: block;
   padding: 0;
 }
 
+.balance-wheel-caption {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  text-align: center;
+  min-height: 1.75rem;
+  overflow-wrap: anywhere;
+}
+
+.balance-wheel-caption strong { color: var(--ds-text); }
+
 .balance-wheel-svg {
   width: 100%;
-  height: 100%;
+  aspect-ratio: 1;
   display: block;
   overflow: visible;
 }
@@ -164,7 +176,7 @@
   color: var(--ds-text);
   display: flex;
   align-items: stretch;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   transition:

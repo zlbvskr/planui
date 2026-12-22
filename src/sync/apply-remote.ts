@@ -1,11 +1,6 @@
 import type { PlannerDatabase } from '../data/database'
 import { readDataset } from '../data/repository'
-import {
-  getDbClientId,
-  recordDbRestore,
-  syncDbSessionEpoch,
-  withDbWriteLock,
-} from '../data/coordination'
+import { recordDbWrite, withDbWriteLock } from '../data/coordination'
 import {
   assistantSchemas,
   isAssistantTableName,
@@ -41,6 +36,8 @@ import {
 export interface ApplyRemoteOptions {
   localDeviceId?: string
   nowMs?: number
+  /** Only the first sign-in merge may replace untouched planner defaults. */
+  isDefaultPlanner?: (dataset: Dataset) => boolean
 }
 
 export interface ApplyRemoteResult {
@@ -208,6 +205,22 @@ export async function applyRemoteChanges(
 
         const localSettings = currentDataset.settings[0]
         const localTheme = localSettings?.theme ?? getThemePreference()
+
+        // An assistant-only device has a fresh set of randomly keyed spheres
+        // and settings. Recheck inside the transaction so user edits survive.
+        if (options?.isDefaultPlanner?.(currentDataset)) {
+          if (validEvents.some(({ event, parsedData }) => event.table === 'settings' && parsedData)) {
+            nextSyncByKey.delete(SETTINGS_SYNC_KEY)
+          }
+          if (validEvents.some(({ event, parsedData }) => event.table === 'spheres' && parsedData)) {
+            tableMaps.get('spheres')!.clear()
+            for (const sphere of currentDataset.spheres) {
+              const key = makeSyncKey('spheres', sphere.id)
+              nextSyncByKey.delete(key)
+              deletedSyncKeys.add(key)
+            }
+          }
+        }
 
         const assistantEvents: Array<{ event: PullDocEvent; parsedData: Record<string, unknown> | null }> = []
 
@@ -617,8 +630,9 @@ export async function applyRemoteChanges(
     }
 
     if (anyDomainMutation || anyAssistantMutation || repairedCount > 0) {
-      recordDbRestore(db.name, getDbClientId(db))
-      syncDbSessionEpoch(db)
+      // Dexie live queries refresh peer tabs. Only a full dataset replacement
+      // should invalidate their command sessions and require a reload.
+      recordDbWrite(db.name)
     }
 
     if (remoteSettingsApplied) {

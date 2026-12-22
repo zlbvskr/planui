@@ -187,10 +187,18 @@ export function ProjectsRootLevel({
   const locale = useLocale()
   const hasFolderDrag = Boolean(folderDrag)
   const matchingRootProjects = rootProjects.filter(project => isProjectVisibleInFilter(project, filter))
+  const hasVisibleProject = snapshot.projects.some(project => isProjectVisibleInFilter(project, filter))
+  const filteredOut = filter !== 'all' && (filter !== 'active' || snapshot.projects.length > 0)
 
   return (
     <>
-      <LifecycleFilterBar filter={filter} counts={lifecycleCounts} onSelect={onSelectFilter} />
+      <div className="proj-root-toolbar">
+        <LifecycleFilterBar filter={filter} counts={lifecycleCounts} onSelect={onSelectFilter} />
+        <DsChip active action onClick={onCreate}>
+          <DsIcon name="plus" size={14} />
+          <span>{t('common.add')}</span>
+        </DsChip>
+      </div>
 
       {filter !== 'completed' && foldersSorted.length > 0 && (
         <DsCard flush className={hasFolderDrag ? 'proj-drag-overflow' : undefined}>
@@ -285,7 +293,8 @@ export function ProjectsRootLevel({
           )}
 
           {archivedAllProjects.length === 0 && completedStandaloneTasks.length === 0 && (
-            <DsEmptyState icon="projects" message={t('projects.emptyCompleted', undefined, locale)} />
+            <DsEmptyState icon="projects" message={t('projects.emptyCompleted', undefined, locale)}
+              actionLabel={t('filters.showAll')} onAction={() => onSelectFilter('all')} />
           )}
         </>
       ) : (
@@ -312,12 +321,12 @@ export function ProjectsRootLevel({
             />
           )}
 
-          {matchingRootProjects.length === 0 && (foldersSorted.length === 0 || filter !== 'active') && (
+          {!hasVisibleProject && (foldersSorted.length === 0 || filteredOut) && (
             <DsEmptyState
               icon="projects"
-              message={filter === 'active' || filter === 'all' ? t('projects.empty', undefined, locale) : t('projects.noPreviewProjects', undefined, locale)}
-              actionLabel={filter === 'active' || filter === 'all' ? t('projects.createAction', undefined, locale) : undefined}
-              onAction={filter === 'active' || filter === 'all' ? onCreate : undefined}
+              message={filteredOut ? t('projects.noFilterMatches') : t('projects.empty')}
+              actionLabel={filteredOut ? t('filters.showAll') : t('projects.createAction')}
+              onAction={filteredOut ? () => onSelectFilter('all') : onCreate}
             />
           )}
         </>
@@ -461,8 +470,8 @@ export function ProjectsFolderLevel({
                     ? t('projects.noPreviewProjects', undefined, locale)
                     : t('projects.empty', undefined, locale)
               }
-              actionLabel={filter === 'completed' ? undefined : t('projects.createAction', undefined, locale)}
-              onAction={filter === 'completed' ? undefined : onCreate}
+              actionLabel={filter === 'completed' || folderProjects.length ? t('filters.showAll') : t('projects.createAction')}
+              onAction={filter === 'completed' || folderProjects.length ? () => onSelectFilter('all') : onCreate}
             />
           )}
         </>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { DsButton, DsIcon } from '../ds/components'
 import { t, type Locale, type TranslationKey } from '../i18n'
 import { filterPendingPlanBySelection, type PendingPlan, type PlanItemKind } from './plan-executor'
@@ -12,6 +12,8 @@ const KIND_BADGE_KEYS: Record<PlanItemKind, TranslationKey> = {
 
 export function AssistantPermissionCard({
   plan,
+  selectedKeys,
+  onSelectionChange,
   applying,
   fixing = false,
   applyError = null,
@@ -21,6 +23,8 @@ export function AssistantPermissionCard({
   onFixWithAi,
 }: {
   plan: PendingPlan
+  selectedKeys: ReadonlySet<string>
+  onSelectionChange: (keys: Set<string>) => void
   applying: boolean
   fixing?: boolean
   applyError?: string | null
@@ -29,14 +33,6 @@ export function AssistantPermissionCard({
   onDecline: () => void
   onFixWithAi?: () => void
 }) {
-  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(
-    () => new Set(plan.items.map(item => item.key)),
-  )
-
-  useEffect(() => {
-    setSelectedKeys(new Set(plan.items.map(item => item.key)))
-  }, [plan])
-
   const filteredPlan = useMemo(
     () => filterPendingPlanBySelection(plan, selectedKeys),
     [plan, selectedKeys],
@@ -71,12 +67,10 @@ export function AssistantPermissionCard({
       : t('assistant.permission.allowChanges', undefined, locale)
 
   function toggleItem(key: string) {
-    setSelectedKeys(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
+    const next = new Set(selectedKeys)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    onSelectionChange(next)
   }
 
   return (

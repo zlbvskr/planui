@@ -4,6 +4,7 @@ import {
   documentId,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -168,7 +169,8 @@ export function createFirestoreSyncAdapter(firestore: Firestore = firestoreDb): 
         const colRef = collection(firestore, 'users', uid, table)
         try {
           const q = query(colRef, where('deleted', '==', false), limit(1))
-          const snap = await getDocs(q)
+          // An offline cache miss is not proof that the user's cloud is empty.
+          const snap = await getDocsFromServer(q)
           if (!snap.empty) {
             return true
           }
@@ -190,7 +192,7 @@ export function createFirestoreSyncAdapter(firestore: Firestore = firestoreDb): 
             const q: Query<DocumentData> = cursorDoc
               ? query(colRef, orderBy(documentId()), startAfter(cursorDoc), limit(FETCH_PAGE_SIZE))
               : query(colRef, orderBy(documentId()), limit(FETCH_PAGE_SIZE))
-            const snap: QuerySnapshot<DocumentData> = await getDocs(q)
+            const snap: QuerySnapshot<DocumentData> = await getDocsFromServer(q)
             if (snap.empty) break
             for (const docSnap of snap.docs) {
               const parsed = parseCloudDoc(docSnap.data() as Record<string, unknown>)

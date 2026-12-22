@@ -3,7 +3,7 @@ import { TASK_STEP_SIZES } from '../domain/schemas'
 import type { BlockerRef } from '../domain/mission-graph'
 import { countSubtasks } from '../domain/subtasks'
 import { compareTaskFocus, type TaskView } from '../data/task-board'
-import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsEmptyState, DsIcon, DsRow, DsSelect } from '../ds/components'
+import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsEmptyState, DsIcon, DsIconButton, DsLoading, DsRow, DsSelect } from '../ds/components'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { useNewItemIds } from '../ds/useNewItemIds'
@@ -26,6 +26,7 @@ export function ReadyPanel({
   loading,
   add,
   openTask,
+  schedule,
   complete,
   clearWaiting,
   remove,
@@ -42,6 +43,7 @@ export function ReadyPanel({
   loading: boolean
   add: () => void
   openTask: (id: string) => void
+  schedule: (id: string) => void
   complete: (id: string) => void
   clearWaiting: (id: string) => void
   remove: (id: string) => void
@@ -64,6 +66,9 @@ export function ReadyPanel({
   const contexts = [...new Set(available.flatMap(view => view.task.context ? [view.task.context] : []))]
     .sort((a, b) => taskContextLabel(a, locale).localeCompare(taskContextLabel(b, locale)))
   const selectedContext = contexts.includes(context) ? context : ''
+  const filtered = Boolean(selectedContext || stepSize)
+  const canFilter = available.length > 0 || filtered
+  const canToggleLimited = showLimited || limitedItems.length > 0 || waitingItems.some(item => item.lifecycle === 'limited')
   const visible = available.filter(view => (!selectedContext || view.task.context === selectedContext) && (!stepSize || view.task.stepSize === stepSize))
   const waiting = waitingItems.filter(view => showLimited || view.lifecycle !== 'limited')
   const newItemIds = useNewItemIds(
@@ -129,17 +134,19 @@ export function ReadyPanel({
   const readyListContent = (
     <>
       {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
-      {!loading && (
+      {!loading && (canFilter || canToggleLimited) && (
         <div className="ready-tools">
-          <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
-            {t('ready.showLimited', undefined, locale)}
-          </DsChip>
-          <details className="ready-filters">
+          {canToggleLimited && (
+            <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
+              {t('ready.showLimited', undefined, locale)}
+            </DsChip>
+          )}
+          {canFilter && <details className="ready-filters">
             <summary className="ds-t-meta ds-disclosure-summary">
               <span className="ds-disclosure-chevron" aria-hidden="true">
                 <DsIcon name="chevronRight" size={14} />
               </span>
-              <span>{t('ready.filters', undefined, locale)}{(selectedContext || stepSize) && ' ·'}</span>
+              <span>{t('ready.filters', undefined, locale)}{filtered && ' ·'}</span>
             </summary>
             <div className="ready-filter-fields">
               <DsSelect
@@ -155,22 +162,19 @@ export function ReadyPanel({
                 options={[{ value: '', label: t('filter.all', undefined, locale) }, ...TASK_STEP_SIZES.map(value => ({ value, label: t(`mission.stepSize.${value}`, undefined, locale) }))]}
               />
             </div>
-          </details>
+          </details>}
         </div>
       )}
       {loading ? (
-        <p className="ds-t-meta ready-status-copy">{t('common.loadingAlt', undefined, locale)}</p>
+        <DsLoading label={t('common.loadingAlt', undefined, locale)} />
       ) : visible.length ? (
-        <ul className="ds-row-list">
+        <ul className="ds-row-list ready-task-list">
           {visible.map(view => {
             const sub = countSubtasks(view.task.subtasks)
             const meta = [
-              view.context,
-              sub.total > 0 ? t('task.subtasksMeta', { done: sub.done, total: sub.total }, locale) : null,
-              view.task.context ? taskContextLabel(view.task.context, locale) : null,
-              view.task.stepSize ? t(`mission.stepSize.${view.task.stepSize}`, undefined, locale) : null,
               view.deadline ? t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale) : null,
-              `${view.task.defaultDurationMinutes}\u00A0${t('unit.minutesShort', undefined, locale)}`,
+              sub.total > 0 ? `${sub.done}/${sub.total}` : null,
+              view.context || (view.task.context ? taskContextLabel(view.task.context, locale) : null),
             ]
               .filter(Boolean)
               .join(' · ')
@@ -186,11 +190,28 @@ export function ReadyPanel({
                 title={view.task.title}
                 meta={meta}
                 checkDisabled={busy}
-                trailingAction={view.unlockImpact > 0 ? (
-                  <span className="ready-unlock-note ds-t-meta">
-                    {t('ready.unlockImpact', { count: view.unlockImpact }, locale)}
-                  </span>
-                ) : undefined}
+                trailingAction={
+                  <>
+                    <span className="ready-task-stats ds-num">
+                      <span>{view.task.defaultDurationMinutes} {t('unit.minutesShort', undefined, locale)}</span>
+                      {view.unlockImpact > 0 && (
+                        <span className="ready-unlock-note" title={t('ready.unlockImpact', { count: view.unlockImpact }, locale)}>
+                          <span className="sr-only">{t('ready.unlockImpact', { count: view.unlockImpact }, locale)}</span>
+                          <DsIcon name="arrowRight" size={13} />
+                          <span aria-hidden="true">{view.unlockImpact}</span>
+                        </span>
+                      )}
+                    </span>
+                    <DsIconButton
+                      aria-label={t('ready.scheduleAria', { title: view.task.title }, locale)}
+                      title={t('schedule.plan', undefined, locale)}
+                      disabled={busy}
+                      onClick={() => schedule(view.task.id)}
+                    >
+                      <DsIcon name="calendar" size={18} />
+                    </DsIconButton>
+                  </>
+                }
                 onToggleCheck={() => {
                   if (!busy) complete(view.task.id)
                 }}
@@ -213,8 +234,18 @@ export function ReadyPanel({
             )
           })}
         </ul>
-      ) : (
-        <DsEmptyState icon="day" message={t('ready.empty', undefined, locale)} />
+      ) : !error && (
+        <DsEmptyState
+          compact={desktopInline || waiting.length > 0}
+          icon="day"
+          message={t(filtered ? 'ready.noMatches' : 'ready.empty', undefined, locale)}
+          actionLabel={t(filtered ? 'ready.resetFilters' : 'ready.addTaskAria', undefined, locale)}
+          actionVariant="text"
+          onAction={filtered ? () => {
+            setContext('')
+            setStepSize('')
+          } : add}
+        />
       )}
       {waiting.length > 0 && (
         <details className="ready-waiting">

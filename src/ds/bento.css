@@ -489,6 +489,8 @@
   gap: 14px;
 }
 
+.bento-inspector-backdrop[hidden],
+.bento-inspector-assistant[hidden],
 .bento-inspector-host[hidden] {
   display: none;
 }

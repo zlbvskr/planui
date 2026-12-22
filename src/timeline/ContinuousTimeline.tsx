@@ -13,8 +13,10 @@ import {
   timeToY,
   hourTicks,
   layoutTimed,
+  agendaStartOffset,
   lanesMinWidth,
   resolveActiveDateForScroll,
+  timelineFocalOffset,
   upperThirdScrollTop,
 } from '../time/timeline'
 import type { ScrollAnchor } from '../time/timeline'
@@ -61,8 +63,7 @@ function AllDayChip({
 export type JumpRequest = {
   instant: string
   serial: number
-  atDayStart?: boolean
-  positionMode?: 'top' | 'upper-third'
+  positionMode?: 'top' | 'upper-third' | 'agenda'
   offset?: number
   smooth?: boolean
 }
@@ -78,6 +79,7 @@ export function ContinuousTimeline({
   canCompleteTask,
   onEvent,
   onEmpty,
+  onCompactChange,
   taskDrag,
 }: {
   db: PlannerDatabase
@@ -90,6 +92,7 @@ export function ContinuousTimeline({
   canCompleteTask?: (id: string) => boolean
   onEvent?: (id: string) => void
   onEmpty?: (instant: string) => void
+  onCompactChange?: (compact: boolean) => void
   taskDrag?: TaskDrag
 }) {
   const locale = useLocale()
@@ -160,6 +163,7 @@ export function ContinuousTimeline({
   const rebaseGuardRef = useRef<RebaseGuard | null>(null)
   const ignoreBarScrollRef = useRef<{ expectedTop: number; until: number } | null>(null)
   const touchingRef = useRef(false)
+  const touchOriginY = useRef(0)
   const lastTouchMoveAtRef = useRef(-Infinity)
   const restoreOverflowRafRef = useRef(0)
   const scroller = useRef<HTMLDivElement>(null)
@@ -257,22 +261,33 @@ export function ContinuousTimeline({
 
     const el = scroller.current
     if (jumpSeen.current !== jump.serial) {
+      const date = localDate(jump.instant, zone)
+      const target = view.find(day => day.date === date)
+      const agendaJump = jump.positionMode === 'agenda'
+      // Wait for the requested week's live query, without a second fetch on every date tap.
+      if (agendaJump && !target) {
+        cancelSmoothScroll()
+        setCenter(date)
+        return
+      }
+      if (agendaJump && loading && (!result || result.ok)) return
       const isInitialJump = jumpSeen.current === -1
       jumpSeen.current = jump.serial
       cancelSmoothScroll()
       cancelInitialScrollRaf()
-      const date = localDate(jump.instant, zone)
-      const baseOffset = jump.atDayStart ? 0 : timeToY(date, jump.instant, zone)
+      const baseOffset = agendaJump && target
+        ? agendaStartOffset(date, zone, target.items, target.shifts)
+        : timeToY(date, jump.instant, zone)
       const viewportH = el?.clientHeight || 540
       const resolvedOffset =
         jump.offset !== undefined
           ? Math.max(0, jump.offset)
           : jump.positionMode === 'upper-third'
-            ? Math.max(0, baseOffset - viewportH / 3)
+            ? Math.max(0, baseOffset - timelineFocalOffset(viewportH))
             : baseOffset
-      const targetInView = view.some(d => d.date === date)
+      const targetInView = Boolean(target)
       const targetTop = targetInView
-        ? jump.positionMode === 'upper-third' && jump.offset === undefined
+        ? (jump.positionMode === 'upper-third' || agendaJump) && jump.offset === undefined
           ? upperThirdScrollTop(view, date, baseOffset, viewportH)
           : anchorY(view, { date, offset: resolvedOffset, inHeader: false })
         : null
@@ -302,7 +317,7 @@ export function ContinuousTimeline({
             if (nowEl) {
               const nowRect = nowEl.getBoundingClientRect()
               const nowContentY = scrollerEl.scrollTop + (nowRect.top - scrollerRect.top)
-              desiredTop = nowContentY - scrollerEl.clientHeight / 3
+              desiredTop = nowContentY - timelineFocalOffset(scrollerEl.clientHeight)
             } else if (targetInView) {
               desiredTop = upperThirdScrollTop(view, date, baseOffset, scrollerEl.clientHeight)
             }
@@ -452,7 +467,7 @@ export function ContinuousTimeline({
       el.dataset.anchorOffset = String(next.offset)
       return
     }
-  }, [jump, view, zone, loading, shownAllDay.length, layoutKey, dragActive])
+  }, [jump, view, zone, loading, result?.ok, shownAllDay.length, layoutKey, dragActive])
 
   function maybeRecenter(date: string) {
     if (recenterPendingRef.current || rebaseGuardRef.current) return
@@ -591,7 +606,8 @@ export function ContinuousTimeline({
         aria-label={t('timeline.scaleAria', undefined, locale)}
         tabIndex={0}
         onScroll={scroll}
-        onTouchStart={() => {
+        onTouchStart={event => {
+          touchOriginY.current = event.touches[0]?.clientY ?? 0
           userScrolledRef.current = true
           cancelSmoothScroll()
           touchingRef.current = true
@@ -601,8 +617,13 @@ export function ContinuousTimeline({
           }
           if (scroller.current) scroller.current.style.overflowY = ''
         }}
-        onTouchMove={() => {
+        onTouchMove={event => {
           lastTouchMoveAtRef.current = performance.now()
+          const y = event.touches[0]?.clientY
+          if (event.touches.length === 1 && y !== undefined && !dragActive && Math.abs(y - touchOriginY.current) > 32) {
+            onCompactChange?.(y < touchOriginY.current)
+            touchOriginY.current = y
+          }
         }}
         onTouchEnd={() => {
           touchingRef.current = false
@@ -612,7 +633,8 @@ export function ContinuousTimeline({
           touchingRef.current = false
           if (scroller.current) maybeRecenter(locateY(view, scroller.current.scrollTop).date)
         }}
-        onWheel={() => {
+        onWheel={event => {
+          if (!event.ctrlKey && !dragActive && Math.abs(event.deltaY) > 4) onCompactChange?.(event.deltaY > 0)
           userScrolledRef.current = true
           cancelSmoothScroll()
           lastTouchMoveAtRef.current = -Infinity

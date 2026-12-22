@@ -14,6 +14,7 @@ import {
   DsCard,
   DsChip,
   DsEmptyState,
+  DsLoading,
   DsIcon,
   DsIconButton,
   DsInspectorSlot,
@@ -62,11 +63,15 @@ export function WishesView({
   onHeaderBackChange,
   isActive = true,
   resetRequest = 0,
+  openWishId,
+  onOpened,
 }: {
   db?: PlannerDatabase
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
   isActive?: boolean
   resetRequest?: number
+  openWishId?: string
+  onOpened?: () => void
 }) {
   const locale = useLocale()
   const isDesktopLayout = useIsDesktopLayout()
@@ -123,6 +128,18 @@ export function WishesView({
     setSuppressNavAnim(suppress)
     setOpenFolderId(id)
   }, [])
+  useEffect(() => {
+    if (!isActive || !openWishId || !snapshot) return
+    const wish = snapshot.wishes.find(item => item.id === openWishId)
+    if (wish) {
+      setFilter('active')
+      setSeason('all')
+      navigate(wish.wishFolderId)
+      setEditWish(wish)
+    }
+    onOpened?.()
+  }, [isActive, openWishId, snapshot, onOpened, navigate])
+
   const goBack = useCallback(() => navigate(headerFolder?.parentFolderId ?? null), [navigate, headerFolder?.parentFolderId])
 
   const parentFolder = path.length >= 2 ? path[path.length - 2] : null
@@ -193,7 +210,7 @@ export function WishesView({
       <>
         <div className="section-scroll wish-scroll">
           <section className="wish-view" aria-label={t('nav.wishes')}>
-            <p className="ds-t-meta wish-status" role="status">{t('common.loading')}</p>
+            <DsLoading label={t('common.loading')} />
           </section>
         </div>
         {!isDesktopLayout && (
@@ -300,7 +317,20 @@ export function WishesView({
 
   const filterOption = WISH_FILTER_OPTIONS.find(o => o.value === filter)
   const filterLabel = [t(filterOption?.labelKey ?? 'filter.active'), season !== 'all' && t(`wishes.season.${season}`)].filter(Boolean).join(' · ')
-  const filtered = season !== 'all' || filter === 'available' || filter === 'waiting' || filter === 'locked'
+  const filtered = season !== 'all' || !['active', 'all'].includes(filter)
+    || (filter === 'active' && data.wishes.some(wish => wish.wishFolderId === activeFolderId && wish.purchasedAt))
+  const showAll = () => {
+    setSeason('all')
+    setFilter('all')
+  }
+  const emptyWishes = (
+    <DsEmptyState
+      icon="wishes"
+      message={filter === 'received' && season === 'all' ? t('wishes.emptyReceived') : filtered ? t('wishes.emptyFiltered') : t('wishes.empty')}
+      actionLabel={filtered ? t('filters.showAll') : t('wishes.createAction')}
+      onAction={filtered ? showAll : () => setCreateOpen(true)}
+    />
+  )
 
   const settingsButton = (title: string, onClick: () => void) => (
     <DsIconButton
@@ -493,12 +523,7 @@ export function WishesView({
                 {folderWishes.length > 0 ? (
                   renderWishGroups(folderWishes, currentFolderColor)
                 ) : (filter === 'received' || childFolders.length === 0) && (
-                  <DsEmptyState
-                    icon="wishes"
-                    message={filtered ? t('wishes.emptyFiltered') : filter === 'received' ? t('wishes.emptyReceived') : t('wishes.empty')}
-                    actionLabel={filter === 'received' ? undefined : t('wishes.createAction')}
-                    onAction={filter === 'received' ? undefined : () => setCreateOpen(true)}
-                  />
+                  emptyWishes
                 )}
               </>
             )}
@@ -512,19 +537,12 @@ export function WishesView({
                   receivedAllWishes.length > 0 ? (
                     renderWishGroups(receivedAllWishes)
                   ) : (
-                    <DsEmptyState icon="wishes" message={t('wishes.emptyReceived')} />
+                    emptyWishes
                   )
                 ) : (
                   <>
                     {rootStandaloneWishes.length > 0 && renderWishGroups(rootStandaloneWishes, STANDALONE_WISH_ACCENT)}
-                    {childFolders.length === 0 && rootStandaloneWishes.length === 0 && (
-                      <DsEmptyState
-                        icon="wishes"
-                        message={t('wishes.empty')}
-                        actionLabel={t('wishes.createAction')}
-                        onAction={() => setCreateOpen(true)}
-                      />
-                    )}
+                    {(childFolders.length === 0 || (filtered && !receivedAllWishes.length)) && rootStandaloneWishes.length === 0 && emptyWishes}
                   </>
                 )}
               </>

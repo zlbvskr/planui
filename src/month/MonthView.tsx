@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Temporal } from '../calendar'
+import { Temporal, fullDateLabel } from '../calendar'
 import type { PlannerDatabase } from '../data/database'
 import type { ShiftTemplate } from '../domain/types'
 import { usePlannerCommands } from '../data/queries'
@@ -9,7 +9,7 @@ import { readMissionCalendar, readMonth, readShiftTemplates, readUpcoming } from
 import { attempt } from '../data/errors'
 import { inspectShiftBatch, previewMonthData } from '../time/shifts'
 import type { AmbiguousShiftDate, PaintTool } from '../time/shifts'
-import { DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
+import { DsBottomSheet, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, DsPrimaryButton, useIsDesktopLayout } from '../ds/components'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { BottomDockPortal } from '../ui/BottomDockContext'
 import { MonthPaintController } from './paint'
@@ -52,6 +52,7 @@ export function MonthView({
   selected,
   today,
   chooseDate,
+  onOpenEvent,
   upcomingExpanded,
   onUpcomingExpandedChange,
   onNewEvent,
@@ -74,6 +75,7 @@ export function MonthView({
   selected: Temporal.PlainDate
   today: string
   chooseDate: (date: Temporal.PlainDate) => void
+  onOpenEvent: (id: string, date: string) => void
   upcomingExpanded: boolean
   onUpcomingExpandedChange: (expanded: boolean | ((prev: boolean) => boolean)) => void
   onNewEvent: () => void
@@ -120,6 +122,7 @@ export function MonthView({
   const effectiveData = data?.ok ? data : lastDataRef.current
 
   const [visible, setVisible] = useState(50)
+  const [previewDay, setPreviewDay] = useState<Temporal.PlainDate | null>(null)
   const [previewDates, setPreviewDates] = useState<string[]>([])
   const [paintPhase, setPaintPhase] = useState<PaintPhase>('idle')
   const [paintError, setPaintError] = useState('')
@@ -439,6 +442,9 @@ export function MonthView({
   }
 
   const upcomingCount = upcoming?.ok ? upcoming.value.length : 0
+  const previewIso = previewDay?.toString() ?? ''
+  const previewEntries = entriesByDate.get(previewIso) ?? []
+  const previewMarkers = missionCalendar?.ok ? missionCalendar.value.get(previewIso) ?? [] : []
 
   const showUpcomingBody =
     upcomingExpanded || (liveDrawerHeight !== null && liveDrawerHeight > UPCOMING_COLLAPSED_H + 2)
@@ -520,6 +526,7 @@ export function MonthView({
         entriesByDate={entriesByDate}
         visualsByDate={visualsByDate}
         missionMarkers={missionCalendar?.ok ? missionCalendar.value : undefined}
+        onPreviewDay={isDesktopLayout ? undefined : setPreviewDay}
         chooseDate={chooseDate}
         onCommitSingleDate={iso => {
           void commitDates([iso]).catch((err: unknown) =>
@@ -527,6 +534,53 @@ export function MonthView({
           )
         }}
       />
+
+      {previewDay && (
+        <DsBottomSheet
+          open
+          title={fullDateLabel(previewDay, locale)}
+          onClose={() => setPreviewDay(null)}
+          footer={
+            <DsPrimaryButton onClick={() => {
+              setPreviewDay(null)
+              chooseDate(previewDay)
+            }}>
+              {t('month.openDay')}
+            </DsPrimaryButton>
+          }
+        >
+          <ul className="month-day-preview">
+            {previewEntries.map(entry => (
+              <li key={entry.key}>
+                {entry.kind === 'shift' ? (
+                  <div className="month-preview-row">
+                    <span className="data-dot" style={{ background: entry.color }} />
+                    <span className="ds-t-meta ds-num">{entry.hoursLabel}</span>
+                    <span>{entry.title}</span>
+                  </div>
+                ) : (
+                  <button type="button" className="month-preview-row" onClick={() => {
+                    setPreviewDay(null)
+                    onOpenEvent(entry.id, previewIso)
+                  }}>
+                    <span className="data-dot" style={{ background: entry.color }} />
+                    <span className="ds-t-meta ds-num">{entry.startTimeLabel ?? t('event.allDay')}</span>
+                    <span>{entry.title}</span>
+                    <DsIcon name="chevronRight" size={14} />
+                  </button>
+                )}
+              </li>
+            ))}
+            {previewMarkers.map(marker => (
+              <li key={`${marker.kind}:${marker.id}`} className="month-preview-row">
+                <DsIcon name="clock" size={14} />
+                <span>{t(marker.kind === 'unlock' ? 'month.missionUnlock' : 'month.missionFollowUp', { title: marker.title }, locale)}</span>
+              </li>
+            ))}
+            {!previewEntries.length && !previewMarkers.length && <li className="ds-t-meta">{t('month.noEvents')}</li>}
+          </ul>
+        </DsBottomSheet>
+      )}
 
       {!isDesktopLayout && (
         <UpcomingDrawerPanel

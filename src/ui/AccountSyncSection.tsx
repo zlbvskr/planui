@@ -7,6 +7,7 @@ import { DsButton, DsIcon } from '../ds/components'
 import { formatInstantDateTime, formatNumber, t, useLocale } from '../i18n'
 import { usePreferences } from '../settings/preferences'
 import {
+  getFirstSignInCoordinator,
   getSyncEngine,
   useFirstSignInState,
   useSyncStatus,
@@ -92,8 +93,9 @@ export function AccountSyncSection({
     setActionBusy('syncNow')
     setLocalError(null)
     setNoticeKey(null)
-    const engine = getSyncEngine()
-    const res = await attempt(() => engine.flushPush())
+    const res = await attempt(() => firstSignIn.phase === 'error' && user
+      ? getFirstSignInCoordinator().onAuthUserChanged(user)
+      : getSyncEngine().flushPush())
     if (!res.ok) {
       setLocalError(res.error.message)
     }

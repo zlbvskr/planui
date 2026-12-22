@@ -248,14 +248,11 @@ export function TimelineDaySection({
               left: `${(item.lane / item.lanes) * 100}%`,
               width: `${100 / item.lanes}%`,
             }
-            const showContext = !compact && item.height >= 76 && Boolean(item.context)
-            const titleLines = item.height >= 88 ? 2 : 1
-            const labelTopPct =
-              item.height < 44 && item.hitHeight > 0
-                ? `${((item.top - item.hitTop) / item.hitHeight) * 100}%`
-                : undefined
-            const labelHeightPct =
-              item.hitHeight > 0 ? `${(item.height / item.hitHeight) * 100}%` : '100%'
+            const showContext = !compact && item.height >= 80 && Boolean(item.context)
+            const titleLines = item.height >= (compact ? 40 : 60) ? 2 : 1
+            // Keep very short entries legible inside their allocated hit area, even at 23:59.
+            const paintHeight = Math.max(20, item.height)
+            const paintTop = Math.min(item.top, item.hitTop + item.hitHeight - paintHeight)
 
             return (
               <div
@@ -276,7 +273,7 @@ export function TimelineDaySection({
                   data-has-folder={folderColor ? 'true' : undefined}
                   data-record-id={item.id}
                   aria-hidden="true"
-                  style={{ top: pct(item.top), height: pct(item.height) }}
+                  style={{ top: pct(paintTop), height: pct(paintHeight) }}
                 />
 
                 {isTask && hasCompleteTask && (
@@ -300,6 +297,7 @@ export function TimelineDaySection({
                   className={`timed-hit ${isTask ? 'timed-hit-task' : 'timed-hit-event'}`}
                   data-id={item.id}
                   data-compact={compact ? 'true' : undefined}
+                  title={`${item.title} · ${timeRange}`}
                   style={{ top: pct(item.hitTop), height: pct(item.hitHeight) }}
                   aria-label={`${item.title}, ${formatTime(item.startInstant, zone, timeFormat)}`}
                   onPointerDown={
@@ -359,10 +357,11 @@ export function TimelineDaySection({
                 >
                   <span
                     className={`timed-label ${compact ? 'timed-label-inline' : ''} ${item.height < 22 ? 'timed-label-tiny' : ''}`}
+                    data-lines={titleLines}
                     style={
                       {
-                        ...(labelTopPct ? { top: labelTopPct } : {}),
-                        height: labelHeightPct,
+                        top: `${((paintTop - item.hitTop) / item.hitHeight) * 100}%`,
+                        height: `${(paintHeight / item.hitHeight) * 100}%`,
                         '--title-lines': String(titleLines),
                       } as CSSProperties
                     }

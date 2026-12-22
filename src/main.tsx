@@ -4,8 +4,7 @@ import '@fontsource-variable/onest'
 import '@fontsource-variable/literata'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthProvider'
-import { initAppServiceWorker } from './pwa/sw'
-import { installNativeZoomGuards } from './pwa/native-shell'
+import { installNativeInputGuards } from './pwa/native-shell'
 import { installPressFeedback } from './ds/press'
 import { syncDocumentLocale } from './i18n'
 import './styles.css'
@@ -13,8 +12,7 @@ import './ds/ds.css'
 import './ds/bento.css'
 
 syncDocumentLocale()
-initAppServiceWorker()
-installNativeZoomGuards()
+installNativeInputGuards()
 installPressFeedback()
 
 async function boot() {

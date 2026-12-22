@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Temporal, weekDates } from './calendar'
-import { DsChip, DsIcon, DsInspectorSlot, useIsDesktopLayout } from './ds/components'
+import { DsChip, DsIcon, DsInspectorSlot, useInspectorTask, useIsDesktopLayout } from './ds/components'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { database } from './data/client'
 import { readTaskBoard } from './data/task-board'
@@ -95,10 +95,11 @@ export function DayView({
   const [shiftTool, setShiftTool] = useState<PaintTool | null>(null)
   const [templateEditor, setTemplateEditor] = useState<{ id?: string } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const [taskId, setTaskId] = useState<string | null>(null)
+  const [taskId, setTaskId, taskGuard, closeTask] = useInspectorTask()
   const [planning, setPlanning] = useState<{ taskId?: string; instant: string; placementId?: string } | null>(null)
   const [eventEditor, setEventEditor] = useState<{ id?: string; date: string } | null>(null)
   const [readyCollapseRequest, setReadyCollapseRequest] = useState(0)
+  const [compactDay, setCompactDay] = useState(false)
   const [dayOverlayEl, setDayOverlayEl] = useState<HTMLElement | null>(null)
   const [actionError, setActionError] = useState('')
   const prevOpenTaskSerialRef = useRef(0)
@@ -175,22 +176,23 @@ export function DayView({
     setShiftsOverlayOpen(false)
   }, [isActive, mode])
 
-  const go = (instant: string, atDayStart = false, positionMode?: 'top' | 'upper-third', smooth?: boolean) => {
+  const go = (instant: string, positionMode?: JumpRequest['positionMode'], smooth?: boolean) => {
     clearMonthExitTimer()
     setMonthExiting(false)
+    setCompactDay(false)
     const shouldSmooth = smooth ?? mode === 'day'
     const targetIso = localDate(instant, timeZone)
     manualDateSelectionRef.current = targetIso !== currentIso
     setSelected(Temporal.PlainDate.from(targetIso))
-    setJump(old => ({ instant, serial: old.serial + 1, atDayStart, positionMode, smooth: shouldSmooth }))
+    setJump(old => ({ instant, serial: old.serial + 1, positionMode, smooth: shouldSmooth }))
     if (mode !== 'day') onModeChange?.('day')
     setUpcomingExpanded(false)
     setShiftTool(null)
     setShiftsOverlayOpen(false)
   }
-  const chooseDate = (date: Temporal.PlainDate) => go(midnight(date.toString(), timeZone), true)
+  const chooseDate = (date: Temporal.PlainDate) => go(midnight(date.toString(), timeZone), 'agenda')
   const chooseDateFromMonth = (date: Temporal.PlainDate) => {
-    const openTarget = () => go(midnight(date.toString(), timeZone), true, undefined, false)
+    const openTarget = () => go(midnight(date.toString(), timeZone), 'agenda', false)
     if (prefersReducedMotion()) {
       openTarget()
       return
@@ -312,7 +314,7 @@ export function DayView({
       setMonth(nowDate.with({ day: 1 }))
       if (!initialDate) saveNavPatch({ dayAnchor: null })
       manualDateSelectionRef.current = false
-      go(nowInstant, false, 'upper-third')
+      go(nowInstant, 'upper-third')
     }
   }, [todayRequest, timeZone, initialDate])
 
@@ -389,9 +391,16 @@ export function DayView({
             </>
           ) : (
             <>
-              <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
-              <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
+              <RoutinesPanel
+                db={db}
+                date={selected.toString()}
+                weekStart={preferences?.weekStart ?? weekStart}
+                compact={compactDay}
+                onExpand={() => setCompactDay(false)}
+              />
+              {!compactDay && <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />}
               <ContinuousTimeline
+                onCompactChange={setCompactDay}
                 taskDrag={taskDrag}
                 db={db}
                 zone={timeZone}
@@ -423,6 +432,7 @@ export function DayView({
             selected={selected}
             today={current.toString()}
             chooseDate={chooseDateFromMonth}
+            onOpenEvent={(id, date) => setEventEditor({ id, date })}
             animateState={monthExiting ? 'exit' : 'enter'}
             upcomingExpanded={upcomingExpanded}
             onUpcomingExpandedChange={setUpcomingExpanded}
@@ -503,11 +513,12 @@ export function DayView({
           {taskId ? (
             <TaskDetails
               inline
+              guardRef={taskGuard}
               key={taskId}
               db={db}
               id={taskId}
               zone={timeZone}
-              close={() => setTaskId(null)}
+              close={closeTask}
               schedule={schedule}
               openMissionRef={ref => {
                 if (ref.kind !== 'tasks') return false
@@ -535,6 +546,7 @@ export function DayView({
                 collapseRequest={readyCollapseRequest}
                 add={() => setAddOpen(true)}
                 openTask={setTaskId}
+                schedule={schedule}
                 complete={id => { void complete(id) }}
                 clearWaiting={id => { void clearWaiting(id) }}
                 remove={id => { void removeTask(id) }}
@@ -547,7 +559,7 @@ export function DayView({
 
       {mode === 'day' && !isDesktopLayout && (
         <BottomDockPortal active={isActive}>
-          <div className="day-dock">
+          <div className="day-dock" data-compact={compactDay || undefined}>
             <ReadyPanel
               taskDrag={taskDrag}
               overlayTarget={dayOverlayEl}
@@ -560,6 +572,7 @@ export function DayView({
               collapseRequest={readyCollapseRequest}
               add={() => setAddOpen(true)}
               openTask={setTaskId}
+              schedule={schedule}
               complete={id => { void complete(id) }}
               clearWaiting={id => { void clearWaiting(id) }}
               remove={id => { void removeTask(id) }}

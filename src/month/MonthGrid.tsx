@@ -36,6 +36,7 @@ export function MonthGrid({
   entriesByDate,
   visualsByDate,
   missionMarkers,
+  onPreviewDay,
   chooseDate,
   onCommitSingleDate,
 }: {
@@ -56,6 +57,7 @@ export function MonthGrid({
   entriesByDate: ReadonlyMap<string, MonthDayEntry[]>
   visualsByDate: ReadonlyMap<string, MonthCellVisuals>
   missionMarkers?: ReadonlyMap<string, readonly MissionCalendarMarker[]>
+  onPreviewDay?: (date: Temporal.PlainDate) => void
   chooseDate: (date: Temporal.PlainDate) => void
   onCommitSingleDate: (iso: string) => void
 }) {
@@ -118,6 +120,7 @@ export function MonthGrid({
               const markers = missionMarkers?.get(iso) ?? []
               const markerLabels = markers.map(marker => t(marker.kind === 'unlock' ? 'month.missionUnlock' : 'month.missionFollowUp', { title: marker.title }, locale))
               const eventAriaLabels = dayEvents.map(ev => (ev.startTimeLabel ? `${ev.startTimeLabel} ${ev.title}` : ev.title))
+              const preview = dayEvents.length || markers.length ? onPreviewDay : undefined
 
               return (
                 <button
@@ -151,11 +154,18 @@ export function MonthGrid({
                     ...markerLabels,
                   ].filter(Boolean).join(' · ')}
                   aria-current={isToday ? 'date' : undefined}
+                  aria-haspopup={preview && !shiftsOpen ? 'dialog' : undefined}
                   onClick={e => {
                     if (shiftsOpen && tool) {
                       if (e.detail === 0) {
                         onCommitSingleDate(iso)
                       }
+                      return
+                    }
+                    if (preview) {
+                      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current)
+                      setPulsingDate(null)
+                      preview(date)
                       return
                     }
                     if (prefersReducedMotion()) {
@@ -231,7 +241,15 @@ export function MonthGrid({
                     </span>
                   )}
 
-                  {visibleEvents.length > 0 && (
+                  {onPreviewDay && dayEvents.length > 0 && (
+                    <span className="month-event-markers" aria-hidden="true">
+                      {dayEvents.slice(0, 3).map(ev => (
+                        <span key={ev.key} className="data-dot" style={{ background: ev.color }} />
+                      ))}
+                      {dayEvents.length > 3 && <span>+{dayEvents.length - 3}</span>}
+                    </span>
+                  )}
+                  {!onPreviewDay && visibleEvents.length > 0 && (
                     <span className="month-event-stack" aria-hidden="true">
                       {visibleEvents.map((ev, evIdx) => {
                         const inlineOverflow =

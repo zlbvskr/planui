@@ -33,7 +33,7 @@ import { validateDataset } from '../domain/integrity'
 import { getDefaultLifeAreas } from '../domain/life-areas'
 import { schemas, tableNames } from '../domain/schemas'
 import type { AppSettings, Dataset, Entities, TableName } from '../domain/types'
-import { setLocale } from '../i18n'
+import { setLocale, t } from '../i18n'
 import { getThemePreference, setPreferences } from '../settings/preferences'
 import { applyRemoteChanges } from './apply-remote'
 import { getSyncEngine, type SyncEngine } from './engine'
@@ -43,6 +43,7 @@ import { refreshSyncCounts, setSyncStatusPatch } from './status'
 import {
   clampClientModifiedAt,
   compareSyncRecency,
+  deepEqualSyncValue,
   type PullDocEvent,
 } from './types'
 
@@ -132,9 +133,11 @@ export function isLocalDatasetDefaultOrEmpty(dataset: Dataset): boolean {
     if (dataset[table].length > 0) return false
   }
   if (dataset.settings.length > 1) return false
+  const settings = dataset.settings[0]
+  if (settings && settings.createdAt !== settings.updatedAt) return false
 
   const defaultNames = getDefaultSphereNameSet()
-  if (dataset.spheres.length > defaultNames.size) return false
+  if (dataset.spheres.length && dataset.spheres.length !== getDefaultLifeAreas('uk').length) return false
   for (const sphere of dataset.spheres) {
     if (sphere.archivedAt !== null) return false
     if (sphere.measure !== null) return false
@@ -143,6 +146,28 @@ export function isLocalDatasetDefaultOrEmpty(dataset: Dataset): boolean {
     if (!defaultNames.has(sphere.name)) return false
   }
   return true
+}
+
+class SignInDataChanged extends Error {
+  constructor() {
+    super(t('sync.dataChanged'))
+  }
+}
+
+// Compare the actual rows from one IndexedDB snapshot. Assistant-only edits
+// don't advance the planner's write counter.
+async function inspectLocalData(db: PlannerDatabase, dataset: Dataset) {
+  const assistant = await Promise.all(db.assistantTables.map(table => table.toArray()))
+  const assistantCount = assistant.reduce((total, rows) => total + rows.length, 0)
+  return {
+    empty: assistantCount === 0 && isLocalDatasetDefaultOrEmpty(dataset),
+    totalRecords: countDatasetRecords(dataset) + assistantCount,
+    revision: JSON.stringify([dataset, assistant]),
+  }
+}
+
+function readLocalSnapshot(db: PlannerDatabase) {
+  return db.transaction('r', db.tables, async () => inspectLocalData(db, await readDataset(db)))
 }
 
 function comparePullEvents(a: PullDocEvent, b: PullDocEvent): number {
@@ -217,7 +242,7 @@ export async function replaceDeviceWithCloudData(
   db: PlannerDatabase,
   cloudDocs: readonly PullDocEvent[],
   uid: string,
-  options?: { nowMs?: number },
+  options?: { nowMs?: number; expectedRevision?: string; stillActive?: () => boolean },
 ): Promise<{ appliedCount: number; quarantinedCount: number }> {
   const nowMs = options?.nowMs ?? Date.now()
   let appliedCount = 0
@@ -323,6 +348,13 @@ export async function replaceDeviceWithCloudData(
 
     await db.transaction('rw', db.tables, async () => {
       const currentDataset = await readDataset(db)
+      if (options?.expectedRevision !== undefined) {
+        const current = await inspectLocalData(db, currentDataset)
+        const onboarded = await getSyncMetaForDb(db, 'onboardedUserId')
+        if (current.revision !== options.expectedRevision || onboarded || options.stillActive?.() === false) {
+          throw new SignInDataChanged()
+        }
+      }
       const localSettings = currentDataset.settings[0]
       const localTheme = localSettings?.theme ?? getThemePreference()
 
@@ -476,6 +508,7 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
   let state: FirstSignInState = { ...INITIAL_STATE }
   let authToken = 0
   let pendingCloudDocs: PullDocEvent[] | null = null
+  let pendingRevision: string | undefined
   const listeners = new Set<() => void>()
 
   const getEngine = () => deps.engine ?? getSyncEngine()
@@ -485,10 +518,59 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
     (() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
 
   function setState(next: FirstSignInState): void {
+    if (next.phase !== 'choice-required' && next.phase !== 'applying') {
+      pendingRevision = undefined
+      pendingCloudDocs = null
+    }
     state = next
     for (const listener of [...listeners]) {
       listener()
     }
+  }
+
+  async function showChoice(uid: string, email: string | null, docs: PullDocEvent[], token: number, changed = false) {
+    const db = getEngine().getDatabase()
+    const current = await readLocalSnapshot(db)
+    const onboarded = await getSyncMetaForDb(db, 'onboardedUserId')
+    if (token !== authToken) return
+    if (onboarded === uid) {
+      setState({ ...INITIAL_STATE, uid, email })
+      getEngine().start(uid)
+      return
+    }
+    pendingRevision = current.revision
+    pendingCloudDocs = docs
+    setState({
+      phase: 'choice-required',
+      uid,
+      email,
+      error: changed ? t('sync.dataChanged') : null,
+      localSummary: { totalRecords: current.totalRecords },
+      cloudSummary: { totalRecords: countActiveCloudDocs(docs) },
+    })
+  }
+
+  // A separate lock spans the remote checks and the local transaction. The
+  // planner's normal write lock remains available for edits while we wait.
+  async function withFirstSignInLock(uid: string, token: number, operation: () => Promise<void>) {
+    const engine = getEngine()
+    const db = engine.getDatabase()
+    await withDbWriteLock(`first-signin:${db.name}`, async () => {
+      if (token !== authToken) return
+      const owner = await getSyncMetaForDb(db, 'userId')
+      const onboarded = await getSyncMetaForDb(db, 'onboardedUserId')
+      if (token !== authToken) return
+      if ((owner && owner !== uid) || (onboarded && onboarded !== uid)) {
+        throw new Error(t('error.conflict'))
+      }
+      // Another tab may already have applied its decision.
+      if (onboarded === uid) {
+        setState({ ...INITIAL_STATE, uid, email: state.email })
+        engine.start(uid)
+        return
+      }
+      await operation()
+    })
   }
 
   return {
@@ -505,7 +587,6 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
 
     reset() {
       authToken += 1
-      pendingCloudDocs = null
       setState({ ...INITIAL_STATE })
     },
 
@@ -515,6 +596,7 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
       const db = engine.getDatabase()
       const adapter = engine.getAdapter()
       pendingCloudDocs = null
+      pendingRevision = undefined
 
       if (!user?.uid) {
         engine.stop()
@@ -533,22 +615,6 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
       await db.open()
       if (token !== authToken) return
 
-      const onboardedUid = await getSyncMetaForDb(db, 'onboardedUserId')
-      if (token !== authToken) return
-
-      if (onboardedUid === uid) {
-        setState({
-          phase: 'idle',
-          uid,
-          email,
-          error: null,
-          localSummary: null,
-          cloudSummary: null,
-        })
-        engine.start(uid)
-        return
-      }
-
       engine.stop()
       setState({
         phase: 'checking',
@@ -560,61 +626,65 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
       })
 
       try {
-        const localDataset = await readDataset(db)
-        if (token !== authToken) return
-
-        const cloudHasData = await adapter.hasCloudData(uid)
-        if (token !== authToken) return
-
-        if (!cloudHasData) {
-          // (a) Cloud empty -> upload everything local
-          await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
-            resetBaseVersion: true,
-          })
-          await setSyncMetaForDb(db, 'userId', uid)
-          await setSyncMetaForDb(db, 'onboardedUserId', uid)
+        await withFirstSignInLock(uid, token, async () => {
+          const local = await readLocalSnapshot(db)
           if (token !== authToken) return
-          setState({
-            phase: 'idle',
-            uid,
-            email,
-            error: null,
-            localSummary: null,
-            cloudSummary: null,
-          })
-          engine.start(uid)
-          return
-        }
 
-        const cloudDocs = await adapter.fetchAllCloudDocs(uid)
-        if (token !== authToken) return
-
-        if (isLocalDatasetDefaultOrEmpty(localDataset)) {
-          // (b) Local has only default/empty data -> download cloud
-          await replaceDeviceWithCloudData(db, cloudDocs, uid, { nowMs: nowMs() })
-          deps.onDataReplaced?.()
+          const cloudHasData = await adapter.hasCloudData(uid)
           if (token !== authToken) return
-          setState({
-            phase: 'idle',
-            uid,
-            email,
-            error: null,
-            localSummary: null,
-            cloudSummary: null,
-          })
-          engine.start(uid)
-          return
-        }
 
-        // (c) Both have data -> prompt user with 3 choices
-        pendingCloudDocs = cloudDocs
-        setState({
-          phase: 'choice-required',
-          uid,
-          email,
-          error: null,
-          localSummary: { totalRecords: countDatasetRecords(localDataset) },
-          cloudSummary: { totalRecords: countActiveCloudDocs(cloudDocs) },
+          if (!cloudHasData) {
+            // (a) Cloud empty -> upload everything local
+            await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
+              resetBaseVersion: true,
+            })
+            await setSyncMetaForDb(db, 'userId', uid)
+            await setSyncMetaForDb(db, 'onboardedUserId', uid)
+            if (token !== authToken) return
+            setState({
+              phase: 'idle',
+              uid,
+              email,
+              error: null,
+              localSummary: null,
+              cloudSummary: null,
+            })
+            engine.start(uid)
+            return
+          }
+
+          const cloudDocs = await adapter.fetchAllCloudDocs(uid)
+          if (token !== authToken) return
+
+          if (local.empty) {
+            // (b) Local has only default/empty data -> download cloud
+            try {
+              await replaceDeviceWithCloudData(db, cloudDocs, uid, {
+                nowMs: nowMs(),
+                expectedRevision: local.revision,
+                stillActive: () => token === authToken,
+              })
+            } catch (error) {
+              if (!(error instanceof SignInDataChanged)) throw error
+              await showChoice(uid, email, cloudDocs, token, true)
+              return
+            }
+            deps.onDataReplaced?.()
+            if (token !== authToken) return
+            setState({
+              phase: 'idle',
+              uid,
+              email,
+              error: null,
+              localSummary: null,
+              cloudSummary: null,
+            })
+            engine.start(uid)
+            return
+          }
+
+          // (c) Both have data -> prompt user with 3 choices
+          await showChoice(uid, email, cloudDocs, token)
         })
       } catch (error) {
         if (token !== authToken) return
@@ -637,7 +707,9 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
 
     async resolveChoice(choice: FirstSignInChoice): Promise<void> {
       const uid = state.uid
-      if (!uid) return
+      if (!uid || state.phase !== 'choice-required' || !pendingCloudDocs || !pendingRevision) return
+      const cloudDocs = pendingCloudDocs
+      const revision = pendingRevision
       const token = authToken
       const engine = getEngine()
       const db = engine.getDatabase()
@@ -650,62 +722,80 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
       })
 
       try {
-        if (choice === 'merge') {
-          const cloudDocs = pendingCloudDocs ?? (await adapter.fetchAllCloudDocs(uid))
-          if (token !== authToken) return
-          const deviceId = await getOrCreateSyncDeviceIdForDb(db)
-          await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
-            resetBaseVersion: true,
-          })
-          await applyRemoteChanges(db, cloudDocs, {
-            localDeviceId: deviceId,
-            nowMs: nowMs(),
-          })
-          await setSyncMetaForDb(db, 'userId', uid)
-          await setSyncMetaForDb(db, 'onboardedUserId', uid)
-          deps.onDataReplaced?.()
-          pendingCloudDocs = null
-          setState({ ...INITIAL_STATE, uid, email: state.email })
-          engine.start(uid)
-          await engine.flushPush()
-          return
-        }
-
-        if (choice === 'replace-device') {
-          const cloudDocs = pendingCloudDocs ?? (await adapter.fetchAllCloudDocs(uid))
-          if (token !== authToken) return
-          await replaceDeviceWithCloudData(db, cloudDocs, uid, { nowMs: nowMs() })
-          deps.onDataReplaced?.()
-          pendingCloudDocs = null
-          setState({ ...INITIAL_STATE, uid, email: state.email })
-          engine.start(uid)
-          return
-        }
-
-        // 'replace-cloud'
-        await adapter.deleteAllUserCloudData(uid)
-        if (token !== authToken) return
-        await db.transaction('rw', [db.syncMeta, db.syncConflicts], async () => {
-          for (const table of SYNC_TABLE_NAMES) {
-            await db.syncMeta.put({ key: `lastPulledAt:${table}`, value: null })
+        await withFirstSignInLock(uid, token, async () => {
+          if (choice === 'replace-cloud') {
+            const latest = await adapter.fetchAllCloudDocs(uid)
+            if (token !== authToken) return
+            if (!deepEqualSyncValue(cloudDocs, latest)) {
+              await showChoice(uid, state.email, latest, token, true)
+              return
+            }
           }
-          await db.syncMeta.put({ key: 'lastSyncedAt', value: null })
-          await db.syncMeta.put({ key: 'userId', value: uid })
-          await db.syncMeta.put({ key: 'onboardedUserId', value: uid })
-          await db.syncConflicts.clear()
+          const current = await readLocalSnapshot(db)
+          const onboarded = await getSyncMetaForDb(db, 'onboardedUserId')
+          if (token !== authToken) return
+          if (onboarded || current.revision !== revision) throw new SignInDataChanged()
+          if (choice === 'merge') {
+            const deviceId = await getOrCreateSyncDeviceIdForDb(db)
+            await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
+              resetBaseVersion: true,
+            })
+            const result = await applyRemoteChanges(db, cloudDocs, {
+              localDeviceId: deviceId,
+              nowMs: nowMs(),
+              isDefaultPlanner: isLocalDatasetDefaultOrEmpty,
+            })
+            if (token !== authToken) return
+            if (result.rolledBack) throw new Error(result.error ?? t('error.conflict'))
+            await setSyncMetaForDb(db, 'userId', uid)
+            await setSyncMetaForDb(db, 'onboardedUserId', uid)
+            deps.onDataReplaced?.()
+            setState({ ...INITIAL_STATE, uid, email: state.email })
+            engine.start(uid)
+            return
+          }
+
+          if (choice === 'replace-device') {
+            await replaceDeviceWithCloudData(db, cloudDocs, uid, {
+              nowMs: nowMs(),
+              expectedRevision: revision,
+              stillActive: () => token === authToken,
+            })
+            if (token !== authToken) return
+            deps.onDataReplaced?.()
+            setState({ ...INITIAL_STATE, uid, email: state.email })
+            engine.start(uid)
+            return
+          }
+
+          // 'replace-cloud'
+          await adapter.deleteAllUserCloudData(uid)
+          if (token !== authToken) return
+          await db.transaction('rw', db.tables, async () => {
+            await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
+              resetBaseVersion: true,
+              forceNowModifiedAt: true,
+              clearTombstones: true,
+            })
+            for (const table of SYNC_TABLE_NAMES) {
+              await db.syncMeta.put({ key: `lastPulledAt:${table}`, value: null })
+            }
+            await db.syncMeta.put({ key: 'lastSyncedAt', value: null })
+            await db.syncMeta.put({ key: 'userId', value: uid })
+            await db.syncMeta.put({ key: 'onboardedUserId', value: uid })
+            await db.syncConflicts.clear()
+          })
+          await refreshSyncCounts(db)
+          if (token !== authToken) return
+          setState({ ...INITIAL_STATE, uid, email: state.email })
+          engine.start(uid)
         })
-        await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
-          resetBaseVersion: true,
-          forceNowModifiedAt: true,
-          clearTombstones: true,
-        })
-        await refreshSyncCounts(db)
-        pendingCloudDocs = null
-        setState({ ...INITIAL_STATE, uid, email: state.email })
-        engine.start(uid)
-        await engine.flushPush()
       } catch (error) {
         if (token !== authToken) return
+        if (error instanceof SignInDataChanged && pendingCloudDocs) {
+          await showChoice(uid, state.email, pendingCloudDocs, token, true)
+          return
+        }
         const message = error instanceof Error ? error.message : String(error)
         setSyncStatusPatch({
           status: isOnline() ? 'error' : 'offline',

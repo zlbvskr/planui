@@ -1,12 +1,32 @@
 import { useSyncExternalStore } from 'react'
-import { readLocalItem, removeLocalItem, writeLocalItem } from '../data/web-storage'
+import { migrateLocalItem, readLocalItem, removeLocalItem, writeLocalItem } from '../data/web-storage'
 
 export const DEFAULT_ASSISTANT_MODEL = 'gemini-3.5-flash-lite'
 
-const ENABLED_KEY = 'planui:assistant.enabled.v1'
-const API_KEY_KEY = 'planui:assistant.apiKey.v1'
-const MODEL_KEY = 'planui:assistant.model.v1'
-const ACTIVE_THREAD_KEY = 'planui:assistant.activeThreadId.v1'
+const keys = {
+  enabled: 'planui:assistant.enabled.v1',
+  apiKey: 'planui:assistant.apiKey.v1',
+  model: 'planui:assistant.model.v1',
+  activeThread: 'planui:assistant.activeThreadId.v1',
+}
+let profile = 'guest'
+
+function key(field: keyof typeof keys) {
+  return `${keys[field]}:${profile}`
+}
+
+export function selectAssistantProfile(name: string, legacyOwner?: string): void {
+  // Attribute old unscoped preferences to the owner recorded in IndexedDB,
+  // even when the browser first starts up signed into a different account.
+  if (legacyOwner) {
+    for (const legacyKey of Object.values(keys)) {
+      migrateLocalItem(`${legacyKey}:${legacyOwner}`, [legacyKey])
+    }
+  }
+  profile = name
+  current = readSnapshot()
+  emit()
+}
 
 export interface AssistantSettings {
   enabled: boolean
@@ -16,9 +36,9 @@ export interface AssistantSettings {
 
 function readSnapshot(): AssistantSettings {
   return {
-    enabled: readLocalItem(ENABLED_KEY) === '1',
-    apiKey: (readLocalItem(API_KEY_KEY) ?? '').trim(),
-    model: (readLocalItem(MODEL_KEY) ?? '').trim() || DEFAULT_ASSISTANT_MODEL,
+    enabled: readLocalItem(key('enabled')) === '1',
+    apiKey: (readLocalItem(key('apiKey')) ?? '').trim(),
+    model: (readLocalItem(key('model')) ?? '').trim() || DEFAULT_ASSISTANT_MODEL,
   }
 }
 
@@ -35,18 +55,18 @@ export function getAssistantSettings(): AssistantSettings {
 
 export function setAssistantSettings(patch: Partial<AssistantSettings>): void {
   if (patch.enabled !== undefined) {
-    if (patch.enabled) writeLocalItem(ENABLED_KEY, '1')
-    else removeLocalItem(ENABLED_KEY)
+    if (patch.enabled) writeLocalItem(key('enabled'), '1')
+    else removeLocalItem(key('enabled'))
   }
   if (patch.apiKey !== undefined) {
     const trimmed = patch.apiKey.trim()
-    if (trimmed) writeLocalItem(API_KEY_KEY, trimmed)
-    else removeLocalItem(API_KEY_KEY)
+    if (trimmed) writeLocalItem(key('apiKey'), trimmed)
+    else removeLocalItem(key('apiKey'))
   }
   if (patch.model !== undefined) {
     const trimmed = patch.model.trim()
-    if (trimmed && trimmed !== DEFAULT_ASSISTANT_MODEL) writeLocalItem(MODEL_KEY, trimmed)
-    else removeLocalItem(MODEL_KEY)
+    if (trimmed && trimmed !== DEFAULT_ASSISTANT_MODEL) writeLocalItem(key('model'), trimmed)
+    else removeLocalItem(key('model'))
   }
   current = readSnapshot()
   emit()
@@ -72,11 +92,11 @@ export function useAssistantSettings(): AssistantSettings {
 }
 
 export function getLastActiveThreadId(): string | null {
-  const val = readLocalItem(ACTIVE_THREAD_KEY)?.trim()
+  const val = readLocalItem(key('activeThread'))?.trim()
   return val ? val : null
 }
 
 export function setLastActiveThreadId(threadId: string | null): void {
-  if (threadId) writeLocalItem(ACTIVE_THREAD_KEY, threadId)
-  else removeLocalItem(ACTIVE_THREAD_KEY)
+  if (threadId) writeLocalItem(key('activeThread'), threadId)
+  else removeLocalItem(key('activeThread'))
 }

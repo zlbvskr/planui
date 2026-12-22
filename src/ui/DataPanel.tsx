@@ -65,9 +65,11 @@ const LANGUAGE_OPTIONS = [
 ] as const
 
 export function DataPanel({
+  focusAssistant = false,
   onBackupExported,
   onOpenAssistant,
 }: {
+  focusAssistant?: boolean
   onBackupExported?: () => void
   onOpenAssistant?: () => void
 } = {}) {
@@ -309,8 +311,23 @@ export function DataPanel({
         ? t('data.waitingOtherTabClose', undefined, locale)
         : error ?? pwaUpdate.error
 
+  const assistantSettings = (
+    <AssistantSettingsSection activeTimeZone={activeTimeZone} onOpenAssistant={() => onOpenAssistant?.()} />
+  )
+
   return (
     <div className="ds-stack-3">
+      {focusAssistant && assistantSettings}
+      {showUpdateAction ? (
+        <section className="settings-group ds-stack-2">
+          <p className="ds-t-body" role="status">{t('sw.updateReady', undefined, locale)}</p>
+          <DsButton variant="primary" disabled={busy} onClick={() => { void handleAppUpdate() }}>
+            {pwaUpdate.updating ? t('common.updating', undefined, locale) : t('common.updateApp', undefined, locale)}
+          </DsButton>
+        </section>
+      ) : pwaUpdate.offlineReady && (
+        <p className="ds-t-meta" role="status">{t('sw.readyOffline', undefined, locale)}</p>
+      )}
       {/* Group 1: Вигляд / Appearance */}
       <section className="settings-group" aria-label={t('settings.groupAppearance', undefined, locale)}>
         <h3 className="settings-group-title">{t('settings.groupAppearance', undefined, locale)}</h3>
@@ -380,10 +397,7 @@ export function DataPanel({
 
       <AccountSyncSection activeTimeZone={activeTimeZone} />
 
-      <AssistantSettingsSection
-        activeTimeZone={activeTimeZone}
-        onOpenAssistant={() => onOpenAssistant?.()}
-      />
+      {!focusAssistant && assistantSettings}
 
       {/* Group 3: Дані / Data */}
       <section className="settings-group" aria-label={t('settings.groupData', undefined, locale)}>
@@ -427,17 +441,6 @@ export function DataPanel({
                 </DsButton>
               </div>
 
-              {showUpdateAction && (
-                <DsButton
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => { void handleAppUpdate() }}
-                >
-                  {pwaUpdate.updating
-                    ? t('common.updating', undefined, locale)
-                    : t('common.updateApp', undefined, locale)}
-                </DsButton>
-              )}
               <div className="ds-stack-1">
                 <p className="ds-t-tertiary ds-num">
                   {backupStatus.daysSinceLastBackup === null

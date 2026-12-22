@@ -26,7 +26,8 @@ test('buildMonthDayEntries orders shifts, then all-day events, then timed events
     ],
     timed: [
       {
-        id: 'ev-timed',
+        id: 'ev-timed:2026-12-15',
+        eventId: 'ev-timed',
         kind: 'event',
         title: 'Корекція',
         color: '#3B82F6',
@@ -61,6 +62,7 @@ test('buildMonthDayEntries orders shifts, then all-day events, then timed events
   assert.equal(events[0]?.title, 'День народження')
   assert.equal(events[0]?.startTimeLabel, undefined)
   assert.equal(events[1]?.title, 'Корекція')
+  assert.equal(events[1]?.id, 'ev-timed')
   assert.equal(events[1]?.startTimeLabel, '12:00')
 })
 

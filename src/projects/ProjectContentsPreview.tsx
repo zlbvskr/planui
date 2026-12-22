@@ -59,12 +59,22 @@ export function FolderContentsPreview({
 }) {
   const locale = useLocale()
   if (!projects.length) return <p className="ds-t-meta">{t('projects.noPreviewProjects', undefined, locale)}</p>
+  const counts = new Map<string, { total: number; done: number }>()
+  for (const task of data.tasks) {
+    if (!task.projectId) continue
+    const count = counts.get(task.projectId) ?? { total: 0, done: 0 }
+    count.total++
+    if (task.completedAt) count.done++
+    counts.set(task.projectId, count)
+  }
   let seenNonQueued = false
   let markedQueuedDivider = false
   return (
     <div className="inline-preview-groups">
       {projects.map(project => {
-        const isQueuedSecondary = dimQueued && getProjectLifecycle(project) === 'queued'
+        const queued = getProjectLifecycle(project) === 'queued'
+        const isQueuedSecondary = dimQueued && queued
+        const count = counts.get(project.id)
         if (!isQueuedSecondary) seenNonQueued = true
         const showQueuedDivider = isQueuedSecondary && seenNonQueued && !markedQueuedDivider
         if (showQueuedDivider) markedQueuedDivider = true
@@ -75,8 +85,18 @@ export function FolderContentsPreview({
             data-queued-divider={showQueuedDivider ? 'true' : undefined}
             key={project.id}
           >
-            <summary className={project.status === 'completed' ? 'ds-row-title-done' : undefined}>
-              {project.title}
+            <summary>
+              <DsIcon name="chevronRight" size={14} />
+              <span className={project.status === 'completed' ? 'ds-row-title-done' : undefined}>
+                {project.title}
+                {queued && <span className="proj-queued-badge">{t('mission.lifecycle.queued', undefined, locale)}</span>}
+              </span>
+              {count && (
+                <span className="proj-preview-progress ds-num" aria-label={t('projects.taskProgress', count, locale)}>
+                  {count.done}/{count.total}
+                  <span><i style={{ width: `${100 * count.done / count.total}%` }} /></span>
+                </span>
+              )}
             </summary>
             <div className="inline-preview-project-body">
               <ProjectContentsPreview data={data} project={project} />

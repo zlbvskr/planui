@@ -748,7 +748,7 @@ export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         remove: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
-          description: 'Existing memory notes that are outdated and should be removed.',
+          description: 'Copy the full text of each outdated note exactly as supplied. Do not use fragments or paraphrases.',
         },
       },
     },

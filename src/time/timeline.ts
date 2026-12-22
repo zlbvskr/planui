@@ -109,6 +109,10 @@ export function anchorY(days: readonly DayLayout[], anchor: ScrollAnchor) {
   return day.top + (anchor.inHeader ? Math.min(anchor.offset, day.headerHeight) : day.headerHeight + anchor.offset)
 }
 
+// Use one whole-pixel offset in both directions so scroll rounding at midnight
+// cannot move the active date back a day.
+export const timelineFocalOffset = (height: number) => Math.round(Math.max(0, height) / 3)
+
 /**
  * Resolves which calendar day is active for the current scroll position by sampling
  * at the upper-third focal line (where "now" is placed on open/Today).
@@ -120,9 +124,22 @@ export function resolveActiveDateForScroll(
   viewportHeight: number,
 ): string {
   const totalHeight = (days.at(-1)?.top ?? 0) + (days.at(-1)?.height ?? 0)
-  const focalOffset = Math.min(Math.max(0, viewportHeight) / 3, 240)
+  const focalOffset = timelineFocalOffset(viewportHeight)
   const sampleY = Math.max(0, Math.min(Math.max(0, totalHeight - 1), scrollTop + focalOffset))
   return locateY(days, sampleY).date
+}
+
+/** Start with the day's first scheduled item. Shifts are a fallback for empty agendas. */
+export function agendaStartOffset(
+  date: string,
+  zone: string,
+  items: readonly { top: number }[],
+  shifts: readonly { top: number }[],
+): number {
+  const entries = items.length ? items : shifts
+  if (entries.length) return Math.min(...entries.map(entry => entry.top))
+  const morning = Temporal.PlainDate.from(date).toZonedDateTime({ timeZone: zone, plainTime: '08:00' })
+  return timeToY(date, morning.toInstant().toString(), zone)
 }
 
 /**
@@ -140,7 +157,7 @@ export function upperThirdScrollTop(
   if (!day) return null
   const totalHeight = (days.at(-1)?.top ?? 0) + (days.at(-1)?.height ?? 0)
   const maxScroll = Math.max(0, totalHeight - Math.max(0, viewportHeight))
-  const desired = day.top + day.headerHeight + offsetWithinDay - Math.max(0, viewportHeight) / 3
+  const desired = day.top + day.headerHeight + offsetWithinDay - timelineFocalOffset(viewportHeight)
   return Math.max(0, Math.min(maxScroll, desired))
 }
 

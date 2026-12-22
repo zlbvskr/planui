@@ -134,7 +134,7 @@ export function buildMonthDayEntries(
           ? Temporal.Instant.from(clipped.startInstant).toZonedDateTimeISO(zone)
           : null
         push(iso, {
-          id: item.id,
+          id: item.eventId ?? item.id,
           key: `${item.id}:${partIndex++}`,
           kind: item.kind,
           title: item.title,

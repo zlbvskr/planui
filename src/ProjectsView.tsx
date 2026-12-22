@@ -12,6 +12,8 @@ import {
   DsChip,
   DsIcon,
   DsInspectorSlot,
+  useInspectorTask,
+  DsLoading,
   DsPrimaryButton,
   DsStackTransition,
   useIsDesktopLayout,
@@ -74,7 +76,7 @@ export function ProjectsView({
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState<boolean | string>(false)
   const [editor, setEditor] = useState<ProjectEditorTarget | null>(null)
-  const [taskDetailsId, setTaskDetailsId] = useState<string | null>(null)
+  const [taskDetailsId, setTaskDetailsId, taskGuard, closeTask] = useInspectorTask()
   const [confirmEarlyStage, setConfirmEarlyStage] = useState<Stage | null>(null)
   const [stageOpenOverrides, setStageOpenOverrides] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<string | null>(null)
@@ -426,7 +428,7 @@ export function ProjectsView({
       <>
         <div className="section-scroll proj-scroll">
           <section className="proj-view" aria-label={t('nav.projects')}>
-            <p className="ds-t-meta proj-status" role="status">{t('common.loading')}</p>
+            <DsLoading label={t('common.loading')} />
           </section>
         </div>
         {!isDesktopLayout && (
@@ -910,7 +912,7 @@ export function ProjectsView({
       >
         <div ref={scrollRef} className="section-scroll proj-scroll">
           <section className="proj-view" aria-label={t('nav.projects')}>
-            {isDesktopLayout && (
+            {isDesktopLayout && effectiveLocation.kind !== 'root' && (
               <div className="bento-inline-toolbar">
                 <span className="ds-t-meta">{activeProject ? activeProject.title : ''}</span>
                 <DsChip active action onClick={() => setCreateOpen(true)}>
@@ -1118,13 +1120,13 @@ export function ProjectsView({
           {taskDetailsId ? (
             <TaskDetails
               inline
+              guardRef={taskGuard}
               key={taskDetailsId}
               db={database}
               id={taskDetailsId}
               zone={plannerZone}
-              close={() => setTaskDetailsId(null)}
+              close={closeTask}
               schedule={id => {
-                setTaskDetailsId(null)
                 onScheduleTask?.(id)
               }}
               openMissionRef={handleOpenMissionRef}

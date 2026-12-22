@@ -1,13 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners } from 'node:events'
 import type { GenerateContentResponse } from '@google/genai'
+import { appendMessage, applyMemoryProposal } from '../data/assistant'
+import type { AssistantMemoryRow } from '../data/assistant-schema'
+import type { PlannerCommands } from '../data/commands'
 import type { PlannerDatabase } from '../data/database'
 import { StorageError } from '../data/errors'
 import { TaskSchema } from '../domain/schemas'
 import type { Dataset, TableName } from '../domain/types'
 import { getLocale, setLocale } from '../i18n'
-import { runAssistantTurn } from './gemini'
+import { callGeminiWithRetry, runAssistantTurn } from './gemini'
 import {
+  applyPendingPlan,
   buildPendingPlanFromDataset,
   filterPendingPlanBySelection,
   formatPlanExecutionError,
@@ -610,6 +615,155 @@ test('formatPlanExecutionError unwraps StorageError wrapping ZodError to expose 
   } finally {
     setLocale(prevLocale, { persistCache: false })
   }
+})
+
+test('forgetting a note requires its complete text and removes only approved, unchanged IDs', async () => {
+  const notes = [
+    { id: 'a', text: 'Чай' },
+    { id: 'b', text: 'Чай без цукру' },
+    { id: 'c', text: 'Чай' },
+  ]
+  const removed: string[] = []
+  const db = {
+    transaction: (_mode: string, _tables: unknown, fn: () => Promise<unknown>) => fn(),
+    assistantMemory: {
+      where: () => ({ equals: () => ({ toArray: async () => notes }) }),
+      bulkDelete: async (ids: string[]) => removed.push(...ids),
+    },
+  } as unknown as PlannerDatabase
+  const partial = buildPendingPlanFromDataset(makeDataset(), [], { remove: ['цукру'] }, 'uk', 'UTC', notes)
+  assert.equal(partial.items.length, 0)
+  assert.equal(partial.validationErrors.length, 1)
+  const plan = buildPendingPlanFromDataset(makeDataset(), [], { remove: ['чай'] }, 'uk', 'UTC', notes)
+  assert.equal(plan.hasDeletes, true)
+  assert.equal(plan.deleteCount, 2)
+  assert.deepEqual(plan.memory.remove.map(n => n.id), ['a', 'c'])
+  const approved = filterPendingPlanBySelection(plan, new Set([plan.items[1]!.key]))
+  assert.equal(approved.deleteCount, 1)
+  assert.equal(filterPendingPlanBySelection(plan, new Set()).hasDeletes, false)
+  await applyMemoryProposal(db, approved.memory)
+  assert.deepEqual(removed, ['c'])
+  notes[2]!.text = 'Кава'
+  await assert.rejects(applyMemoryProposal(db, plan.memory), { code: 'conflict' })
+  assert.deepEqual(removed, ['c'])
+})
+
+function memoryPlanFixture() {
+  const ds = makeDataset()
+  const original: AssistantMemoryRow = {
+    id: 'original', kind: 'note', source: 'user', text: 'Кава', createdAt: NOW, updatedAt: NOW, schemaVersion: 1,
+  }
+  let notes = new Map([[original.id, original]])
+  const db = {
+    transaction: (_mode: string, _tables: unknown, fn: () => Promise<unknown>) => fn(),
+    entity: (table: TableName) => ({
+      toArray: async () => [...ds[table]],
+      get: async (id: string) => ds[table].find(item => item.id === id),
+      put: async (row: Dataset['tasks'][number]) => { ds.tasks[0] = row },
+    }),
+    assistantMemory: {
+      where: () => ({ equals: () => ({ toArray: async () => [...notes.values()] }) }),
+      get: async (id: string) => notes.get(id),
+      put: async (row: AssistantMemoryRow) => notes.set(row.id, row),
+      add: async (row: AssistantMemoryRow) => notes.set(row.id, row),
+      delete: async (id: string) => notes.delete(id),
+      bulkDelete: async (ids: string[]) => ids.forEach(id => notes.delete(id)),
+    },
+  } as unknown as PlannerDatabase
+  const commands = {
+    editTask: async (_id: string, changes: { title: string }) => { ds.tasks[0] = { ...ds.tasks[0]!, ...changes } },
+    runAtomic: async (fn: () => Promise<unknown>) => {
+      const initialNotes = new Map(notes)
+      const initialTasks = [...ds.tasks]
+      try { return await fn() } catch (error) {
+        notes = initialNotes
+        ds.tasks = initialTasks
+        throw error
+      }
+    },
+  } as unknown as PlannerCommands
+  return { db, commands, ds, original, notes: () => [...notes.values()] }
+}
+
+test('memory-only undo restores original IDs and metadata without changing unrelated notes', async () => {
+  const { db, commands, ds, original, notes } = memoryPlanFixture()
+  const plan = buildPendingPlanFromDataset(ds, [], { remove: ['Кава'], add: ['Чай'] }, 'uk', 'UTC', notes())
+  const undos: (() => Promise<void>)[] = []
+  const result = await applyPendingPlan({ db, commands, plan, onShowUndo: toast => undos.push(toast.onUndo) })
+  assert.equal(result.ok, true)
+  assert.deepEqual(notes().map(row => row.text), ['Чай'])
+  const unrelated = { ...original, id: 'other', text: 'Вода' }
+  await db.assistantMemory.add(unrelated)
+  await undos[0]!()
+  assert.deepEqual(notes(), [unrelated, original])
+})
+
+test('mixed undo is atomic and does not overwrite newer task or note edits', async () => {
+  const { db, commands, ds, original, notes } = memoryPlanFixture()
+  const task = ds.tasks[0]!
+  const plan = buildPendingPlanFromDataset(ds, [
+    { name: 'editTask', args: { id: task.id, changes: { title: 'Готово' } } },
+  ], { remove: ['Кава'] }, 'uk', 'UTC', notes())
+  const undos: (() => Promise<void>)[] = []
+  const result = await applyPendingPlan({ db, commands, plan, onShowUndo: toast => undos.push(toast.onUndo) })
+  assert.equal(result.ok, true)
+  const changed = ds.tasks[0]!
+  assert.equal(changed.title, 'Готово')
+  assert.deepEqual(notes(), [])
+  ds.tasks[0] = { ...changed, title: 'Нова правка' }
+  await assert.rejects(undos[0]!(), { code: 'conflict' })
+  assert.deepEqual(notes(), [])
+  ds.tasks[0] = changed
+  await db.assistantMemory.put({ ...original, text: 'Кава лише до 12:00' })
+  await assert.rejects(undos[0]!(), { code: 'conflict' })
+  assert.deepEqual(ds.tasks[0], changed)
+  await db.assistantMemory.delete(original.id)
+  await undos[0]!()
+  assert.deepEqual(ds.tasks[0], task)
+  assert.deepEqual(notes(), [original])
+})
+
+test('late replies do not save messages to a deleted thread', async () => {
+  let saved = false
+  const db = {
+    transaction: (_mode: string, _tables: unknown, fn: () => Promise<unknown>) => fn(),
+    assistantThreads: { get: async () => undefined },
+    assistantMessages: { add: async () => { saved = true } },
+  } as unknown as PlannerDatabase
+  await assert.rejects(appendMessage(db, { threadId: 'deleted', role: 'assistant', text: 'Reply' }), { code: 'conflict' })
+  assert.equal(saved, false)
+})
+
+test('a stalled model request times out even when the transport ignores cancellation', async () => {
+  const controller = new AbortController()
+  let transport: AbortSignal | undefined
+  const request = callGeminiWithRetry({ model: 'test', contents: [] }, 'test-key', {
+    signal: controller.signal,
+    timeoutMs: 10,
+    generateContent: params => {
+      transport = params.config?.abortSignal
+      return new Promise(() => {})
+    },
+  })
+  await assert.rejects(request, { code: 'timeout' })
+  assert.equal(transport?.aborted, true)
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
+})
+
+test('stopping during retry backoff prevents the second request and releases listeners', async () => {
+  const controller = new AbortController()
+  let attempts = 0
+  const request = callGeminiWithRetry({ model: 'test', contents: [] }, 'test-key', {
+    signal: controller.signal,
+    generateContent: async () => {
+      attempts += 1
+      throw { status: 429 }
+    },
+    sleep: async () => { controller.abort() },
+  })
+  await assert.rejects(request, { code: 'cancelled' })
+  assert.equal(attempts, 1)
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
 })
 
 test('runAssistantTurn automatically feeds validation errors back to Gemini and returns the self-repaired plan', async () => {

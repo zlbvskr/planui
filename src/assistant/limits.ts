@@ -15,6 +15,8 @@ export const CONTEXT_RECENT_MESSAGES = 8
 export const SUMMARIZE_THRESHOLD_MESSAGES = 20
 /** Hard cap of model round-trips for a single user message. */
 export const MAX_MODEL_CALLS_PER_TURN = 8
+/** Includes tool round trips, retry delays and automatic plan repair. */
+export const ASSISTANT_TURN_TIMEOUT_MS = 90_000
 /** Automatic self-repair rounds when proposed write calls fail local DB validation. */
 export const MAX_AUTO_REPAIR_ROUNDS = 2
 /** Cap on a single serialized tool result sent back to the model. */

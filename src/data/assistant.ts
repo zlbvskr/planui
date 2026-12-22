@@ -9,7 +9,9 @@ import {
 } from '../assistant/limits'
 import { summarizeAttachmentsForTitle } from '../assistant/attachments'
 import { setLastActiveThreadId } from '../assistant/settings'
+import { t } from '../i18n'
 import { now } from '../time/intervals'
+import { StorageError } from './errors'
 import {
   clearDbAttachmentPreviews,
   deleteThreadAttachmentPreviews,
@@ -138,26 +140,25 @@ export async function appendMessage(
   })
 
   await db.transaction('rw', [db.assistantThreads, db.assistantMessages, db.syncRows], async () => {
-    await db.assistantMessages.add(message)
     const thread = await db.assistantThreads.get(input.threadId)
-    if (thread) {
-      const autoTitleSource = cleanText
-        ? cleanText.replace(/\s+/g, ' ').slice(0, 48)
-        : cleanAttachments
-          ? summarizeAttachmentsForTitle(cleanAttachments)
-          : ''
-      const autoTitle =
-        !thread.title.trim() && input.role === 'user' && autoTitleSource
-          ? autoTitleSource
-          : thread.title
-      const updatedThread = AssistantThreadSchema.parse({
-        ...thread,
-        title: autoTitle,
-        updatedAt: stamp,
-        schemaVersion: 1,
-      })
-      await db.assistantThreads.put(updatedThread)
-    }
+    if (!thread) throw new StorageError('conflict', t('error.conflict'))
+    await db.assistantMessages.add(message)
+    const autoTitleSource = cleanText
+      ? cleanText.replace(/\s+/g, ' ').slice(0, 48)
+      : cleanAttachments
+        ? summarizeAttachmentsForTitle(cleanAttachments)
+        : ''
+    const autoTitle =
+      !thread.title.trim() && input.role === 'user' && autoTitleSource
+        ? autoTitleSource
+        : thread.title
+    const updatedThread = AssistantThreadSchema.parse({
+      ...thread,
+      title: autoTitle,
+      updatedAt: stamp,
+      schemaVersion: 1,
+    })
+    await db.assistantThreads.put(updatedThread)
   })
 
   if (input.attachmentPreviews && input.attachmentPreviews.length > 0) {
@@ -254,18 +255,18 @@ export async function deleteMemoryNote(db: PlannerDatabase, id: string): Promise
   })
 }
 
+export type MemoryNoteReference = Pick<AssistantMemoryRow, 'id' | 'text'>
+
 export async function applyMemoryProposal(
   db: PlannerDatabase,
-  proposal: { add?: readonly string[]; remove?: readonly string[] },
+  proposal: { add?: readonly string[]; remove?: readonly MemoryNoteReference[] },
 ): Promise<{ added: string[]; removed: string[] }> {
   const toAdd = (proposal.add ?? [])
     .map(item => item.trim().slice(0, MEMORY_NOTE_MAX_CHARS))
     .filter(item => item.length > 0)
-  const toRemove = (proposal.remove ?? [])
-    .map(item => item.trim().toLowerCase())
-    .filter(item => item.length > 0)
+  const toRemove = new Map((proposal.remove ?? []).map(note => [note.id, note.text]))
 
-  if (toAdd.length === 0 && toRemove.length === 0) {
+  if (toAdd.length === 0 && toRemove.size === 0) {
     return { added: [], removed: [] }
   }
 
@@ -275,17 +276,13 @@ export async function applyMemoryProposal(
     const remaining: AssistantMemoryRow[] = []
 
     for (const note of notes) {
-      const normalized = note.text.trim().toLowerCase()
-      const shouldRemove = toRemove.some(
-        target => normalized === target || normalized.includes(target) || target.includes(normalized),
-      )
-      if (shouldRemove) {
-        await db.assistantMemory.delete(note.id)
-        removed.push(note.text)
-      } else {
-        remaining.push(note)
-      }
+      if (toRemove.get(note.id) === note.text) removed.push(note.text)
+      else remaining.push(note)
     }
+    if (removed.length !== toRemove.size) {
+      throw new StorageError('conflict', t('assistant.memoryMismatch'))
+    }
+    if (toRemove.size) await db.assistantMemory.bulkDelete([...toRemove.keys()])
 
     const added: string[] = []
     const seen = new Set(remaining.map(n => n.text.trim().toLowerCase()))

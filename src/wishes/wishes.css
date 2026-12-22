@@ -41,7 +41,7 @@
 .wish-scroll {
   flex: 1;
   min-height: 0;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 
 .wish-view {
@@ -55,7 +55,19 @@
   min-height: 64px;
 }
 
-.wish-folder-contents { padding-inline: 8px; }
+.wish-view .wish-folder-contents {
+  padding: 6px 6px 8px 10px;
+}
+
+.wish-view .wish-folder-contents .wish-folder-contents {
+  padding-inline: 0;
+}
+
+.wish-folder-contents .ds-panel-inset { padding: 0; }
+.wish-folder-contents .inline-preview-groups { grid-template-columns: minmax(0, 1fr); }
+.wish-folder-contents .ds-row-surface { padding-inline: 10px; gap: 8px; }
+.wish-folder-contents .wish-row-top { gap: 8px; }
+.wish-folder-contents .ds-row-meta { overflow-wrap: anywhere; white-space: normal; }
 .wish-filter-group + .wish-filter-group { border-top: 1px solid var(--ds-line); }
 .wish-view .wish-row-wrap[data-mission-state='locked'] .wish-row-main,
 .wish-view .wish-row-wrap[data-mission-state='waiting'] .wish-row-main { color: var(--ds-meta); }
@@ -103,13 +115,14 @@
   color: inherit;
   text-align: left;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 6px 12px;
 }
 
 .wish-row-copy {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -149,13 +162,20 @@
 .wish-row-price {
   flex-shrink: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.3;
   color: var(--ds-text);
-  white-space: nowrap;
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 540px) {
+  .wish-row-main .wish-row-copy { flex-basis: 100%; }
+  .wish-row-main .wish-urgency-pill { white-space: normal; }
+  .wish-row-top { gap: 8px; }
+  .wish-row-surface .wish-row-savings { padding-inline: 0; }
 }
 
 .wish-row-savings {
@@ -171,7 +191,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
   font-size: 0.75rem;
   line-height: 1.3;
   color: var(--ds-meta);
@@ -179,9 +200,8 @@
 
 .wish-row-savings-meta > span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .wish-status {

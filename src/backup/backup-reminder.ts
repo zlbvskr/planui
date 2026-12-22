@@ -1,9 +1,28 @@
-import { readLocalItem, writeLocalItem } from '../data/web-storage'
+import { migrateLocalItem, readLocalItem, removeLocalItem, writeLocalItem } from '../data/web-storage'
 
 export const LAST_BACKUP_AT_KEY = 'planui:last-backup-at.v1'
 export const FIRST_SEEN_AT_KEY = 'planui:first-seen-at.v1'
 export const BACKUP_REMINDER_THRESHOLD_DAYS = 7
 const MS_PER_DAY = 86_400_000
+let profile = 'guest'
+
+function key(base: string) {
+  return `${base}:${profile}`
+}
+
+export function selectBackupProfile(name: string, legacyOwner?: string) {
+  if (legacyOwner) {
+    for (const base of [LAST_BACKUP_AT_KEY, FIRST_SEEN_AT_KEY]) {
+      migrateLocalItem(`${base}:${legacyOwner}`, [base])
+    }
+  }
+  profile = name
+}
+
+export function clearBackupReminder() {
+  removeLocalItem(key(LAST_BACKUP_AT_KEY))
+  removeLocalItem(key(FIRST_SEEN_AT_KEY))
+}
 
 function parseTimestampMs(raw: string | null | undefined): number | null {
   if (!raw || typeof raw !== 'string') return null
@@ -12,19 +31,19 @@ function parseTimestampMs(raw: string | null | undefined): number | null {
 }
 
 export function readLastBackupAt(): string | null {
-  const raw = readLocalItem(LAST_BACKUP_AT_KEY)
+  const raw = readLocalItem(key(LAST_BACKUP_AT_KEY))
   return parseTimestampMs(raw) !== null ? raw : null
 }
 
 export function recordLastBackupAt(isoTimestamp: string = new Date().toISOString()): void {
   if (parseTimestampMs(isoTimestamp) === null) return
-  writeLocalItem(LAST_BACKUP_AT_KEY, isoTimestamp)
+  writeLocalItem(key(LAST_BACKUP_AT_KEY), isoTimestamp)
 }
 
 export function ensureFirstSeenAt(isoTimestamp: string = new Date().toISOString()): string {
-  const existing = readLocalItem(FIRST_SEEN_AT_KEY)
+  const existing = readLocalItem(key(FIRST_SEEN_AT_KEY))
   if (parseTimestampMs(existing) !== null) return existing!
-  writeLocalItem(FIRST_SEEN_AT_KEY, isoTimestamp)
+  writeLocalItem(key(FIRST_SEEN_AT_KEY), isoTimestamp)
   return isoTimestamp
 }
 
@@ -57,7 +76,7 @@ export function evaluateBackupReminder(options?: {
   const lastBackupAt =
     options && 'lastBackupAt' in options ? (options.lastBackupAt ?? null) : readLastBackupAt()
   const firstSeenAt =
-    options && 'firstSeenAt' in options ? (options.firstSeenAt ?? null) : readLocalItem(FIRST_SEEN_AT_KEY)
+    options && 'firstSeenAt' in options ? (options.firstSeenAt ?? null) : readLocalItem(key(FIRST_SEEN_AT_KEY))
 
   const daysSinceLastBackup = computeDaysSinceTimestamp(lastBackupAt, nowMs)
   const daysSinceFirstSeen = computeDaysSinceTimestamp(firstSeenAt, nowMs)

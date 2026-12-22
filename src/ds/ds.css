@@ -386,6 +386,7 @@
   overflow: hidden;
   overflow: clip;
   min-height: 0;
+  min-width: 0;
 }
 
 .ds-row-swipe-header { position: relative; }
@@ -479,7 +480,7 @@
   display: flex;
   align-items: center;
   gap: var(--ds-s-2);
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   user-select: none;
   -webkit-user-select: none;
   transition:
@@ -2180,7 +2181,7 @@
   min-height: 0;
   flex: 1;
   overscroll-behavior-y: contain;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   scrollbar-width: none;
 }
 
@@ -2373,7 +2374,7 @@
   padding: 0 var(--page-pr) 20px var(--page-pl);
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -2648,6 +2649,53 @@
 }
 
 /* 5-second Undo Toast — lives inside .app-bottom-zone, aligned with --page-pl/--page-pr */
+.app-shell:not([data-desktop]) > .ds-undo-toast-layer {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  bottom: auto;
+}
+
+.ds-icon-btn[data-update-ready] {
+  position: relative;
+}
+
+.ds-icon-btn[data-update-ready]::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--ds-bg);
+}
+
+.ds-loading {
+  width: min(100%, 35rem);
+  padding: 16px;
+}
+
+.ds-loading > div {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  animation: ds-loading-appear 160ms 200ms backwards;
+}
+
+@keyframes ds-loading-appear {
+  from { opacity: 0; }
+}
+
+.ds-loading i {
+  height: 14px;
+  background: var(--ds-surface-3);
+  border-radius: 6px;
+}
+
+.ds-loading i:nth-child(2) { width: 73%; }
+.ds-loading i:last-child { width: 48%; }
+
 .ds-undo-toast-layer {
   position: absolute;
   left: var(--page-pl);

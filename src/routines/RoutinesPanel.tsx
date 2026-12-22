@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import type { PlannerDatabase } from '../data/database'
 import { attempt } from '../data/errors'
@@ -20,10 +20,12 @@ import { formatNumber, t, useLocale } from '../i18n'
 import type { WeekStartPreference } from '../settings/preferences'
 import { showUndoToast } from '../ui/undo-toast'
 
-export function RoutinesPanel({ db, date, weekStart }: {
+export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }: {
   db: PlannerDatabase
   date: string
   weekStart: WeekStartPreference
+  compact?: boolean
+  onExpand?: () => void
 }) {
   const locale = useLocale()
   const commands = usePlannerCommands(db)
@@ -33,6 +35,10 @@ export function RoutinesPanel({ db, date, weekStart }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const contentId = useId()
+
+  useEffect(() => {
+    if (compact) setOpen(false)
+  }, [compact])
 
   async function mark(id: string, markId?: string) {
     if (busy) return
@@ -58,7 +64,10 @@ export function RoutinesPanel({ db, date, weekStart }: {
           className="day-routines-toggle"
           aria-expanded={open}
           aria-controls={contentId}
-          onClick={() => setOpen(v => !v)}
+          onClick={() => {
+            if (!open) onExpand?.()
+            setOpen(v => !v)
+          }}
         >
           <span className="day-routines-toggle-left">
             <DsIcon name="repeat" size={18} />
@@ -78,7 +87,11 @@ export function RoutinesPanel({ db, date, weekStart }: {
 
         <DsCollapsible open={open}>
           <div id={contentId} className="day-routines-body">
-            {result?.ok && totalCount === 0 ? (
+            {!result ? (
+              <p className="ds-t-meta" role="status">{t('common.loading', undefined, locale)}</p>
+            ) : !result.ok ? (
+              <p className="ds-field-error" role="alert">{result.error.message}</p>
+            ) : totalCount === 0 ? (
               <DsEmptyState
                 compact
                 icon="repeat"
@@ -162,7 +175,6 @@ export function RoutinesPanel({ db, date, weekStart }: {
               </div>
             )}
             {error && <p className="ds-field-error" role="alert">{error}</p>}
-            {result && !result.ok && <p className="ds-field-error" role="alert">{result.error.message}</p>}
           </div>
         </DsCollapsible>
       </div>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { DsIcon, type DsIconName } from './DsIcon'
@@ -12,6 +12,7 @@ interface InspectorContextValue {
   hostEl: HTMLDivElement | null
   layoutMode: LayoutMode
   assistantDocked: boolean
+  revealTask?: () => void
 }
 
 const InspectorRailContext = createContext<InspectorContextValue>({
@@ -19,6 +20,22 @@ const InspectorRailContext = createContext<InspectorContextValue>({
   layoutMode: 'mobile',
   assistantDocked: false,
 })
+
+// Trigger on selection so tapping a previously hidden task also reveals it.
+export function useInspectorTask() {
+  const { revealTask } = useContext(InspectorRailContext)
+  const [id, setId] = useState<string | null>(null)
+  const guard = useRef<((action: () => void) => void) | null>(null)
+  const select = useCallback((next: string | null) => {
+    if (next) revealTask?.()
+    if (next === id) return
+    if (guard.current) guard.current(() => setId(next))
+    else setId(next)
+  }, [id, revealTask])
+  // Actions already confirmed inside the editor must not prompt twice.
+  const close = useCallback(() => setId(null), [])
+  return [id, select, guard, close] as const
+}
 
 export function useDesktopInspectorAvailable(): boolean {
   const ctx = useContext(InspectorRailContext)
@@ -67,6 +84,8 @@ export function DsShell({
   assistantDocked,
   assistantSlot,
   tabletInspectorOpen,
+  revealTask,
+  updateReady,
   onToggleTabletInspector,
   onSelectTab,
   onSelectFolder,
@@ -89,6 +108,8 @@ export function DsShell({
   assistantDocked: boolean
   assistantSlot?: ReactNode
   tabletInspectorOpen: boolean
+  revealTask: () => void
+  updateReady: boolean
   onToggleTabletInspector: () => void
   onSelectTab: (tab: NavTabId) => void
   onSelectFolder: (folderId: string) => void
@@ -118,8 +139,8 @@ export function DsShell({
 
   const inspectorNode = (
     <aside className="bento-inspector" aria-label={t('shell.inspector', undefined, locale)}>
-      {assistantDocked && assistantSlot ? (
-        <div className="bento-inspector-assistant">{assistantSlot}</div>
+      {assistantSlot ? (
+        <div className="bento-inspector-assistant" hidden={!assistantDocked}>{assistantSlot}</div>
       ) : null}
       <div
         ref={setHostEl}
@@ -130,7 +151,7 @@ export function DsShell({
   )
 
   return (
-    <InspectorRailContext.Provider value={{ hostEl, layoutMode, assistantDocked }}>
+    <InspectorRailContext.Provider value={{ hostEl, layoutMode, assistantDocked, revealTask }}>
       <div
         className="bento-shell"
         data-mode={layoutMode}
@@ -240,7 +261,8 @@ export function DsShell({
 
               <DsIconButton
                 variant="subtle"
-                aria-label={t('shell.settings', undefined, locale)}
+                data-update-ready={updateReady || undefined}
+                aria-label={[t('shell.settings', undefined, locale), updateReady && t('sw.updateReady', undefined, locale)].filter(Boolean).join(' · ')}
                 onClick={onOpenSettings}
               >
                 <DsIcon name="gear" size={16} />
@@ -276,9 +298,10 @@ export function DsShell({
         </div>
 
         {isDesktop ? inspectorNode : null}
-        {isTablet && (tabletInspectorOpen || assistantDocked) ? (
+        {isTablet ? (
           <div
             className="bento-inspector-backdrop"
+            hidden={!showInspectorColumn}
             role="presentation"
             onClick={e => {
               if (e.target === e.currentTarget) onToggleTabletInspector()

@@ -8,7 +8,7 @@ import { readGoalsSnapshot } from '../data/goals'
 import { GoalContents } from './GoalContents'
 import type { GoalView } from '../data/goals'
 import type { BalanceAssessment, LifeArea } from '../domain/types'
-import { DsAnimatedNumber, DsBadge, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
+import { DsAnimatedNumber, DsBadge, DsButton, DsChip, DsLoading, DsEmptyState, DsIcon, DsInspectorSlot, useIsDesktopLayout } from '../ds/components'
 import { useDismissMenu } from '../ds/useDismissMenu'
 import { useNewItemIds } from '../ds/useNewItemIds'
 import { useToday } from '../useToday'
@@ -36,11 +36,15 @@ export function GoalsView({
   timeZone,
   isActive = true,
   resetRequest = 0,
+  openGoalId,
+  onOpened,
 }: {
   db?: PlannerDatabase
   timeZone: string
   isActive?: boolean
   resetRequest?: number
+  openGoalId?: string
+  onOpened?: () => void
 }) {
   const locale = useLocale()
   const isDesktopLayout = useIsDesktopLayout()
@@ -75,6 +79,15 @@ export function GoalsView({
   useDismissMenu(filterMenuOpen, filterAnchorRef, closeFilterMenu)
 
   const snapshot = result?.ok ? result.value : null
+
+  useEffect(() => {
+    if (!isActive || !openGoalId || !snapshot) return
+    if (snapshot.views.some(view => view.goal.id === openGoalId)) {
+      setFilter('active')
+      setEditor({ goalId: openGoalId })
+    }
+    onOpened?.()
+  }, [isActive, openGoalId, snapshot, onOpened])
 
   const visible = useMemo(() => {
     if (!snapshot) return []
@@ -148,8 +161,7 @@ export function GoalsView({
       <>
         <div className="section-scroll">
           <section className="goals-view" aria-label={t('nav.goals')}>
-            <div className="goals-loading-placeholder" aria-hidden="true" />
-            <p className="ds-t-meta goals-status" role="status">{t('common.loading')}</p>
+            <DsLoading label={t('common.loading')} />
           </section>
         </div>
         {!isDesktopLayout && (
@@ -165,6 +177,7 @@ export function GoalsView({
   if (!result.ok) return <p className="ds-field-error goals-status" role="alert">{result.error.message}</p>
   if (!snapshot) return null
 
+  const filteredOut = filter === 'completed' || (filter === 'active' && snapshot.views.some(view => view.goal.completedAt))
   const editingGoal = editor?.goalId ? snapshot.goals.find(g => g.id === editor.goalId) : undefined
   const filterOption = GOAL_FILTER_OPTIONS.find(o => o.value === filter)
   const filterLabel = t(filterOption?.labelKey ?? 'filter.active')
@@ -305,9 +318,9 @@ export function GoalsView({
           {visible.length === 0 && (
             <DsEmptyState
               icon="goals"
-              message={filter === 'completed' ? t('goals.emptyCompleted') : t('goals.empty')}
-              actionLabel={filter === 'completed' ? undefined : t('goals.createAction', undefined, locale)}
-              onAction={filter === 'completed' ? undefined : () => setEditor({})}
+              message={filter === 'completed' ? t('goals.emptyCompleted') : filteredOut ? t('goals.noActive') : t('goals.empty')}
+              actionLabel={filteredOut ? t('filters.showAll') : t('goals.createAction', undefined, locale)}
+              onAction={filteredOut ? () => setFilter('all') : () => setEditor({})}
             />
           )}
         </section>

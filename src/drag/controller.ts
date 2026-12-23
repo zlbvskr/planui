@@ -367,7 +367,17 @@ export class DragController {
     }
     this.pending = true
     void this.options.commit(s.source, interval).then(
-      async () => {
+      async result => {
+        if (result === null) {
+          // A conflict opened the scheduling form. Nothing has moved yet.
+          this.clearSettleTimer()
+          delete this.ghost.dataset.settling
+          this.hide()
+          this.resetProjection(true)
+          this.pending = false
+          this.setPhase('cancelled')
+          return
+        }
         // Retain width until the reactive query catches up, so scrollLeft is not clamped between frames.
         const deadline = performance.now() + 1000
         const id = s.source.placementId ?? s.source.newPlacementId

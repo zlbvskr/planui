@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { isTopmostDialog, trapDialogTab } from './DsBottomSheet'
 import { DsIcon, type DsIconName } from './DsIcon'
 import { DsIconButton } from './DsPrimitives'
 import { useLayoutMode, type LayoutMode } from './useMediaQuery'
@@ -12,7 +13,7 @@ interface InspectorContextValue {
   hostEl: HTMLDivElement | null
   layoutMode: LayoutMode
   assistantDocked: boolean
-  revealTask?: () => void
+  setTaskVisible?: (visible: boolean) => void
 }
 
 const InspectorRailContext = createContext<InspectorContextValue>({
@@ -23,17 +24,20 @@ const InspectorRailContext = createContext<InspectorContextValue>({
 
 // Trigger on selection so tapping a previously hidden task also reveals it.
 export function useInspectorTask() {
-  const { revealTask } = useContext(InspectorRailContext)
+  const { setTaskVisible } = useContext(InspectorRailContext)
   const [id, setId] = useState<string | null>(null)
   const guard = useRef<((action: () => void) => void) | null>(null)
   const select = useCallback((next: string | null) => {
-    if (next) revealTask?.()
+    if (next) setTaskVisible?.(true)
     if (next === id) return
     if (guard.current) guard.current(() => setId(next))
     else setId(next)
-  }, [id, revealTask])
+  }, [id, setTaskVisible])
   // Actions already confirmed inside the editor must not prompt twice.
-  const close = useCallback(() => setId(null), [])
+  const close = useCallback(() => {
+    setId(null)
+    setTaskVisible?.(false)
+  }, [setTaskVisible])
   return [id, select, guard, close] as const
 }
 
@@ -84,7 +88,7 @@ export function DsShell({
   assistantDocked,
   assistantSlot,
   tabletInspectorOpen,
-  revealTask,
+  setTaskVisible,
   updateReady,
   onToggleTabletInspector,
   onSelectTab,
@@ -108,7 +112,7 @@ export function DsShell({
   assistantDocked: boolean
   assistantSlot?: ReactNode
   tabletInspectorOpen: boolean
-  revealTask: () => void
+  setTaskVisible: (visible: boolean) => void
   updateReady: boolean
   onToggleTabletInspector: () => void
   onSelectTab: (tab: NavTabId) => void
@@ -127,6 +131,37 @@ export function DsShell({
   const isDesktop = layoutMode === 'desktop'
   const isTablet = layoutMode === 'tablet'
 
+  const modal = isTablet && (tabletInspectorOpen || assistantDocked)
+  const panelRef = useRef<HTMLElement>(null)
+  const lastTrigger = useRef<HTMLElement | null>(null)
+  const dismiss = useRef(onToggleTabletInspector)
+  dismiss.current = onToggleTabletInspector
+
+  useLayoutEffect(() => {
+    if (!modal || !panelRef.current) return
+    const panel = panelRef.current
+    const trigger = lastTrigger.current
+    panel.focus({ preventScroll: true })
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !isTopmostDialog(panel)) return
+      if (event.key === 'Tab') trapDialogTab(event, panel)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        dismiss.current()
+      }
+    }
+    window.addEventListener('keydown', keyDown)
+    return () => {
+      window.removeEventListener('keydown', keyDown)
+      // Remove inert before returning focus, even if another sheet just closed.
+      queueMicrotask(() => {
+        if (trigger?.isConnected && !document.querySelector('[aria-modal="true"][role="dialog"]:not([data-state="closing"])')) {
+          trigger.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [modal])
+
   if (layoutMode === 'mobile') {
     return (
       <InspectorRailContext.Provider value={{ hostEl: null, layoutMode: 'mobile', assistantDocked: false }}>
@@ -138,7 +173,15 @@ export function DsShell({
   const showInspectorColumn = isDesktop || (isTablet && (tabletInspectorOpen || assistantDocked))
 
   const inspectorNode = (
-    <aside className="bento-inspector" aria-label={t('shell.inspector', undefined, locale)}>
+    <aside ref={panelRef} className="bento-inspector" role={modal ? 'dialog' : undefined}
+      aria-modal={modal || undefined} tabIndex={modal ? -1 : undefined} aria-label={t('shell.inspector', undefined, locale)}>
+      {modal && !assistantDocked && (
+        <div className="bento-tablet-dismiss">
+          <DsIconButton variant="subtle" aria-label={t('common.close', undefined, locale)} onClick={onToggleTabletInspector}>
+            <DsIcon name="close" size={18} />
+          </DsIconButton>
+        </div>
+      )}
       {assistantSlot ? (
         <div className="bento-inspector-assistant" hidden={!assistantDocked}>{assistantSlot}</div>
       ) : null}
@@ -151,14 +194,19 @@ export function DsShell({
   )
 
   return (
-    <InspectorRailContext.Provider value={{ hostEl, layoutMode, assistantDocked, revealTask }}>
+    <InspectorRailContext.Provider value={{ hostEl, layoutMode, assistantDocked, setTaskVisible }}>
       <div
         className="bento-shell"
+        onFocusCapture={event => {
+          if (!modal && event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) {
+            lastTrigger.current = event.target
+          }
+        }}
         data-mode={layoutMode}
         data-assistant-docked={assistantDocked ? 'true' : 'false'}
         data-has-inspector={showInspectorColumn ? 'true' : 'false'}
       >
-        <aside className="bento-sidebar" aria-label="Navigation">
+        <aside inert={modal} className="bento-sidebar" aria-label="Navigation">
           <div className="bento-brand-row">
             <div className="bento-brand">
               <span className="bento-brand-mark" aria-hidden="true">
@@ -271,7 +319,7 @@ export function DsShell({
           </div>
         </aside>
 
-        <div className="bento-center">
+        <div inert={modal} className="bento-center">
           <header className="bento-center-header">
             <div className="bento-center-title-wrap">
               <div className="bento-center-title">{centerTitle}</div>

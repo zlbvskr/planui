@@ -1,10 +1,12 @@
+import type { TaskSubtask } from '../domain/types'
+import { collectSubtasks, subtasksEqual } from '../domain/subtasks'
 import { TaskSubtasksEditor } from './TaskSubtasksEditor'
-import { useImperativeHandle, useState, type Ref } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
+import { registerTaskBack, TaskNavigation } from './task-navigation'
+import { historyStack } from '../ui/history-stack'
+import { useContext, useEffect, useImperativeHandle, useState, type Ref } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
-import { readTaskBoard } from '../data/task-board'
-import { usePlannerCommands } from '../data/queries'
+import { usePlannerCommands, useTaskBoard } from '../data/queries'
 import { attempt } from '../data/errors'
 import { DsBottomSheet, DsButton, DsDateField, DsField, DsFormGroup, DsIcon, DsIconButton, DsTextArea } from '../ds/components'
 import { formatNumericDate, t, useLocale } from '../i18n'
@@ -57,9 +59,11 @@ export function TaskDetails({
   const locale = useLocale()
   const timeFormat = useTimeFormat()
   const date = useToday(zone).toString()
-  const result = useLiveQuery(() => attempt(() => readTaskBoard(db, date)), [db, date])
+  const result = useTaskBoard(db, date)
   const view = result?.ok ? result.value.all.find(v => v.task.id === id) : null
   const [draft, setDraft] = useState<string | null>(null)
+  const [draftSubtasks, setDraftSubtasks] = useState<TaskSubtask[]>()
+  const [newSubtask, setNewSubtask] = useState('')
   const [draftFocus, setDraftFocus] = useState<TaskFocus>()
   const [draftWait, setDraftWait] = useState<WaitDraft>()
   const [busy, setBusy] = useState(false)
@@ -76,7 +80,13 @@ export function TaskDetails({
     setBusy(false)
     if (!r.ok) setError(r.error.message)
     else if (finish) close()
-    else { setDraft(null); setDraftFocus(undefined); setDraftWait(undefined) }
+    else {
+      setDraft(null)
+      setDraftFocus(undefined)
+      setDraftWait(undefined)
+      setDraftSubtasks(undefined)
+      setNewSubtask('')
+    }
     return r.ok
   }
 
@@ -85,7 +95,9 @@ export function TaskDetails({
   const originalWait: WaitDraft = { waitingOn: view?.task.waitingOn ?? '', unlockAt: view?.task.unlockAt ?? '', followUpAt: view?.task.followUpAt ?? '' }
   const focus = draftFocus ?? originalFocus
   const wait = draftWait ?? originalWait
-  const dirty = (draft !== null && draft.trim() !== view?.task.title) || focus.context.trim() !== originalFocus.context ||
+  const subtasks = draftSubtasks ?? view?.task.subtasks ?? []
+  const subtasksChanged = Boolean(newSubtask.trim()) || !subtasksEqual(subtasks, view?.task.subtasks ?? [])
+  const dirty = subtasksChanged || (draft !== null && draft.trim() !== view?.task.title) || focus.context.trim() !== originalFocus.context ||
     focus.stepSize !== originalFocus.stepSize || wait.waitingOn.trim() !== originalWait.waitingOn ||
     wait.unlockAt !== originalWait.unlockAt || wait.followUpAt !== originalWait.followUpAt
   const needsOverride = view?.mission.state === 'locked' || view?.mission.state === 'waiting'
@@ -96,11 +108,32 @@ export function TaskDetails({
     else action()
   }
 
+  const navigation = useContext(TaskNavigation)
   useImperativeHandle(guardRef, () => requestAction)
+  useImperativeHandle(inline ? navigation : null, () => (proceed: () => void) => requestAction(() => {
+    close()
+    proceed()
+  }))
+
+  useEffect(() => {
+    if (!inline || !navigation) return
+    return registerTaskBack(historyStack, id, proceed => navigation.current?.(proceed))
+  }, [id, inline, navigation])
+
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   function saveDraft() {
     return run(() => commands.editTask(id, {
       title: currentTitle,
+      ...(subtasksChanged ? { subtasks: collectSubtasks(subtasks, newSubtask) } : {}),
       context: focus.context.trim() || null,
       stepSize: focus.stepSize,
       waitingOn: wait.waitingOn.trim() || null,
@@ -190,18 +223,11 @@ export function TaskDetails({
           <TaskDependencies db={db} task={view.task} mission={view.mission} onOpenRef={openMissionRef} />
 
           <TaskSubtasksEditor
-            value={view.task.subtasks ?? []}
+            value={subtasks}
+            onChange={setDraftSubtasks}
+            draft={newSubtask}
+            setDraft={setNewSubtask}
             disabled={busy}
-            onChange={next => {
-              const cleaned = next
-                .map(item => ({ ...item, title: item.title.trim() }))
-                .filter(item => item.title.length > 0)
-              void (async () => {
-                setError('')
-                const r = await attempt(() => commands.editTask(id, { subtasks: cleaned }))
-                if (!r.ok) setError(r.error.message)
-              })()
-            }}
           />
 
           {error && <p className="ds-field-error" role="alert">{error}</p>}
@@ -221,6 +247,7 @@ export function TaskDetails({
               )}
               {(!needsOverride || view.placement) && (
                 <DsButton variant="secondary" disabled={busy} onClick={() => requestAction(() => {
+                  if (inline && navigation) navigation.current = null
                   close()
                   schedule(id)
                 })}>

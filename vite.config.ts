@@ -63,12 +63,16 @@ export default defineConfig(() => {
       rolldownOptions: {
         output: {
           manualChunks(id) {
+            if (id.includes('/@firebase/firestore')) return 'vendor-firestore'
+            if (id.includes('/@firebase/auth')) return 'vendor-auth'
             if (id.includes('@js-temporal/polyfill')) return 'vendor-temporal'
             if (id.includes('/node_modules/gsap') || id.includes('/node_modules/@gsap/')) return 'vendor-gsap'
             if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/')) return 'vendor-react'
             if (id.includes('/node_modules/dexie')) return 'vendor-dexie'
             if (id.includes('/node_modules/zod/')) return 'vendor-zod'
             if (id.includes('/src/i18n/')) return 'app-i18n'
+            if (id.includes('/src/data/commands.ts') || id.includes('/src/assistant/plan-executor.ts')) return 'planner-data'
+            if (id.includes('/src/ds/components.tsx') || id.includes('/src/ready/TaskDetails.tsx')) return 'planner-ui'
           },
         },
       },

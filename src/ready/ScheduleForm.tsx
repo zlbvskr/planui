@@ -1,12 +1,12 @@
 import { useEffect, useId, useState } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
 import type { AppSettings } from '../domain/types'
 import type { TaskView } from '../data/task-board'
 import { usePlannerCommands } from '../data/queries'
 import { attempt, StorageError } from '../data/errors'
-import { readTimeline } from '../data/timeline'
+import { ScheduleNotice, useScheduleReview } from './ScheduleNotice'
+import type { DragSource } from '../drag/geometry'
 import { localPlanningInput, planningInterval } from '../time/planning'
 import { dayBounds, instantCompare, resolveLocal } from '../time/intervals'
 import type { DSTChoice } from '../time/intervals'
@@ -34,6 +34,7 @@ export function ScheduleForm({
   task,
   taskId,
   placementId,
+  dragSource,
   settings,
   close,
   done,
@@ -44,6 +45,7 @@ export function ScheduleForm({
   task?: TaskView
   taskId?: string
   placementId?: string
+  dragSource?: DragSource
   settings?: AppSettings
   close: () => void
   done: (instant: string) => void
@@ -53,7 +55,7 @@ export function ScheduleForm({
   const formId = useId()
   const initial = localPlanningInput(instant, zone)
   const initialDuration = String(
-    (placementId ? task?.placement?.durationMinutes : undefined) ??
+    dragSource?.minutes ?? (placementId ? task?.placement?.durationMinutes : undefined) ??
       task?.task.defaultDurationMinutes ??
       settings?.defaultDurationMinutes ??
       30,
@@ -74,7 +76,8 @@ export function ScheduleForm({
   const commands = usePlannerCommands(db)
   const stepMinutes = settings?.timeStepMinutes ?? 15
   const canSuggest = !taskId || task?.mission.state === 'available'
-  const timeline = useLiveQuery(() => canSuggest ? attempt(() => readTimeline(db, date, date, zone)) : undefined, [db, date, zone, canSuggest])
+  const review = useScheduleReview(db, date, time, Number(duration), zone, stepMinutes, placementId, choice)
+  const timeline = review.timeline
 
   useEffect(() => {
     const refresh = () => setClock(Temporal.Now.instant().toString())
@@ -86,14 +89,14 @@ export function ScheduleForm({
     }
   }, [])
 
-  const suggestions = timeline?.ok && timeline.value.first === date && !timeline.value.allDay.length
+  const suggestions = canSuggest && timeline && !timeline.allDay.some(event => event.date === date)
     ? findFreeSlots({
       date,
       zone,
       notBefore: date === initial.date && instantCompare(instant, clock) > 0 ? instant : clock,
       duration: Number(duration),
       step: stepMinutes,
-      busy: timeline.value.timed.filter(item => item.id !== placementId),
+      busy: timeline.timed.filter(item => item.kind !== 'task' || item.id !== placementId),
     })
     : []
 
@@ -115,6 +118,7 @@ export function ScheduleForm({
   }
 
   async function save() {
+    if (busy || review.pending) return
     setBusy(true)
     setError('')
     let interval
@@ -126,15 +130,14 @@ export function ScheduleForm({
       return
     }
     const result = await attempt(() => commands.runAtomic(async () => {
-      if (interval.startInstant === suggestedStart) {
-        const latest = await readTimeline(db, date, date, zone)
-        const day = dayBounds(date, zone)
-        const conflict = latest.allDay.length > 0 || instantCompare(interval.startInstant, Temporal.Now.instant().toString()) < 0 ||
-          instantCompare(interval.endInstant, day.endInstant) > 0 || latest.timed.some(item => item.id !== placementId &&
-            instantCompare(item.startInstant, interval.endInstant) < 0 && instantCompare(item.endInstant, interval.startInstant) > 0)
-        if (conflict) throw new StorageError('conflict', t('ready.slotChanged', undefined, locale))
+      const suggested = interval.startInstant === suggestedStart && !review.overlaps.length
+      await review.verify(interval, suggested)
+      if (suggested && (instantCompare(interval.startInstant, Temporal.Now.instant().toString()) < 0 ||
+        instantCompare(interval.endInstant, dayBounds(date, zone).endInstant) > 0)) {
+        throw new StorageError('conflict', t('ready.slotChanged', undefined, locale))
       }
-      if (placementId) await commands.rescheduleTask(placementId, interval)
+      if (dragSource) await commands.commitTaskDrop(dragSource, interval)
+      else if (placementId) await commands.rescheduleTask(placementId, interval)
       else if (taskId) await commands.scheduleTask(taskId, interval)
       else await commands.createTaskAt({ title, context: focus.context.trim() || null, stepSize: focus.stepSize, defaultDurationMinutes: Number(duration) }, interval)
       return interval.startInstant
@@ -146,6 +149,15 @@ export function ScheduleForm({
     } else {
       setError(result.error.message)
     }
+  }
+
+  function selectSlot(startInstant: string) {
+    const next = localPlanningInput(startInstant, zone)
+    setDate(next.date)
+    setTime(next.time)
+    setChoice(next.choice)
+    setSuggestedStart(startInstant)
+    setError('')
   }
 
   const changeTime = (minutes: number) => {
@@ -176,19 +188,23 @@ export function ScheduleForm({
         if (!busy) close()
       }}
       footer={
-        <DsPrimaryButton
-          type="submit"
-          form={formId}
-          disabled={busy || (!taskId && !title.trim()) || (Boolean(taskId) && !task)}
-        >
-          {busy
-            ? t('common.saving', undefined, locale)
-            : placementId
-              ? t('common.save', undefined, locale)
-              : taskId
-                ? t('schedule.plan', undefined, locale)
-                : t('common.create', undefined, locale)}
-        </DsPrimaryButton>
+        <>
+          <ScheduleNotice review={review} disabled={busy} select={slot => selectSlot(slot.startInstant)} />
+          <DsPrimaryButton
+            type="submit"
+            form={formId}
+            disabled={busy || review.pending || (!taskId && !title.trim()) || (Boolean(taskId) && !task)}
+          >
+            {busy
+              ? t('common.saving', undefined, locale)
+              : review.overlaps.length ? t('schedule.confirmOverlap', undefined, locale)
+              : placementId
+                ? t('common.save', undefined, locale)
+                : taskId
+                  ? t('schedule.plan', undefined, locale)
+                  : t('common.create', undefined, locale)}
+          </DsPrimaryButton>
+        </>
       }
     >
       <form
@@ -228,14 +244,7 @@ export function ScheduleForm({
                 const start = Temporal.Instant.from(slot.startInstant).toZonedDateTimeISO(zone)
                 const end = Temporal.Instant.from(slot.endInstant).toZonedDateTimeISO(zone)
                 return (
-                  <DsChip key={slot.startInstant} active={suggestedStart === slot.startInstant} disabled={busy} onClick={() => {
-                    const next = localPlanningInput(slot.startInstant, zone)
-                    setDate(next.date)
-                    setTime(next.time)
-                    setChoice(next.choice)
-                    setSuggestedStart(slot.startInstant)
-                    setError('')
-                  }}>
+                  <DsChip key={slot.startInstant} active={suggestedStart === slot.startInstant && time === localPlanningInput(slot.startInstant, zone).time} disabled={busy} onClick={() => selectSlot(slot.startInstant)}>
                     {formatClockTime(start.hour, start.minute, timeFormat)}–{formatClockTime(end.hour, end.minute, timeFormat)}
                     {offsets.length > 0 && ` · ${start.offset}`}
                   </DsChip>

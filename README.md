@@ -210,6 +210,11 @@
 
 ## Privacy, Sync, and AI
 
+- In **Settings → Data**, export a planner backup as JSON. PlanUI checks each export against the import rules before saving it. The size limit is 64 MiB.
+- Opt in to include assistant chats and memory. This adds private messages and attachment metadata. The Gemini key and attachment files stay out of the backup. Restoring a planner-only file preserves existing chats.
+- At first sign-in, compare the device and cloud records before replacing either copy. The previous version is available from **Settings → Data** in the same profile on this device. If the server rejects a replacement, retry or merge the data.
+- If records change after the assistant prepares a proposal, review the updated plan and confirm it again.
+
 - **Local-First IndexedDB Storage**: All 16 domain tables live locally in browser **IndexedDB** (`planui:db`). UI state, active theme (`theme`), and your optional Gemini API key remain strictly in browser `localStorage` and never sync to Firestore.
 - **Per-User Isolated Firestore Sync**: When you sign in with Google, incremental local mutations, deletion tombstones, and assistant history sync to your own `users/{uid}/{table}/{id}` namespace. Strict per-user isolation (`request.auth.uid == userId`) is enforced at the database level in `firestore.rules`, with no email allowlist restrictions.
 - **Opt-In BYOK Gemini Assistant**: Disabled by default. When activated with your own API key, a compact planner digest, profile notes, saved memories, and recent dialog messages go directly from your browser to the Gemini API. Structured planner mutations (`Proposed changes`) never run silently—they preview clearly and execute only after explicit **Apply** confirmation with atomic Undo.
@@ -258,15 +263,18 @@ http://localhost:3000/?demo=1
 ### Verify & Preview Production Build
 
 ```bash
-npm run typecheck
-npm run build
+npm test
+VITE_BASE=/planui/ npm run build
 VITE_BASE=/planui/ npm run preview
 ```
 
-On Windows PowerShell, set the preview base path before running `preview`:
+In Windows PowerShell, set the base path before building and previewing.
 
 ```powershell
-$env:VITE_BASE="/planui/"; npm run preview
+$env:VITE_BASE="/planui/"
+npm test
+npm run build
+npm run preview
 ```
 
 Then open `http://localhost:4173/planui/`.
@@ -322,7 +330,7 @@ Public Firebase client settings reside in `firebase-applet-config.json` (guarded
 
 PlanUI deploys automatically via `.github/workflows/deploy.yml` on every push to `main`:
 
-1. **Build**: Runs `npm ci` and `VITE_BASE=/planui/ npm run build` on Node.js `26` to generate `dist/` including `dist/sw.js` and `manifest.webmanifest`.
+1. **Test and build** on Node.js `26` with `npm ci`, `npm test`, then `VITE_BASE=/planui/ npm run build`. Failed tests or type checks stop deployment.
 2. **Publish**: Uploads `dist/` as a GitHub Pages artifact and deploys live to `https://zlbvskr.github.io/planui/`.
 3. **Firebase Rules**: Deploy `firestore.rules` to your Firebase project and verify Authorized Domains include `zlbvskr.github.io`.
 

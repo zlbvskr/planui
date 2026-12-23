@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react'
 import { getProjectLifecycle } from '../domain/mission-graph'
 import type { Dataset, Project, Task } from '../domain/types'
 import { DsIcon } from '../ds/DsIcon'
@@ -5,7 +6,10 @@ import { t, useLocale } from '../i18n'
 
 type ProjectContents = Pick<Dataset, 'tasks' | 'stages'>
 
+export const PreviewTaskAction = createContext<((task: Task) => void) | null>(null)
+
 function PreviewTasks({ tasks }: { tasks: readonly Task[] }) {
+  const open = useContext(PreviewTaskAction)
   return (
     <ul className="inline-preview-list">
       {tasks.map(task => (
@@ -13,7 +17,12 @@ function PreviewTasks({ tasks }: { tasks: readonly Task[] }) {
           {task.completedAt
             ? <DsIcon name="check" size={14} />
             : <span className="inline-preview-bullet" aria-hidden="true" />}
-          <span className={task.completedAt ? 'ds-row-title-done' : undefined}>{task.title}</span>
+          {open ? (
+            <button type="button" className="preview-open-task" onClick={() => open(task)}>
+              <span className={task.completedAt ? 'ds-row-title-done' : undefined}>{task.title}</span>
+              <DsIcon name="chevronRight" size={14} />
+            </button>
+          ) : <span className={task.completedAt ? 'ds-row-title-done' : undefined}>{task.title}</span>}
         </li>
       ))}
     </ul>

@@ -12,10 +12,11 @@ import type { PlannerDatabase } from '../data/database'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
 import { TaskFocusFields, type TaskFocus } from './TaskFocusFields'
+import { collectSubtasks } from '../domain/subtasks'
 import { TaskSubtasksEditor } from './TaskSubtasksEditor'
 import type { TaskSubtask } from '../domain/types'
-import { Temporal } from '@js-temporal/polyfill'
-import { resolveLocal } from '../time/intervals'
+import { localPlanningInput, planningInterval } from '../time/planning'
+import { ScheduleNotice, useScheduleReview } from './ScheduleNotice'
 import { formatNumericDate, useTimeFormat } from '../settings/preferences'
 import { formatTimeForDisplay } from '../ds/pickerMath'
 import { t, useLocale } from '../i18n'
@@ -28,12 +29,14 @@ export function AddReady({
   zone,
   defaultDate,
   defaultDurationMinutes = 30,
+  stepMinutes = 15,
   close,
 }: {
   db: PlannerDatabase
   zone?: string
   defaultDate?: string
   defaultDurationMinutes?: number
+  stepMinutes?: number
   close: () => void
 }) {
   const locale = useLocale()
@@ -43,6 +46,7 @@ export function AddReady({
   const [scheduleDate, setScheduleDate] = useState('')
   const [scheduleTime, setScheduleTime] = useState('09:00')
   const [focus, setFocus] = useState<TaskFocus>({ context: '', stepSize: null })
+  const [newSubtask, setNewSubtask] = useState('')
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>([])
   const [duration, setDuration] = useState(defaultDurationMinutes)
   const [openPicker, setOpenPicker] = useState<'date' | 'time' | null>(null)
@@ -50,11 +54,12 @@ export function AddReady({
   const [busy, setBusy] = useState(false)
   const commands = usePlannerCommands(db)
 
+  const review = useScheduleReview(db, scheduleDate, scheduleTime, duration, zone, stepMinutes)
   const effectiveDate = defaultDate ?? today().toString()
-  const isDirty = Boolean(title.trim() || scheduleDate || focus.context.trim() || focus.stepSize) || subtasks.length > 0 || duration !== defaultDurationMinutes
+  const isDirty = Boolean(title.trim() || scheduleDate || focus.context.trim() || focus.stepSize) || subtasks.length > 0 || Boolean(newSubtask.trim()) || duration !== defaultDurationMinutes
 
   async function handleSubmit() {
-    if (!title.trim() || busy) return
+    if (!title.trim() || busy || review.pending) return
     setBusy(true)
     setError('')
     const result = await attempt(async () => {
@@ -63,16 +68,14 @@ export function AddReady({
         isReady: true,
         context: focus.context.trim() || null,
         stepSize: focus.stepSize,
-        subtasks: subtasks.filter(s => s.title.trim().length > 0),
+        subtasks: collectSubtasks(subtasks, newSubtask),
         defaultDurationMinutes: duration,
       }
       if (scheduleDate && zone) {
-        const startInstant = resolveLocal(scheduleDate, scheduleTime, zone)
-        const endInstant = Temporal.Instant.from(startInstant).add({ minutes: duration }).toString()
-        return commands.createTaskAt(taskInput, {
-          startInstant,
-          endInstant,
-          timeZone: zone,
+        const interval = planningInterval(scheduleDate, scheduleTime, duration, zone)
+        return commands.runAtomic(async () => {
+          await review.verify(interval)
+          return commands.createTaskAt(taskInput, interval)
         })
       }
       return commands.createTask(taskInput)
@@ -98,13 +101,20 @@ export function AddReady({
         if (!busy) close()
       }}
       footer={
-        <DsPrimaryButton
-          type="submit"
-          form={formId}
-          disabled={busy || !title.trim()}
-        >
-          {busy ? t('common.saving', undefined, locale) : t('common.create', undefined, locale)}
-        </DsPrimaryButton>
+        <>
+          <ScheduleNotice review={review} disabled={busy} select={slot => {
+            setScheduleTime(localPlanningInput(slot.startInstant, slot.timeZone).time)
+            setError('')
+            setOpenPicker(null)
+          }} />
+          <DsPrimaryButton
+            type="submit"
+            form={formId}
+            disabled={busy || review.pending || !title.trim()}
+          >
+            {busy ? t('common.saving', undefined, locale) : t(review.overlaps.length ? 'schedule.confirmOverlap' : 'common.create', undefined, locale)}
+          </DsPrimaryButton>
+        </>
       }
     >
       <form
@@ -134,7 +144,7 @@ export function AddReady({
 
         <TaskFocusFields value={focus} onChange={setFocus} disabled={busy} />
 
-        <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />
+        <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} draft={newSubtask} setDraft={setNewSubtask} disabled={busy} />
 
         <div className="ds-quick-chips">
           {zone && (

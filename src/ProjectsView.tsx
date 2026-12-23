@@ -40,6 +40,7 @@ import {
   type ProjectFilter,
   type ProjectViewMode,
 } from './projects/ProjectsLevels'
+import { PreviewTaskAction } from './projects/ProjectContentsPreview'
 import { TaskDetails } from './ready/TaskDetails'
 import { showMissionUnlocks } from './ready/mission-feedback'
 import { BottomDockPortal } from './ui/BottomDockContext'
@@ -905,6 +906,7 @@ export function ProjectsView({
 
   return (
     <>
+      <PreviewTaskAction.Provider value={openTaskDetails}>
       <DsStackTransition
         navKey={navKey}
         depth={navDepth}
@@ -1061,6 +1063,7 @@ export function ProjectsView({
           </section>
         </div>
       </DsStackTransition>
+      </PreviewTaskAction.Provider>
 
       {/* Single bottom layer above nav */}
       {!isDesktopLayout && (

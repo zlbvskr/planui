@@ -12,10 +12,11 @@ import {
   syncDbSessionEpoch,
   withDbWriteLock,
 } from '../data/coordination'
-import { makeSyncId, makeSyncKey, notifySyncDirty, runWithoutTracking, type SyncRow } from '../data/sync-tracking'
+import { ASSISTANT_TABLE_NAMES, assistantSchemas } from '../data/assistant-schema'
+import { makeSyncId, makeSyncKey, notifySyncDirty, runWithoutTracking, type SyncRow, type SyncTableName } from '../data/sync-tracking'
 import { validateDataset } from '../domain/integrity'
 import { Instant, tableNames } from '../domain/schemas'
-import type { Dataset, TableName } from '../domain/types'
+import type { Dataset } from '../domain/types'
 import { MEASURE_TABLES, migrateMeasureCurrencyUnit, migrateProjectStatus, migrateWishFields } from '../data/migrations'
 import { now } from '../time/intervals'
 import { t } from '../i18n'
@@ -26,7 +27,25 @@ export type BackupFormat = typeof BACKUP_FORMAT | (typeof LEGACY_BACKUP_FORMATS)
 export const BACKUP_VERSION = 1 as const
 export const BACKUP_SCHEMA_VERSION = 1 as const
 export const APP_VERSION = '0.1.0'
-export const MAX_BACKUP_BYTES = 20 * 1024 * 1024
+export const MAX_BACKUP_BYTES = 64 * 1024 * 1024
+
+const assistantBackupSchema = z.strictObject({
+  assistantThreads: z.array(assistantSchemas.assistantThreads),
+  assistantMessages: z.array(assistantSchemas.assistantMessages),
+  assistantMemory: z.array(assistantSchemas.assistantMemory),
+}).refine(groups => ASSISTANT_TABLE_NAMES.every(table => {
+  const ids = groups[table].map(row => row.id)
+  return new Set(ids).size === ids.length
+}))
+
+export type AssistantBackup = z.infer<typeof assistantBackupSchema>
+
+export async function readAssistantBackup(db: PlannerDatabase): Promise<AssistantBackup> {
+  const [assistantThreads, assistantMessages, assistantMemory] = await Promise.all([
+    db.assistantThreads.toArray(), db.assistantMessages.toArray(), db.assistantMemory.toArray(),
+  ])
+  return { assistantThreads, assistantMessages, assistantMemory }
+}
 export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, DOMAIN_DATABASE_VERSION] as const
 
 const ACCEPTED_BACKUP_FORMATS: readonly BackupFormat[] = [BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]
@@ -39,6 +58,7 @@ const rawEnvelopeSchema = z.strictObject({
   appVersion: z.string().trim().min(1).max(64).optional(),
   exportedAt: Instant,
   data: z.unknown(),
+  assistant: assistantBackupSchema.optional(),
 })
 
 export type ParsedBackup = {
@@ -49,6 +69,7 @@ export type ParsedBackup = {
   appVersion?: string
   exportedAt: string
   data: Dataset
+  assistant?: AssistantBackup
 }
 
 export type DatasetSummary = {
@@ -80,6 +101,7 @@ export type BackupInspection = {
 
 export type RestoreContext = {
   expectedRevision: string
+  expectedAssistantRevision?: string
   currentSummary: DatasetSummary
 }
 
@@ -231,7 +253,10 @@ function parseEnvelope(raw: unknown) {
 }
 
 export function parseBackup(json: string): ParsedBackup {
-  const envelope = parseEnvelope(parseRawJson(json))
+  return validateBackup(parseEnvelope(parseRawJson(json)))
+}
+
+function validateBackup(envelope: z.infer<typeof rawEnvelopeSchema>): ParsedBackup {
   try {
     const migratedData = migrateBackupData(envelope.databaseVersion, envelope.data)
     const validated = validateDataset(migratedData)
@@ -243,6 +268,7 @@ export function parseBackup(json: string): ParsedBackup {
       ...(envelope.appVersion !== undefined ? { appVersion: envelope.appVersion } : {}),
       exportedAt: envelope.exportedAt,
       data: validated,
+      ...(envelope.assistant ? { assistant: envelope.assistant } : {}),
     }
   } catch (error) {
     if (error instanceof StorageError) throw error
@@ -283,7 +309,7 @@ export function summarizeDataset(data: Dataset): DatasetSummary {
 
 export function inspectBackup(json: string): BackupInspection {
   const envelope = parseEnvelope(parseRawJson(json))
-  const backup = parseBackup(json)
+  const backup = validateBackup(envelope)
   return {
     backup,
     sourceDatabaseVersion: envelope.databaseVersion,
@@ -291,24 +317,45 @@ export function inspectBackup(json: string): BackupInspection {
   }
 }
 
-export async function exportJSON(db: PlannerDatabase): Promise<string> {
-  const payload = await db.transaction('r', db.domainTables, async () => ({
+export function serializeBackup(data: Dataset, assistant?: AssistantBackup): string {
+  // Keep a single size and schema contract for import, share and download.
+  const json = JSON.stringify({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     schemaVersion: BACKUP_SCHEMA_VERSION,
     databaseVersion: DOMAIN_DATABASE_VERSION,
     appVersion: APP_VERSION,
     exportedAt: now(),
-    data: validateDataset(await readDataset(db)),
-  }))
-  return JSON.stringify(payload, null, 2)
+    data,
+    ...(assistant ? { assistant } : {}),
+  })
+  parseBackup(json)
+  return json
 }
 
-export async function readRestoreContext(db: PlannerDatabase): Promise<RestoreContext> {
-  return db.transaction('r', db.domainTables, async () => {
+// Erasing chat history must preserve the planner and the original recovery date.
+export function removeAssistantFromBackup(json: string): string {
+  const copy = parseEnvelope(parseRawJson(json))
+  delete copy.assistant
+  return JSON.stringify(copy)
+}
+
+export async function exportJSON(db: PlannerDatabase, includeAssistant = false): Promise<string> {
+  const tables = includeAssistant ? [...db.domainTables, ...db.assistantTables] : db.domainTables
+  const snapshot = await db.transaction('r', tables, async () => ({
+    data: await readDataset(db),
+    assistant: includeAssistant ? await readAssistantBackup(db) : undefined,
+  }))
+  return serializeBackup(snapshot.data, snapshot.assistant)
+}
+
+export async function readRestoreContext(db: PlannerDatabase, includeAssistant = false): Promise<RestoreContext> {
+  const tables = includeAssistant ? [...db.domainTables, ...db.assistantTables] : db.domainTables
+  return db.transaction('r', tables, async () => {
     const dataset = validateDataset(await readDataset(db))
     return {
       expectedRevision: formatRestoreRevision(db.name, dataset),
+      expectedAssistantRevision: includeAssistant ? JSON.stringify(await readAssistantBackup(db)) : undefined,
       currentSummary: summarizeDataset(dataset),
     }
   })
@@ -319,7 +366,7 @@ export async function restoreJSON(
   db: PlannerDatabase,
   json: string,
   confirmation: 'replace-all-data',
-  options?: { expectedRevision?: string },
+  options?: { expectedRevision?: string; expectedAssistantRevision?: string },
 ): Promise<ParsedBackup> {
   if (confirmation !== 'replace-all-data') {
     throw new StorageError('validation', t('backup.confirmRequired'))
@@ -338,9 +385,16 @@ export async function restoreJSON(
           const current = await readDataset(db)
           assertMatchingRevision(db.name, current, options.expectedRevision)
         }
-        const beforeKeys = new Map<string, { table: TableName; id: string }>()
-        for (const name of tableNames) {
-          const existingIds = await db.entity(name).toCollection().primaryKeys()
+        if (backup.assistant && (options?.expectedAssistantRevision === undefined ||
+            JSON.stringify(await readAssistantBackup(db)) !== options.expectedAssistantRevision)) {
+          throw new StorageError('conflict', t('backup.dbChangedSinceOpen'))
+        }
+        // A legacy or planner-only file leaves all assistant records untouched.
+        const names: readonly SyncTableName[] = backup.assistant ? [...tableNames, ...ASSISTANT_TABLE_NAMES] : tableNames
+        const contents = { ...backup.data, ...backup.assistant }
+        const beforeKeys = new Map<string, { table: SyncTableName; id: string }>()
+        for (const name of names) {
+          const existingIds = await db.syncTable(name).toCollection().primaryKeys()
           for (const rawId of existingIds) {
             const key = makeSyncKey(name, rawId)
             beforeKeys.set(key, { table: name, id: makeSyncId(name, rawId) })
@@ -351,11 +405,10 @@ export async function restoreJSON(
         )
 
         await runWithoutTracking(async () => {
-          for (const name of tableNames) {
-            await db.entity(name).clear()
-            if (backup.data[name].length > 0) {
-              await db.entity(name).bulkAdd(backup.data[name])
-            }
+          for (const name of names) {
+            const rows = contents[name]!
+            await db.syncTable(name).clear()
+            if (rows.length) await db.syncTable(name).bulkAdd(rows)
           }
         })
         validateDataset(await readDataset(db))
@@ -363,8 +416,8 @@ export async function restoreJSON(
         const syncTimestamp = Date.now()
         const restoredKeys = new Set<string>()
         const nextSyncRows: SyncRow[] = []
-        for (const name of tableNames) {
-          for (const row of backup.data[name]) {
+        for (const name of names) {
+          for (const row of contents[name]!) {
             const key = makeSyncKey(name, row.id)
             const id = makeSyncId(name, row.id)
             restoredKeys.add(key)

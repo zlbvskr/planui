@@ -19,7 +19,7 @@ export interface SyncRow {
   baseServerVersion: SyncServerVersion | null
 }
 
-export type SyncMetaKey = 'userId' | 'onboardedUserId' | 'deviceId' | 'lastSyncedAt' | `lastPulledAt:${SyncTableName}`
+export type SyncMetaKey = 'recoveryBeforeReplace' | 'userId' | 'onboardedUserId' | 'deviceId' | 'lastSyncedAt' | `lastPulledAt:${SyncTableName}`
 
 export interface SyncMetaEntry {
   key: SyncMetaKey

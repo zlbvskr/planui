@@ -183,7 +183,7 @@ export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }
   )
 }
 
-function RoutineEditor({ db, routine, close, onError }: {
+export function RoutineEditor({ db, routine, close, onError }: {
   db: PlannerDatabase
   routine?: Routine
   close: () => void

@@ -14,6 +14,7 @@ import { callGeminiWithRetry, runAssistantTurn } from './gemini'
 import {
   applyPendingPlan,
   buildPendingPlanFromDataset,
+  refreshPendingPlan,
   filterPendingPlanBySelection,
   formatPlanExecutionError,
   validatePendingPlanForDataset,
@@ -696,6 +697,36 @@ test('memory-only undo restores original IDs and metadata without changing unrel
   await db.assistantMemory.add(unrelated)
   await undos[0]!()
   assert.deepEqual(notes(), [unrelated, original])
+})
+
+test('approval rejects a stale title atomically, while unchecked edits do not block other tasks', async () => {
+  const { db, commands, ds } = memoryPlanFixture()
+  const plan = buildPendingPlanFromDataset(ds, ds.tasks.slice(0, 2).map(task => ({
+    name: 'editTask', args: { id: task.id, changes: { title: 'approved' } },
+  })), {}, 'en')
+  const original = ds.tasks[0]!.title
+  ds.tasks[1] = { ...ds.tasks[1]!, title: 'changed elsewhere' }
+  const apply = (proposed: typeof plan) => applyPendingPlan({ db, commands, plan: proposed, locale: 'en', onShowUndo: () => {} })
+  const result = await apply(plan)
+  assert.equal(result.ok, false)
+  assert.match(result.errors.join(' '), /changed after the preview/)
+  assert.equal(result.stalePreview, true)
+  const refreshed = await refreshPendingPlan(db, plan, 'en', 'UTC')
+  assert.match(refreshed.items[1]!.label, /changed elsewhere/)
+  assert.equal(ds.tasks[0]!.title, original)
+  const selected = filterPendingPlanBySelection(plan, new Set([plan.items[0]!.key]))
+  assert.equal((await apply(selected)).ok, true)
+  assert.equal(ds.tasks[0]!.title, 'approved')
+  assert.equal(ds.tasks[1]!.title, 'changed elsewhere')
+})
+
+test('deleting a routine cannot silently remove marks added since approval', async () => {
+  const { db, commands, ds } = memoryPlanFixture()
+  const plan = buildPendingPlanFromDataset(ds, [{ name: 'deleteRoutine', args: { id: IDS.routine } }], {}, 'en')
+  ds.routineMarks.push({ ...ds.routineMarks[0]!, id: crypto.randomUUID() })
+  const result = await applyPendingPlan({ db, commands, plan, locale: 'en' })
+  assert.equal(result.ok, false)
+  assert.match(result.errors.join(' '), /changed after the preview/)
 })
 
 test('mixed undo is atomic and does not overwrite newer task or note edits', async () => {

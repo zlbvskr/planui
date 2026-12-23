@@ -23,14 +23,10 @@ export function toggleSubtaskItem(subtasks: readonly TaskSubtask[], id: string):
   return subtasks.map(item => (item.id === id ? { ...item, done: !item.done } : item))
 }
 
-export function renameSubtaskItem(
-  subtasks: readonly TaskSubtask[],
-  id: string,
-  rawTitle: string,
-): TaskSubtask[] {
-  const title = rawTitle.trim()
-  if (!title) return [...subtasks]
-  return subtasks.map(item => (item.id === id ? { ...item, title } : item))
+// The last input belongs to the same draft even if the user skips the + button.
+export function collectSubtasks(items: readonly TaskSubtask[], pending: string): TaskSubtask[] {
+  const rows = items.map(item => ({ ...item, title: item.title.trim() })).filter(item => item.title)
+  return pending.trim() ? addSubtaskItem(rows, pending) : rows
 }
 
 export function removeSubtaskItem(subtasks: readonly TaskSubtask[], id: string): TaskSubtask[] {

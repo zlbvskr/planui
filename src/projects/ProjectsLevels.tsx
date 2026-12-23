@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { getProjectLifecycle } from '../domain/mission-graph'
 import type { buildMissionGraph, MissionRef, MissionState } from '../domain/mission-graph'
 import type { ProjectItem, ProjectLocation } from '../domain/project-tree'
@@ -186,6 +187,11 @@ export function ProjectsRootLevel({
 }) {
   const locale = useLocale()
   const hasFolderDrag = Boolean(folderDrag)
+  const [showAllFor, setShowAllFor] = useState<ProjectFilter | null>(null)
+  const matchingFolderIds = new Set(snapshot.projects.filter(p => isProjectVisibleInFilter(p, filter)).map(p => p.folderId))
+  const matchingFolders = filter === 'all' ? foldersSorted : foldersSorted.filter(f => matchingFolderIds.has(f.id))
+  const emptyCount = foldersSorted.length - matchingFolders.length
+  const displayedFolders = showAllFor === filter ? foldersSorted : matchingFolders
   const matchingRootProjects = rootProjects.filter(project => isProjectVisibleInFilter(project, filter))
   const hasVisibleProject = snapshot.projects.some(project => isProjectVisibleInFilter(project, filter))
   const filteredOut = filter !== 'all' && (filter !== 'active' || snapshot.projects.length > 0)
@@ -200,10 +206,10 @@ export function ProjectsRootLevel({
         </DsChip>
       </div>
 
-      {filter !== 'completed' && foldersSorted.length > 0 && (
+      {filter !== 'completed' && displayedFolders.length > 0 && (
         <DsCard flush className={hasFolderDrag ? 'proj-drag-overflow' : undefined}>
           <ul className="ds-row-list proj-folder-list">
-            {foldersSorted.map(folder => {
+            {displayedFolders.map(folder => {
               const projects = orderProjectsForFilter(
                 snapshot.projects.filter(p => p.folderId === folder.id),
                 filter,
@@ -225,7 +231,7 @@ export function ProjectsRootLevel({
                   contents={<FolderContentsPreview data={snapshot} projects={projects} dimQueued={filter === 'active'} />}
                   isEmptyFolder={isEmptyFolder}
                   entering={newFolderIds.has(folder.id)}
-                  canReorder={foldersSorted.length >= 2}
+                  canReorder={displayedFolders.length === foldersSorted.length && foldersSorted.length >= 2}
                   isReordering={isReordering}
                   isSettling={isReordering && Boolean(folderDrag?.settling)}
                   reorderOffsetY={isReordering ? folderDrag.offsetY : 0}
@@ -315,12 +321,17 @@ export function ProjectsRootLevel({
                 onSwipeDeleteProject,
                 projectDragProps: {
                   ...projectDragProps,
-                  canDropIntoFolder: foldersSorted.length > 0,
+                  canDropIntoFolder: displayedFolders.length > 0,
                 },
               }}
             />
           )}
 
+          {emptyCount > 0 && (
+            <DsButton variant="secondary" onClick={() => setShowAllFor(showAllFor === filter ? null : filter)}>
+              {showAllFor === filter ? t('projects.hideEmpty', undefined, locale) : t('projects.hiddenFolders', { count: emptyCount }, locale)}
+            </DsButton>
+          )}
           {!hasVisibleProject && (foldersSorted.length === 0 || filteredOut) && (
             <DsEmptyState
               icon="projects"

@@ -82,6 +82,9 @@ export function sortEvents<T extends Event>(events:readonly T[]) {
     (a.timing.kind==='timed'&&b.timing.kind==='timed'?a.timing.startInstant.localeCompare(b.timing.startInstant):0)||a.id.localeCompare(b.id))
 }
 export async function readUpcoming(db: PlannerDatabase, today: string, zone: string) {
-  const events = await db.entity('events').toArray()
+  return upcomingEvents(await db.entity('events').toArray(), today, zone)
+}
+
+export function upcomingEvents(events: readonly Event[], today: string, zone: string) {
   return sortEvents(events.map(event => nextEventOccurrence(event, today, zone)).filter((event): event is EventOccurrence => event !== null))
 }

@@ -1,3 +1,5 @@
+import { readAssistantBackup, serializeBackup } from '../backup/json'
+import { cloudRecovery, replacementWrites, ReplacementConflict } from './replacement'
 import { useSyncExternalStore } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { onAuthStateChanged, type Auth, type User } from 'firebase/auth'
@@ -56,8 +58,18 @@ export type FirstSignInPhase =
 
 export type FirstSignInChoice = 'merge' | 'replace-device' | 'replace-cloud'
 
-export interface FirstSignInSummary {
+export type FirstSignInSummary = Record<SyncTableName, number> & {
   totalRecords: number
+  assistantRecords: number
+}
+
+function signInSummary(count: (name: SyncTableName) => number): FirstSignInSummary {
+  const tables = Object.fromEntries(SYNC_TABLE_NAMES.map(name => [name, count(name)])) as Record<SyncTableName, number>
+  return {
+    ...tables,
+    totalRecords: SYNC_TABLE_NAMES.reduce((sum, name) => sum + tables[name], 0),
+    assistantRecords: ASSISTANT_TABLE_NAMES.reduce((sum, name) => sum + tables[name], 0),
+  }
 }
 
 export interface FirstSignInState {
@@ -114,18 +126,20 @@ export function countDatasetRecords(dataset: Dataset): number {
   return total
 }
 
-export function countActiveCloudDocs(events: readonly PullDocEvent[]): number {
-  const activeKeys = new Map<string, boolean>()
-  const sorted = [...events].sort(comparePullEvents)
-  for (const event of sorted) {
+function summarizeCloudDocs(events: readonly PullDocEvent[]) {
+  const active = new Map<string, SyncTableName>()
+  for (const event of [...events].sort(comparePullEvents)) {
     const key = makeSyncKey(event.table, event.recordId)
-    activeKeys.set(key, !event.doc.deleted)
+    if (event.doc.deleted) active.delete(key)
+    else active.set(key, event.table)
   }
-  let count = 0
-  for (const isActive of activeKeys.values()) {
-    if (isActive) count += 1
-  }
-  return count
+  const counts = new Map<SyncTableName, number>()
+  for (const name of active.values()) counts.set(name, (counts.get(name) ?? 0) + 1)
+  return signInSummary(name => counts.get(name) ?? 0)
+}
+
+export function countActiveCloudDocs(events: readonly PullDocEvent[]): number {
+  return summarizeCloudDocs(events).totalRecords
 }
 
 export function isLocalDatasetDefaultOrEmpty(dataset: Dataset): boolean {
@@ -157,11 +171,12 @@ class SignInDataChanged extends Error {
 // Compare the actual rows from one IndexedDB snapshot. Assistant-only edits
 // don't advance the planner's write counter.
 async function inspectLocalData(db: PlannerDatabase, dataset: Dataset) {
-  const assistant = await Promise.all(db.assistantTables.map(table => table.toArray()))
-  const assistantCount = assistant.reduce((total, rows) => total + rows.length, 0)
+  const assistant = await readAssistantBackup(db)
+  const summary = signInSummary(name => isAssistantTableName(name) ? assistant[name].length : dataset[name].length)
   return {
-    empty: assistantCount === 0 && isLocalDatasetDefaultOrEmpty(dataset),
-    totalRecords: countDatasetRecords(dataset) + assistantCount,
+    empty: summary.assistantRecords === 0 && isLocalDatasetDefaultOrEmpty(dataset),
+    summary,
+    assistant,
     revision: JSON.stringify([dataset, assistant]),
   }
 }
@@ -242,7 +257,7 @@ export async function replaceDeviceWithCloudData(
   db: PlannerDatabase,
   cloudDocs: readonly PullDocEvent[],
   uid: string,
-  options?: { nowMs?: number; expectedRevision?: string; stillActive?: () => boolean },
+  options?: { nowMs?: number; expectedRevision?: string; stillActive?: () => boolean; keepRecovery?: boolean },
 ): Promise<{ appliedCount: number; quarantinedCount: number }> {
   const nowMs = options?.nowMs ?? Date.now()
   let appliedCount = 0
@@ -354,6 +369,10 @@ export async function replaceDeviceWithCloudData(
         if (current.revision !== options.expectedRevision || onboarded || options.stillActive?.() === false) {
           throw new SignInDataChanged()
         }
+      }
+      if (options?.keepRecovery) {
+        const recovery = serializeBackup(currentDataset, await readAssistantBackup(db))
+        await db.syncMeta.put({ key: 'recoveryBeforeReplace', value: recovery })
       }
       const localSettings = currentDataset.settings[0]
       const localTheme = localSettings?.theme ?? getThemePreference()
@@ -545,8 +564,8 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
       uid,
       email,
       error: changed ? t('sync.dataChanged') : null,
-      localSummary: { totalRecords: current.totalRecords },
-      cloudSummary: { totalRecords: countActiveCloudDocs(docs) },
+      localSummary: current.summary,
+      cloudSummary: summarizeCloudDocs(docs),
     })
   }
 
@@ -723,7 +742,7 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
 
       try {
         await withFirstSignInLock(uid, token, async () => {
-          if (choice === 'replace-cloud') {
+          if (choice !== 'merge') {
             const latest = await adapter.fetchAllCloudDocs(uid)
             if (token !== authToken) return
             if (!deepEqualSyncValue(cloudDocs, latest)) {
@@ -759,6 +778,7 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
             await replaceDeviceWithCloudData(db, cloudDocs, uid, {
               nowMs: nowMs(),
               expectedRevision: revision,
+              keepRecovery: true,
               stillActive: () => token === authToken,
             })
             if (token !== authToken) return
@@ -768,22 +788,45 @@ export function createAuthSyncCoordinator(deps: FirstSignInDeps = {}): AuthSyncC
             return
           }
 
-          // 'replace-cloud'
-          await adapter.deleteAllUserCloudData(uid)
-          if (token !== authToken) return
-          await db.transaction('rw', db.tables, async () => {
-            await markExistingRowsDirtyPreservingTimestamps(db, nowMs(), {
-              resetBaseVersion: true,
-              forceNowModifiedAt: true,
-              clearTombstones: true,
+          await withDbWriteLock(db.name, async () => {
+            const deviceId = await getOrCreateSyncDeviceIdForDb(db)
+            const changes = await db.transaction('rw', db.tables, async () => {
+              const data = await readDataset(db)
+              const { revision: currentRevision, assistant } = await inspectLocalData(db, data)
+              if (currentRevision !== revision || token !== authToken) throw new SignInDataChanged()
+              const writes = replacementWrites({ ...validateDataset(data), ...assistant }, cloudDocs, deviceId, nowMs())
+              if (writes.length) {
+                const recovery = cloudRecovery(cloudDocs, data)
+                await db.syncMeta.put({ key: 'recoveryBeforeReplace', value: recovery })
+              }
+              return writes
             })
-            for (const table of SYNC_TABLE_NAMES) {
-              await db.syncMeta.put({ key: `lastPulledAt:${table}`, value: null })
+            if (token !== authToken) return
+            try {
+              await adapter.replaceCloudAtomically(uid, changes, () => token === authToken)
+            } catch (error) {
+              if (error instanceof ReplacementConflict) {
+                const latest = await adapter.fetchAllCloudDocs(uid)
+                if (token === authToken) pendingCloudDocs = latest
+                throw new SignInDataChanged()
+              }
+              throw new Error(t('sync.replaceFailed'), { cause: error })
             }
-            await db.syncMeta.put({ key: 'lastSyncedAt', value: null })
-            await db.syncMeta.put({ key: 'userId', value: uid })
-            await db.syncMeta.put({ key: 'onboardedUserId', value: uid })
-            await db.syncConflicts.clear()
+            if (token !== authToken) return
+            await db.transaction('rw', db.tables, async () => {
+              const latest = await inspectLocalData(db, await readDataset(db))
+              if (token !== authToken || latest.revision !== revision) throw new SignInDataChanged()
+              // Rebuild the sync baseline from confirmed server snapshots. No
+              // second upload and no interval with an empty cloud collection.
+              await db.syncRows.clear()
+              for (const table of SYNC_TABLE_NAMES) {
+                await db.syncMeta.put({ key: `lastPulledAt:${table}`, value: null })
+              }
+              await db.syncMeta.put({ key: 'lastSyncedAt', value: null })
+              await db.syncMeta.put({ key: 'userId', value: uid })
+              await db.syncMeta.put({ key: 'onboardedUserId', value: uid })
+              await db.syncConflicts.clear()
+            })
           })
           await refreshSyncCounts(db)
           if (token !== authToken) return

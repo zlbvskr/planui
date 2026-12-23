@@ -1,3 +1,4 @@
+import { planSnapshots } from './plan-snapshot'
 import { Temporal } from '@js-temporal/polyfill'
 import type { Table } from 'dexie'
 import { ZodError } from 'zod'
@@ -51,6 +52,7 @@ export interface PendingPlanItem {
 }
 
 export interface PendingPlan {
+  snapshots: ReturnType<typeof planSnapshots>
   writes: ProposedWriteCall[]
   memory: { add: string[]; remove: MemoryNoteReference[] }
   items: PendingPlanItem[]
@@ -64,6 +66,7 @@ export interface PendingPlan {
 
 export interface ApplyPlanResult {
   ok: boolean
+  stalePreview?: boolean
   errors: string[]
   planSummary: string
   appliedWrites: number
@@ -1517,6 +1520,7 @@ export function buildPendingPlanFromDataset(
   const counts = summarizePlanCounts(items)
   return {
     writes: [...writes],
+    snapshots: writes.length ? structuredClone(planSnapshots(data, writes)) : [],
     memory: cleanMemory,
     items,
     validationErrors,
@@ -1536,12 +1540,21 @@ export async function buildPendingPlan(
   return buildPendingPlanFromDataset(data, writes, memory, locale, defaultTimeZone, memoryNotes)
 }
 
+// Only refresh the preview, never repeat a write. Keep the exact memory IDs
+// from the previous request even if a different note now has the same text.
+export function refreshPendingPlan(db: PlannerDatabase, plan: PendingPlan, locale: Locale, zone: string) {
+  return buildPendingPlan(db, plan.writes, {
+    add: plan.memory.add, remove: plan.memory.remove.map(note => note.text),
+  }, locale, zone, plan.memory.remove)
+}
+
 export function filterPendingPlanBySelection(
   plan: PendingPlan,
   selectedKeys: ReadonlySet<string>,
 ): PendingPlan {
   const selectedItems: PendingPlanItem[] = []
   const selectedWrites: ProposedWriteCall[] = []
+  const snapshots: PendingPlan['snapshots'] = []
   const memoryAdd: string[] = []
   const memoryRemove: MemoryNoteReference[] = []
 
@@ -1552,6 +1565,7 @@ export function filterPendingPlanBySelection(
       if (!writeCall) continue
       const nextIndex = selectedWrites.length
       selectedWrites.push(writeCall)
+      snapshots.push(plan.snapshots[item.writeIndex]!)
       selectedItems.push({ ...item, writeIndex: nextIndex })
     } else if (item.memoryChange) {
       if (item.memoryChange.op === 'add') memoryAdd.push(item.memoryChange.text)
@@ -1562,6 +1576,7 @@ export function filterPendingPlanBySelection(
 
   return {
     writes: selectedWrites,
+    snapshots,
     memory: { add: memoryAdd, remove: memoryRemove },
     items: selectedItems,
     validationErrors: plan.validationErrors,
@@ -1828,10 +1843,15 @@ export async function applyPendingPlan(options: {
 
   const hasMemory = plan.memory.add.length > 0 || plan.memory.remove.length > 0
   let applied
+  let stalePreview = false
   let activeStep: { index: number; label: string } | null = null
   try {
     applied = await commands.runAtomic(async () => {
       const before = writes.length ? await readDataset(db) : null
+      if (before && !deepEqualSyncValue(plan.snapshots, planSnapshots(before, writes))) {
+        stalePreview = true
+        throw new StorageError('conflict', t('assistant.planStale', undefined, locale))
+      }
       const stageProjectById = new Map((before?.stages ?? []).map(s => [s.id, s.projectId]))
       const aliases: PlanReferences = new Map()
       for (let idx = 0; idx < writes.length; idx += 1) {
@@ -1854,6 +1874,7 @@ export async function applyPendingPlan(options: {
   } catch (error) {
     return {
       ok: false,
+      ...(stalePreview ? { stalePreview: true } : {}),
       errors: [formatPlanExecutionError(error, activeStep, locale)],
       planSummary: '',
       appliedWrites: 0,

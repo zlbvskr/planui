@@ -4,6 +4,12 @@ import { AssistantScreen } from './assistant/AssistantScreen'
 import { useAuth } from './auth/AuthProvider'
 import { SignInGate } from './auth/SignInGate'
 import { DayView } from './DayView'
+import { useToday } from './useToday'
+import { countDayTasks } from './ready/action-queue'
+import { upcomingEvents } from './data/month'
+import { RoutineEditor } from './routines/RoutinesPanel'
+import { showUndoToast } from './ui/undo-toast'
+import type { Routine } from './domain/types'
 import { headerDateLabel, Temporal } from './calendar'
 import { fullMonthName } from './month/monthScroll'
 import {
@@ -23,13 +29,14 @@ import { initAppServiceWorker, usePwaUpdateState } from './pwa/sw'
 import { DataPanel } from './ui/DataPanel'
 import { FirstSignInSheet } from './ui/FirstSignInSheet'
 import { SyncIndicator } from './ui/SyncIndicator'
-import { useAppSettings, useDatabase } from './data/queries'
+import { TaskBoardContext, useAppSettings, useDatabase, useTaskBoard } from './data/queries'
 import { commands, database } from './data/client'
 import { subscribeDbLifecycle } from './data/coordination'
 import type { DbLifecycleState } from './data/coordination'
 import { ensurePersistentStorageOnce } from './pwa/storage-health'
 import { applySafeAppUpdate } from './pwa/sw'
 import { ProjectsView } from './ProjectsView'
+import { TaskNavigation, type LeaveTask } from './ready/task-navigation'
 import { AddReady } from './ready/AddReady'
 import { GoalsView } from './goals/GoalsView'
 import { BalanceView } from './balance/BalanceView'
@@ -108,6 +115,8 @@ export function App() {
   const [visibleMonth, setVisibleMonth] = useState<Temporal.PlainDate | null>(null)
   const [dayJumpRequest, setDayJumpRequest] = useState(0)
   const [scheduleTaskRequest, setScheduleTaskRequest] = useState<{ id: string; serial: number }>()
+  const [openEventRequest, setOpenEventRequest] = useState<{ id: string; date: string; instant?: string }>()
+  const [routineEditor, setRoutineEditor] = useState<Routine | null>(null)
   const [openTaskRequest, setOpenTaskRequest] = useState<{ taskId: string; serial: number }>()
   const [folderJumpRequest, setFolderJumpRequest] = useState<{
     folderId: string | null
@@ -129,18 +138,35 @@ export function App() {
   const isDesktopLayout = useIsDesktopLayout()
   const resolvedTheme = useResolvedTheme()
 
-  const applyRoute = useCallback((next: AppRoute) => {
-    routeRef.current = next
-    setRoute(next)
-    setMountedTabs(previous => previous.has(next.activeTab) ? previous : new Set([...previous, next.activeTab]))
-    if (next.activeTab === 'day' || next.activeTab === 'month') setDayMode(next.activeTab)
-    saveNavPatch({ activeTab: next.activeTab, strategyView: next.strategyView })
-    if (typeof window !== 'undefined') replaceRouteHash(next)
+  const leaveTask = useRef<LeaveTask | null>(null)
+  const afterEditor = useCallback((proceed: () => void) => {
+    if (leaveTask.current) leaveTask.current(proceed)
+    else proceed()
   }, [])
 
-  const revealTask = useCallback(() => {
-    setTabletInspectorOpen(true)
-    if (routeRef.current.assistantOpen) applyRoute({ ...routeRef.current, assistantOpen: false })
+  const applyRoute = useCallback((next: AppRoute, after?: () => void) => {
+    const navigate = () => {
+      routeRef.current = next
+      setRoute(next)
+      setMountedTabs(previous => previous.has(next.activeTab) ? previous : new Set([...previous, next.activeTab]))
+      if (next.activeTab === 'day' || next.activeTab === 'month') setDayMode(next.activeTab)
+      saveNavPatch({ activeTab: next.activeTab, strategyView: next.strategyView })
+      if (typeof window !== 'undefined') replaceRouteHash(next)
+      after?.()
+    }
+    if (next.activeTab !== routeRef.current.activeTab) {
+      // A hash navigation may already have changed the URL when the user cancels.
+      replaceRouteHash(routeRef.current)
+      afterEditor(() => {
+        setTabletInspectorOpen(false)
+        navigate()
+      })
+    } else navigate()
+  }, [afterEditor])
+
+  const setTaskVisible = useCallback((visible: boolean) => {
+    setTabletInspectorOpen(visible)
+    if (visible && routeRef.current.assistantOpen) applyRoute({ ...routeRef.current, assistantOpen: false })
   }, [applyRoute])
 
   const openAssistantSettings = useCallback(() => {
@@ -148,13 +174,12 @@ export function App() {
     setSettingsSection('assistant')
   }, [applyRoute])
 
-  const openTab = useCallback((tab: NavTabId) => {
-    applyRoute({ ...routeRef.current, activeTab: tab, assistantOpen: false })
+  const openTab = useCallback((tab: NavTabId, after?: () => void) => {
+    applyRoute({ ...routeRef.current, activeTab: tab, assistantOpen: false }, after)
   }, [applyRoute])
 
   const handleScheduleTask = useCallback((id: string) => {
-    openTab('day')
-    setScheduleTaskRequest(previous => ({ id, serial: (previous?.serial ?? 0) + 1 }))
+    openTab('day', () => setScheduleTaskRequest(previous => ({ id, serial: (previous?.serial ?? 0) + 1 })))
   }, [openTab])
 
   useEffect(() => {
@@ -210,21 +235,26 @@ export function App() {
   const savedLanguage = settingsValue?.language
   const timeZone = settingsValue?.plannerTimeZone || (storage?.ok ? storage.value.plannerTimeZone : 'UTC')
 
+  const todayStr = useToday(timeZone).toString()
+  const board = useTaskBoard(database, todayStr, dbReady)
+  const boardContext = useMemo(() => ({ db: database, date: todayStr, board }), [todayStr, board])
+  const dayOpenCount = useMemo(() => board?.ok ? countDayTasks(board.value, todayStr, timeZone) : 0,
+    [board, todayStr, timeZone])
   const liveMeta = useLiveQuery(
     async () => {
       if (!dbReady) return null
-      const [folders, projects, tasks, goals, wishes, events, placements] = await Promise.all([
+      const [folders, projects, goals, wishes, events, routines] = await Promise.all([
         database.entity('folders').toArray(),
         database.entity('projects').toArray(),
-        database.entity('tasks').toArray(),
         database.entity('goals').toArray(),
         database.entity('wishes').toArray(),
         database.entity('events').toArray(),
-        database.entity('taskPlacements').toArray(),
+        database.entity('routines').toArray(),
       ])
-      return { folders, projects, tasks, goals, wishes, events, placements }
+      const upcoming = upcomingEvents(events, todayStr, timeZone)
+      return { folders, projects, goals, wishes, events, routines, upcoming }
     },
-    [dbReady],
+    [dbReady, todayStr, timeZone],
   )
 
   useEffect(() => {
@@ -360,13 +390,12 @@ export function App() {
 
   const openFolderInProjects = useCallback(
     (folderId: string | null, projectId: string | null = null, taskId: string | null = null) => {
-      openTab('projects')
-      setFolderJumpRequest(prev => ({
+      openTab('projects', () => setFolderJumpRequest(prev => ({
         folderId,
         projectId,
         taskId,
         serial: (prev?.serial ?? 0) + 1,
-      }))
+      })))
     },
     [openTab],
   )
@@ -376,15 +405,13 @@ export function App() {
       if (task.projectId) {
         openFolderInProjects(folderByProject.get(task.projectId) ?? null, task.projectId, task.id)
       } else {
-        openTab('day')
-        setOpenTaskRequest(prev => ({ taskId: task.id, serial: (prev?.serial ?? 0) + 1 }))
+        openTab('day', () => setOpenTaskRequest(prev => ({ taskId: task.id, serial: (prev?.serial ?? 0) + 1 })))
       }
     },
     [openFolderInProjects, openTab],
   )
 
   const shellMetadata = useMemo(() => {
-    const todayStr = Temporal.Now.plainDateISO(timeZone).toString()
     if (!liveMeta) {
       return {
         navItems: tabs.map<BentoNavItem>(tab => ({ id: tab.id, label: t(tab.labelKey, undefined, locale), icon: tab.icon })),
@@ -393,7 +420,7 @@ export function App() {
       }
     }
 
-    const { folders, projects, tasks, goals, wishes, events, placements } = liveMeta
+    const { folders, projects, goals, wishes, events, routines, upcoming } = liveMeta
     const sortedFolders = [...folders].sort((a, b) => a.order - b.order)
     const activeProjectCountByFolder = new Map<string, number>()
     const folderByProject = new Map<string, string | null>()
@@ -411,9 +438,7 @@ export function App() {
       }
     }
 
-    const activePlacementsToday = new Set(placements.filter(pl => !pl.endedAt && pl.date === todayStr).map(pl => pl.taskId))
-    const dayOpenCount = tasks.filter(task => !task.completedAt && (task.isReady || activePlacementsToday.has(task.id))).length
-    const monthUpcomingCount = events.filter(ev => ev.date >= todayStr).length
+    const monthUpcomingCount = upcoming.length
     const strategyOpenCount = goals.filter(g => !g.completedAt && !g.archivedAt).length
     const wishesOpenCount = wishes.filter(w => !w.purchasedAt).length
 
@@ -439,6 +464,9 @@ export function App() {
       projectCount: activeProjectCountByFolder.get(folder.id) ?? 0,
     }))
 
+    if (!cmdPaletteOpen) return { navItems, folderLinks, paletteEntries: [] }
+    const tasks = board?.ok ? board.value.all.map(view => view.task) : []
+    const nextById = new Map(upcoming.map(event => [event.id, event]))
     const paletteEntries: CommandPaletteEntry[] = [
       ...tabs.map<CommandPaletteEntry>(tab => ({
         id: `nav:${tab.id}`,
@@ -515,6 +543,27 @@ export function App() {
           icon: 'day',
           onSelect: () => openTaskById(task, folderByProject),
         })),
+      ...events.map<CommandPaletteEntry>(series => {
+        const event = nextById.get(series.id) ?? series
+        const instant = event.timing.kind === 'timed' ? event.timing.startInstant : undefined
+        return {
+          id: `event:${event.id}`,
+          group: 'events',
+          title: event.title,
+          meta: headerDateLabel(Temporal.PlainDate.from(event.date), locale),
+          keywords: event.date,
+          icon: 'calendar',
+          onSelect: () => openTab('day', () => setOpenEventRequest({ id: event.id, date: event.date, instant })),
+        }
+      }),
+      ...routines.map<CommandPaletteEntry>(routine => ({
+        id: `routine:${routine.id}`,
+        group: 'routines',
+        title: routine.title,
+        icon: 'repeat',
+        meta: t(routine.kind === 'daily' ? 'routines.daily' : 'routines.weekly', undefined, locale),
+        onSelect: () => setRoutineEditor(routine),
+      })),
       ...goals
         .filter(g => !g.archivedAt && !g.completedAt)
         .map<CommandPaletteEntry>(goal => ({
@@ -524,8 +573,8 @@ export function App() {
           meta: goal.deadline ?? undefined,
           icon: 'goals',
           onSelect: () => {
-            setSearchTarget({ kind: 'goal', id: goal.id })
-            applyRoute({ ...routeRef.current, activeTab: 'strategy', strategyView: 'goals', assistantOpen: false })
+            applyRoute({ ...routeRef.current, activeTab: 'strategy', strategyView: 'goals', assistantOpen: false },
+              () => setSearchTarget({ kind: 'goal', id: goal.id }))
           },
         })),
       ...wishes
@@ -537,14 +586,13 @@ export function App() {
           meta: wish.price ? `${wish.price.amount} ${wish.price.currency}` : undefined,
           icon: 'wishes',
           onSelect: () => {
-            setSearchTarget({ kind: 'wish', id: wish.id })
-            openTab('wishes')
+            openTab('wishes', () => setSearchTarget({ kind: 'wish', id: wish.id }))
           },
         })),
     ]
 
     return { navItems, folderLinks, paletteEntries }
-  }, [liveMeta, timeZone, locale, resolvedTheme, openTab, applyRoute, handleToggleTheme, openFolderInProjects, openTaskById])
+  }, [liveMeta, board, dayOpenCount, cmdPaletteOpen, timeZone, locale, resolvedTheme, openTab, applyRoute, handleToggleTheme, openFolderInProjects, openTaskById])
 
   if (!auth.loading && !auth.user && !auth.localMode) {
     return <SignInGate />
@@ -566,7 +614,7 @@ export function App() {
     wishes: 'shell.navSubtitleWishes',
   }
 
-  const mainStageContent = (
+  const stage = (
     <main id="main-content" className={usesBottomDock ? 'app-tab-stage' : 'main-section'}>
       {schemaConflictMessage ? (
         <div className="ds-card ds-stack-2" role="alert">
@@ -608,6 +656,8 @@ export function App() {
                 monthTodayRequest={resetRequests.month}
                 scheduleTaskRequest={scheduleTaskRequest}
                 openTaskRequest={openTaskRequest}
+                openEventRequest={openEventRequest}
+                onEventOpened={() => setOpenEventRequest(undefined)}
               />
             </div>
           )}
@@ -680,6 +730,7 @@ export function App() {
     </main>
   )
 
+  const mainStageContent = <TaskBoardContext.Provider value={boardContext}>{stage}</TaskBoardContext.Provider>
   const mobileShell = (
     <>
       <header className="app-header">
@@ -713,7 +764,11 @@ export function App() {
           )}
         </div>
         <div className="app-header-actions">
-          <SyncIndicator onOpenSettings={() => setSettingsSection('general')} />
+          <SyncIndicator onOpenSettings={() => setSettingsSection('general')} compact />
+          <DsIconButton variant="ghost" aria-label={t('shell.quickSearch', undefined, locale)}
+            aria-haspopup="dialog" onClick={() => setCmdPaletteOpen(true)}>
+            <DsIcon name="search" size={20} />
+          </DsIconButton>
           <DsIconButton
             variant="ghost"
             aria-label={t('header.openAssistant', undefined, locale)}
@@ -885,17 +940,18 @@ export function App() {
           }
           tabletInspectorOpen={tabletInspectorOpen}
           updateReady={updateReady}
-          revealTask={revealTask}
+          setTaskVisible={setTaskVisible}
           onToggleTabletInspector={() => {
             if (assistantOpen) {
               applyRoute({ ...routeRef.current, assistantOpen: false })
               setTabletInspectorOpen(false)
-            } else setTabletInspectorOpen(prev => !prev)
+            } else if (tabletInspectorOpen) afterEditor(() => setTabletInspectorOpen(false))
+            else setTabletInspectorOpen(true)
           }}
           onSelectTab={tab => {
             if (tab === active.id) {
               setSettingsSection(null)
-              setResetRequests(prev => ({ ...prev, [tab]: prev[tab] + 1 }))
+              afterEditor(() => setResetRequests(prev => ({ ...prev, [tab]: prev[tab] + 1 })))
               return
             }
             openTab(tab)
@@ -908,7 +964,7 @@ export function App() {
           onOpenSettings={() => setSettingsSection('general')}
           mobileShell={mobileShell}
         >
-          {mainStageContent}
+          <TaskNavigation.Provider value={leaveTask}>{mainStageContent}</TaskNavigation.Provider>
         </DsShell>
       </BottomDockContext.Provider>
       {isDesktopLayout && <UndoToast />}
@@ -918,8 +974,13 @@ export function App() {
           zone={timeZone}
           defaultDate={effectiveDayDate.toString()}
           defaultDurationMinutes={settingsValue?.defaultDurationMinutes ?? 30}
+          stepMinutes={settingsValue?.timeStepMinutes}
           close={() => setQuickNewOpen(false)}
         />
+      )}
+      {routineEditor && (
+        <RoutineEditor db={database} routine={routineEditor} close={() => setRoutineEditor(null)}
+          onError={message => { showUndoToast({ message }) }} />
       )}
       <DsCommandPalette
         open={cmdPaletteOpen}

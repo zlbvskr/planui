@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run planner tests
+        run: npm test
+
       - name: Build production PWA
         env:
           VITE_BASE: /planui/

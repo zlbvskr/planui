@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
 import type { ChangeEvent } from 'react'
 import { AssistantSettingsSection } from '../assistant/AssistantSettingsSection'
 import { AccountSyncSection } from './AccountSyncSection'
@@ -85,6 +86,8 @@ export function DataPanel({
   const [staged, setStaged] = useState<StagedRestore | null>(null)
   const [dbLifecycle, setDbLifecycle] = useState<DbLifecycleState>(() => ({ versionChange: null, blocked: false }))
   const [storageHealth, setStorageHealth] = useState<StorageHealthStatus | null>(null)
+  const [includeAssistant, setIncludeAssistant] = useState(false)
+  const hasRecovery = useLiveQuery(() => database.syncMeta.where('key').equals('recoveryBeforeReplace').count(), [])
   const [backupTick, setBackupTick] = useState(0)
   const pwaUpdate = usePwaUpdateState()
   const canShare = useMemo(() => canShareBackupFile(), [])
@@ -137,8 +140,9 @@ export function DataPanel({
     setError(null)
     if (!keepNotice) setNotice(null)
 
+    const withChats = keepNotice ? Boolean(staged?.inspection.backup.assistant) : includeAssistant
     if (canShare && !keepNotice) {
-      const shared = await attempt(shareBackup)
+      const shared = await attempt(() => shareBackup(withChats))
       if (shared.ok) {
         if (shared.value === 'shared') {
           setNotice({ key: 'data.backupShared' })
@@ -151,7 +155,7 @@ export function DataPanel({
       // Fallback to direct file download if Web Share API fails
     }
 
-    const result = await attempt(downloadBackup)
+    const result = await attempt(() => downloadBackup(withChats))
     if (!result.ok) {
       setError(result.error.message)
     } else {
@@ -171,17 +175,22 @@ export function DataPanel({
     event.target.value = ''
     if (!file) return
 
+    await inspectFile(file)
+  }
+
+  async function inspectFile(file?: File) {
     setBusyAction('inspect')
     setError(null)
     setNotice(null)
     setStaged(null)
 
     const result = await attempt(async () => {
-      assertBackupByteSize(file.size)
-      const rawJson = await file.text()
+      if (file) assertBackupByteSize(file.size)
+      const rawJson = file ? await file.text() : (await database.syncMeta.get('recoveryBeforeReplace'))?.value
+      if (typeof rawJson !== 'string') throw new Error(t('backup.empty'))
       const inspection = inspectBackup(rawJson)
-      const context = await readRestoreContext(database)
-      return { fileName: file.name, rawJson, inspection, context }
+      const context = await readRestoreContext(database, Boolean(inspection.backup.assistant))
+      return { fileName: file?.name ?? t('backup.recoveryTitle'), rawJson, inspection, context }
     })
 
     if (!result.ok) {
@@ -196,7 +205,7 @@ export function DataPanel({
     if (!staged) return
     setBusyAction('inspect')
     setError(null)
-    const result = await attempt(() => readRestoreContext(database))
+    const result = await attempt(() => readRestoreContext(database, Boolean(staged.inspection.backup.assistant)))
     if (!result.ok) {
       setError(result.error.message)
     } else {
@@ -214,6 +223,7 @@ export function DataPanel({
     const result = await attempt(() =>
       restoreJSON(database, staged.rawJson, 'replace-all-data', {
         expectedRevision: staged.context.expectedRevision,
+        expectedAssistantRevision: staged.context.expectedAssistantRevision,
       }),
     )
 
@@ -405,6 +415,16 @@ export function DataPanel({
         <div className="ds-stack-2">
           {!staged && (
             <>
+              <label className="ds-t-body">
+                <input type="checkbox" checked={includeAssistant} disabled={busy} onChange={e => setIncludeAssistant(e.target.checked)} />
+                {' '}{t('backup.chats', undefined, locale)}
+              </label>
+              <p className="ds-t-meta">{t('backup.chatsNote', undefined, locale)}</p>
+              {hasRecovery ? (
+                <DsButton variant="secondary" disabled={busy} onClick={() => { void inspectFile() }}>
+                  {t('backup.recovery', undefined, locale)}
+                </DsButton>
+              ) : null}
               <div className="ds-data-actions-grid">
                 <DsButton
                   variant="secondary"
@@ -525,6 +545,12 @@ export function DataPanel({
                 )}
               </div>
 
+              <p className="ds-t-meta">
+                {staged.inspection.backup.assistant ? t('backup.assistantWarning', {
+                  messages: staged.inspection.backup.assistant.assistantMessages.length,
+                  notes: staged.inspection.backup.assistant.assistantMemory.length,
+                }, locale) : t('backup.plannerOnly', undefined, locale)}
+              </p>
               <dl className="data-summary-grid">
                 <div>
                   <dt>{t('data.summaryRecords', undefined, locale)}</dt>

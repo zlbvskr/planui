@@ -1,10 +1,8 @@
 import { z } from 'zod'
 
 /**
- * Assistant tables are LOCAL, NON-DOMAIN tables. They are intentionally not part of
- * `tableNames`/`schemas` in src/domain, so validateDataset, repairDataset and the JSON backup
- * never see them. They are registered in the sync tracking layer and sync engine only
- * (Firestore layout users/{uid}/{table}/{id}, tombstones, last-write-wins, no integrity repair).
+ * Assistant tables are outside the planner domain. Only opted-in exports
+ * and pre-replacement recovery copies include these tables.
  */
 export const ASSISTANT_TABLE_NAMES = ['assistantThreads', 'assistantMessages', 'assistantMemory'] as const
 export type AssistantTableName = (typeof ASSISTANT_TABLE_NAMES)[number]

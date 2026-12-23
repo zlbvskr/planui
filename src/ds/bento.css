@@ -516,6 +516,8 @@
     padding: 16px;
   }
 
+  .bento-tablet-dismiss { display: flex; justify-content: flex-end; }
+  .bento-inspector:has(.bento-inspector-details) .bento-tablet-dismiss { display: none; }
   .bento-inspector-backdrop .bento-inspector {
     width: min(100%, 380px);
     height: 100%;
@@ -585,6 +587,17 @@
 }
 
 /* Command Palette (Ctrl/Cmd+K) */
+.bento-cmdk-close { display: none; }
+@media (max-width: 899px) {
+  .bento-cmdk-dialog .bento-cmdk-close { display: flex; }
+  .bento-cmdk-dialog .bento-cmdk-esc, .bento-cmdk-dialog .bento-cmdk-footer { display: none; }
+  .bento-cmdk-dialog .bento-kbd { width: 40px; height: 40px; justify-content: center; }
+  .bento-cmdk-dialog .bento-cmdk-input { font-size: 1rem; }
+  .bento-cmdk-dialog .bento-cmdk-input-row { padding-block: 6px; }
+  .bento-cmdk-dialog .bento-cmdk-item { min-height: 44px; }
+  .bento-cmdk-backdrop:has(.bento-cmdk-dialog) { padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px 10px; }
+}
+
 .bento-cmdk-backdrop {
   position: fixed;
   inset: 0;

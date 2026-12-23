@@ -7,7 +7,7 @@ import { t, useLocale } from '../i18n'
 
 export interface CommandPaletteEntry {
   id: string
-  group: 'nav' | 'actions' | 'tasks' | 'projects' | 'folders' | 'goals' | 'wishes'
+  group: 'nav' | 'actions' | 'tasks' | 'projects' | 'folders' | 'goals' | 'wishes' | 'events' | 'routines'
   title: string
   meta?: string
   badge?: string
@@ -20,6 +20,8 @@ const GROUP_ORDER: readonly CommandPaletteEntry['group'][] = [
   'nav',
   'actions',
   'tasks',
+  'events',
+  'routines',
   'projects',
   'folders',
   'goals',
@@ -65,6 +67,7 @@ export function DsCommandPalette({
         const hay = `${entry.title} ${entry.meta ?? ''} ${entry.badge ?? ''} ${entry.keywords ?? ''}`.toLowerCase()
         return hay.includes(q)
       })
+      .sort((a, b) => Number(b.title.toLowerCase() === q) - Number(a.title.toLowerCase() === q))
       .slice(0, 32)
   }, [entries, query])
 
@@ -109,12 +112,18 @@ export function DsCommandPalette({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [open, flatItems, activeIndex, onClose])
 
+  useEffect(() => {
+    if (open) dialogRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeIndex])
+
   if (!open) return null
 
   const groupLabel = (group: CommandPaletteEntry['group']): string => {
     switch (group) {
       case 'nav': return t('cmdPalette.groupNav', undefined, locale)
       case 'actions': return t('cmdPalette.groupActions', undefined, locale)
+      case 'events': return t('month.eventsTitle', undefined, locale)
+      case 'routines': return t('routines.title', undefined, locale)
       case 'tasks': return t('cmdPalette.groupTasks', undefined, locale)
       case 'projects': return t('cmdPalette.groupProjects', undefined, locale)
       case 'folders': return t('cmdPalette.groupFolders', undefined, locale)
@@ -157,7 +166,8 @@ export function DsCommandPalette({
             aria-label={t('common.close', undefined, locale)}
             onClick={onClose}
           >
-            Esc
+            <span className="bento-cmdk-esc">Esc</span>
+            <span className="bento-cmdk-close"><DsIcon name="close" size={18} /></span>
           </button>
         </div>
 

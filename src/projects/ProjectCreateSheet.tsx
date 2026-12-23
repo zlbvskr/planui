@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectKind, ProjectLocation } from '../domain/project-tree'
+import { collectSubtasks } from '../domain/subtasks'
 import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
 import type { Dataset, TaskSubtask } from '../domain/types'
 import {
@@ -65,6 +66,7 @@ export function ProjectCreateSheet({
   const [projectMission, setProjectMission] = useState(() => projectMissionValues())
   const [stageMission, setStageMission] = useState(() => stageMissionValues())
   const [taskMission, setTaskMission] = useState(() => taskMissionValues())
+  const [newSubtask, setNewSubtask] = useState('')
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>([])
   const [duration, setDuration] = useState(30)
   const [openPicker, setOpenPicker] = useState<'folder' | 'deadline' | 'duration' | null>(null)
@@ -84,6 +86,7 @@ export function ProjectCreateSheet({
       setStageMission(stageMissionValues())
       setTaskMission(taskMissionValues())
       setSubtasks([])
+      setNewSubtask('')
       setOpenPicker(null)
       setError('')
     }
@@ -108,7 +111,7 @@ export function ProjectCreateSheet({
           : t('projects.taskPlaceholder', undefined, locale)
 
   const selectedFolder = data.folders.find(f => f.id === folderId)
-  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || subtasks.length > 0 ||
+  const isDirty = title.trim().length > 0 || Boolean(deadline) || statusFields !== defaultProjectStatusFields || subtasks.length > 0 || Boolean(newSubtask.trim()) ||
     JSON.stringify(projectMission) !== JSON.stringify(projectMissionValues()) || JSON.stringify(stageMission) !== JSON.stringify(stageMissionValues()) ||
     JSON.stringify(taskMission) !== JSON.stringify(taskMissionValues())
 
@@ -146,7 +149,7 @@ export function ProjectCreateSheet({
         stageId: location.kind === 'stages' ? location.id : null,
         defaultDurationMinutes: duration,
         ...taskMission,
-        subtasks: subtasks.filter(s => s.title.trim().length > 0),
+        subtasks: collectSubtasks(subtasks, newSubtask),
         deadline: deadline || null,
       })
     })
@@ -392,7 +395,7 @@ export function ProjectCreateSheet({
                 </DsCollapsible>
 
                 <TaskMissionFields data={data} value={taskMission} onChange={setTaskMission} disabled={busy} />
-                <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />
+                <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} draft={newSubtask} setDraft={setNewSubtask} disabled={busy} />
               </>
             )}
             {kind === 'stages' && <StageMissionFields data={data} value={stageMission} onChange={setStageMission} disabled={busy} />}

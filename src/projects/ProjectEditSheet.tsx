@@ -3,7 +3,7 @@ import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import type { ProjectItem } from '../domain/project-tree'
 import { TaskSubtasksEditor } from '../ready/TaskSubtasksEditor'
-import { subtasksEqual } from '../domain/subtasks'
+import { collectSubtasks, subtasksEqual } from '../domain/subtasks'
 import type { Dataset, Measure, TaskSubtask } from '../domain/types'
 import { formatProjectsCountUk, formatStagesCountUk, formatTasksCountUk } from '../domain/ukrainian'
 import {
@@ -93,6 +93,7 @@ export function ProjectEditSheet({
   const [projectMission, setProjectMission] = useState(() => projectMissionValues(projectRow ?? undefined))
   const [stageMission, setStageMission] = useState(() => stageMissionValues(stageRow))
   const [taskMission, setTaskMission] = useState(() => taskMissionValues(task ?? undefined))
+  const [newSubtask, setNewSubtask] = useState('')
   const [subtasks, setSubtasks] = useState<TaskSubtask[]>(initialSubtasks)
   const [action, setAction] = useState<'edit' | 'move' | 'delete'>(initialAction)
   const [title, setTitle] = useState(initialTitle)
@@ -128,7 +129,7 @@ export function ProjectEditSheet({
       JSON.stringify(projectMission) !== JSON.stringify(projectMissionValues(projectRow ?? undefined)) ||
       JSON.stringify(stageMission) !== JSON.stringify(stageMissionValues(stageRow)) ||
       JSON.stringify(taskMission) !== JSON.stringify(taskMissionValues(task ?? undefined)) ||
-      (task ? !subtasksEqual(subtasks, initialSubtasks) : false) ||
+      (task ? Boolean(newSubtask.trim()) || !subtasksEqual(subtasks, initialSubtasks) : false) ||
       number !== initialNumber ||
       color !== initialColor ||
       measureKey !== initialMeasureKey ||
@@ -175,15 +176,12 @@ export function ProjectEditSheet({
 
     void run(async () => {
       if (item.kind === 'tasks') {
-        const cleanedSubtasks = subtasks
-          .map(s => ({ ...s, title: s.title.trim() }))
-          .filter(s => s.title.length > 0)
         return commands.editTask(item.id, {
           title,
           deadline: deadline || null,
           measure: nextMeasure,
           ...taskMission,
-          subtasks: cleanedSubtasks,
+          subtasks: collectSubtasks(subtasks, newSubtask),
         })
       }
       if (item.kind === 'folders') {
@@ -414,7 +412,7 @@ export function ProjectEditSheet({
             </div>
           )}
 
-          {task && <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} disabled={busy} />}
+          {task && <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} draft={newSubtask} setDraft={setNewSubtask} disabled={busy} />}
           {stageRow && <StageMissionFields data={data} stageId={stageRow.id} value={stageMission} onChange={setStageMission} disabled={busy} />}
           {task && <TaskMissionFields data={data} taskId={task.id} value={taskMission} onChange={setTaskMission} disabled={busy} />}
 

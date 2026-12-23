@@ -7,8 +7,44 @@ import {
   resolveFirstSignInChoice,
   useFirstSignInState,
   type FirstSignInChoice,
+  type FirstSignInSummary,
 } from '../sync'
 import { formatSyncErrorForUi } from './AccountSyncSection'
+
+function DataComparison({ local, cloud }: { local: FirstSignInSummary; cloud: FirstSignInSummary }) {
+  const locale = useLocale()
+  const rows = [
+    ['data.summaryTasks', 'tasks'],
+    ['data.summaryEventsShifts', 'events', 'shifts'],
+    ['data.summaryProjectsGoals', 'projects', 'goals'],
+    ['data.summaryWishesFolders', 'wishes', 'wishFolders'],
+    ['sync.routinesMarks', 'routines', 'routineMarks'],
+    ['sync.chatsMessages', 'assistantThreads', 'assistantMessages'],
+    ['sync.memoryEntries', 'assistantMemory'],
+    ['data.summaryRecords', 'totalRecords'],
+  ] as const
+  return (
+    <table className="sync-comparison ds-t-meta ds-num">
+      <thead>
+        <tr>
+          <th scope="col">{t('sync.contents', undefined, locale)}</th>
+          <th scope="col">{t('sync.device', undefined, locale)}</th>
+          <th scope="col">{t('sync.cloud', undefined, locale)}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, ...keys]) => (
+          <tr key={label}>
+            <th scope="row">{t(label, undefined, locale)}</th>
+            {[local, cloud].map((side, i) => (
+              <td key={i}>{keys.map(key => formatNumber(side[key], undefined, locale)).join(' / ')}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
 
 export function FirstSignInSheet() {
   const locale = useLocale()
@@ -38,17 +74,9 @@ export function FirstSignInSheet() {
           {state.email && <p className="ds-t-meta">{state.email}</p>}
           <p className="ds-t-body">{t('sync.firstSignInSubtitle', undefined, locale)}</p>
           {state.localSummary && state.cloudSummary && (
-            <p className="ds-t-meta ds-num">
-              {t(
-                'sync.firstSignInCounts',
-                {
-                  local: formatNumber(state.localSummary.totalRecords, undefined, locale),
-                  cloud: formatNumber(state.cloudSummary.totalRecords, undefined, locale),
-                },
-                locale,
-              )}
-            </p>
+            <DataComparison local={state.localSummary} cloud={state.cloudSummary} />
           )}
+          <p className="ds-t-meta">{t('sync.recoveryInfo', undefined, locale)}</p>
         </div>
 
         <div className="ds-stack-2">

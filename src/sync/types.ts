@@ -36,6 +36,7 @@ export type DocTransactionResult =
   | { outcome: 'cloud-wins'; serverVersion: number; cloudDoc: CloudSyncDoc }
 
 export interface FirestoreSyncAdapter {
+  replaceCloudAtomically(uid: string, writes: readonly import('./replacement').ReplacementWrite[], active: () => boolean): Promise<void>
   runDocTransaction(
     uid: string,
     table: SyncTableName,

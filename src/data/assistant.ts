@@ -10,6 +10,7 @@ import {
 import { summarizeAttachmentsForTitle } from '../assistant/attachments'
 import { setLastActiveThreadId } from '../assistant/settings'
 import { t } from '../i18n'
+import { removeAssistantFromBackup } from '../backup/json'
 import { now } from '../time/intervals'
 import { StorageError } from './errors'
 import {
@@ -324,6 +325,10 @@ export async function wipeAllAssistantData(
         await db.assistantThreads.clear()
         await db.assistantMessages.clear()
         await db.assistantMemory.clear()
+        const recovery = await db.syncMeta.get('recoveryBeforeReplace')
+        if (typeof recovery?.value === 'string') {
+          await db.syncMeta.put({ ...recovery, value: removeAssistantFromBackup(recovery.value) })
+        }
       })
       const assistantSet = new Set<string>(ASSISTANT_TABLE_NAMES)
       const syncKeys = (await db.syncRows.toArray())

@@ -1,10 +1,8 @@
-import { useEffect, useState } from 'react'
 import type { TaskSubtask } from '../domain/types'
 import {
   addSubtaskItem,
   countSubtasks,
   removeSubtaskItem,
-  renameSubtaskItem,
   toggleSubtaskItem,
 } from '../domain/subtasks'
 import { DsCheckCircle, DsIcon, DsIconButton } from '../ds/components'
@@ -25,25 +23,6 @@ function SubtaskEditRow({
   onRemove: () => void
 }) {
   const locale = useLocale()
-  const [text, setText] = useState(subtask.title)
-  const [focused, setFocused] = useState(false)
-
-  useEffect(() => {
-    if (!focused) setText(subtask.title)
-  }, [subtask.title, focused])
-
-  function commit(raw: string) {
-    const trimmed = raw.trim()
-    if (!trimmed) {
-      onRemove()
-      return
-    }
-    if (trimmed !== subtask.title) {
-      onRename(trimmed)
-    } else if (raw !== trimmed) {
-      setText(trimmed)
-    }
-  }
 
   return (
     <li className="proj-subtask-edit-row">
@@ -63,12 +42,10 @@ function SubtaskEditRow({
         aria-label={subtask.title}
         maxLength={1000}
         disabled={disabled}
-        value={text}
-        onFocus={() => setFocused(true)}
-        onChange={e => setText(e.target.value)}
+        value={subtask.title}
+        onChange={e => onRename(e.target.value)}
         onBlur={e => {
-          setFocused(false)
-          commit(e.target.value)
+          if (!e.target.value.trim()) onRemove()
         }}
         onKeyDown={e => {
           if (e.key === 'Enter') {
@@ -94,14 +71,17 @@ function SubtaskEditRow({
 export function TaskSubtasksEditor({
   value,
   onChange,
+  draft,
+  setDraft,
   disabled = false,
 }: {
+  draft: string
+  setDraft: (value: string) => void
   value: readonly TaskSubtask[]
   onChange: (next: TaskSubtask[]) => void
   disabled?: boolean
 }) {
   const locale = useLocale()
-  const [draft, setDraft] = useState('')
   const { done, total } = countSubtasks(value)
 
   function handleAdd() {
@@ -135,7 +115,7 @@ export function TaskSubtasksEditor({
                   haptic(subtask.done ? 'tick' : 'success')
                   onChange(toggleSubtaskItem(value, subtask.id))
                 }}
-                onRename={trimmed => onChange(renameSubtaskItem(value, subtask.id, trimmed))}
+                onRename={title => onChange(value.map(row => row.id === subtask.id ? { ...row, title } : row))}
                 onRemove={() => {
                   haptic('tick')
                   onChange(removeSubtaskItem(value, subtask.id))

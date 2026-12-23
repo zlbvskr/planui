@@ -3,10 +3,11 @@ import { Temporal, weekDates } from './calendar'
 import { DsChip, DsIcon, DsInspectorSlot, useInspectorTask, useIsDesktopLayout } from './ds/components'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { database } from './data/client'
-import { readTaskBoard } from './data/task-board'
-import { usePlannerCommands } from './data/queries'
+import { usePlannerCommands, useTaskBoard } from './data/queries'
 import { readAppSettings } from './data/repository'
-import { readShiftsInDateRange } from './data/timeline'
+import { scheduleOverlaps, scheduleRange } from './time/overlaps'
+import type { DragSource } from './drag/geometry'
+import { readTimeline, readShiftsInDateRange } from './data/timeline'
 import { RoutinesPanel } from './routines/RoutinesPanel'
 import { ReadyPanel } from './ready/ReadyPanel'
 import { AddReady } from './ready/AddReady'
@@ -50,6 +51,8 @@ export function DayView({
   monthTodayRequest,
   scheduleTaskRequest,
   openTaskRequest,
+  openEventRequest,
+  onEventOpened,
 }: {
   timeZone: string
   db?: PlannerDatabase
@@ -64,16 +67,17 @@ export function DayView({
   monthTodayRequest?: number
   scheduleTaskRequest?: { id: string; serial: number }
   openTaskRequest?: { taskId: string; serial: number }
+  openEventRequest?: { id: string; date: string; instant?: string }
+  onEventOpened?: () => void
 }) {
   const locale = useLocale()
   const isDesktopLayout = useIsDesktopLayout()
   const weekStart = useWeekStart()
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
-  const taskDrag = useTaskDrag((source, interval) => commands.commitTaskDrop(source, interval))
   const current = useToday(timeZone)
   const currentIso = current.toString()
-  const board = useLiveQuery(() => attempt(() => readTaskBoard(db, currentIso)), [db, currentIso])
+  const board = useTaskBoard(db, currentIso)
   const settings = useLiveQuery(() => attempt(() => readAppSettings(db)), [db])
   const preferences = settings?.ok ? settings.value : undefined
   const manualDateSelectionRef = useRef(Boolean(initialDate))
@@ -96,7 +100,19 @@ export function DayView({
   const [templateEditor, setTemplateEditor] = useState<{ id?: string } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [taskId, setTaskId, taskGuard, closeTask] = useInspectorTask()
-  const [planning, setPlanning] = useState<{ taskId?: string; instant: string; placementId?: string } | null>(null)
+  const [planning, setPlanning] = useState<{ taskId?: string; instant: string; placementId?: string; dragSource?: DragSource } | null>(null)
+  const taskDrag = useTaskDrag(async (source, interval) => {
+    const result = await commands.runAtomic(async () => {
+      const { first, last } = scheduleRange(interval)
+      const timeline = await readTimeline(db, first, last, interval.timeZone)
+      if (scheduleOverlaps(interval, timeline, source.placementId).length) return null
+      return commands.commitTaskDrop(source, interval)
+    })
+    if (result === null) {
+      setPlanning({ taskId: source.taskId, placementId: source.placementId, instant: interval.startInstant, dragSource: source })
+    }
+    return result
+  })
   const [eventEditor, setEventEditor] = useState<{ id?: string; date: string } | null>(null)
   const [readyCollapseRequest, setReadyCollapseRequest] = useState(0)
   const [compactDay, setCompactDay] = useState(false)
@@ -190,6 +206,14 @@ export function DayView({
     setShiftTool(null)
     setShiftsOverlayOpen(false)
   }
+  useEffect(() => {
+    if (!isActive || mode !== 'day' || !openEventRequest) return
+    const { id, date, instant } = openEventRequest
+    go(instant ?? midnight(date, timeZone), instant ? 'upper-third' : 'agenda', false)
+    setEventEditor({ id, date })
+    onEventOpened?.()
+  }, [openEventRequest, isActive, mode])
+
   const chooseDate = (date: Temporal.PlainDate) => go(midnight(date.toString(), timeZone), 'agenda')
   const chooseDateFromMonth = (date: Temporal.PlainDate) => {
     const openTarget = () => go(midnight(date.toString(), timeZone), 'agenda', false)
@@ -607,16 +631,18 @@ export function DayView({
           zone={timeZone}
           defaultDate={selected.toString()}
           defaultDurationMinutes={preferences?.defaultDurationMinutes ?? 30}
+          stepMinutes={preferences?.timeStepMinutes}
           close={() => setAddOpen(false)}
         />
       )}
-      {taskId && (!isDesktopLayout || mode !== 'day') && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
+      {taskId && isActive && mode === 'day' && !isDesktopLayout && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
         if (ref.kind !== 'tasks') return false
         setTaskId(ref.id)
       }} />}
       {planning && (
         <ScheduleForm
           placementId={planning.placementId}
+          dragSource={planning.dragSource}
           db={db}
           zone={timeZone}
           instant={planning.instant}

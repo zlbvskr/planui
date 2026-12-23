@@ -31,6 +31,25 @@
 .proj-folder-list .inline-preview-project[data-queued-secondary] > summary { color: var(--ds-meta); }
 .proj-folder-list .ds-row-title { font-weight: 600; }
 
+.preview-open-task {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  color: var(--ds-text);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.preview-open-task svg { color: var(--ds-meta); flex-shrink: 0; }
+.preview-open-task:hover { color: var(--ds-focus-ring); }
+
 .proj-preview-progress {
   display: grid;
   gap: 4px;

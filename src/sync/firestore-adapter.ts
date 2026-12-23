@@ -21,6 +21,7 @@ import {
   type QueryDocumentSnapshot,
   type QuerySnapshot,
 } from 'firebase/firestore'
+import { stageReplacement } from './replacement'
 import { ASSISTANT_TABLE_NAMES } from '../data/assistant-schema'
 import { SYNC_TABLE_NAMES, type SyncTableName } from '../data/sync-tracking'
 import { firestoreDb, handleFirestoreError, OperationType } from './firebase'
@@ -211,6 +212,21 @@ export function createFirestoreSyncAdapter(firestore: Firestore = firestoreDb): 
         }
       }
       return allEvents
+    },
+
+    async replaceCloudAtomically(uid, writes, active) {
+      if (!writes.length) return
+      // One server commit, including tombstones. Never fall back to clearing
+      // collections if the transaction exceeds the service's limits.
+      await runTransaction(firestore, async tx => {
+        const ref = (item: typeof writes[number]) => doc(firestore, 'users', uid, item.table, item.recordId)
+        await stageReplacement(writes, async item => {
+          const snap = await tx.get(ref(item))
+          return parseCloudDoc(snap.data())
+        }, item => {
+          tx.set(ref(item), { ...item.payload, serverUpdatedAt: serverTimestamp() })
+        }, active)
+      })
     },
 
     async deleteAllUserCloudData(uid: string): Promise<number> {

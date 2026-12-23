@@ -32,10 +32,10 @@ import {
   toMessageAttachment,
   type PreparedAttachment,
 } from './attachments'
-import { runAssistantTurn, scheduleIdleSummarization, type PlanRepairContext } from './gemini'
+import type { PlanRepairContext } from './gemini'
 import { MAX_ATTACHMENTS_PER_MESSAGE } from './limits'
 import { AssistantPermissionCard } from './AssistantPermissionCard'
-import { applyPendingPlan, formatPlanExecutionError, type PendingPlan } from './plan-executor'
+import { applyPendingPlan, formatPlanExecutionError, refreshPendingPlan, type PendingPlan } from './plan-executor'
 import {
   getLastActiveThreadId,
   setLastActiveThreadId,
@@ -419,6 +419,8 @@ export function AssistantScreen({
       }
 
       controller.signal.throwIfAborted()
+      const { runAssistantTurn, scheduleIdleSummarization } = await import('./gemini')
+      controller.signal.throwIfAborted()
       const result = await runAssistantTurn({
         db: database,
         threadId,
@@ -480,7 +482,14 @@ export function AssistantScreen({
         defaultTimeZone: timeZone,
       })
       if (!res.ok) {
-        updateChat({ planApplyError: res.errors.join(' ') })
+        if (res.stalePreview && pendingPlan) {
+          const refreshed = await refreshPendingPlan(database, pendingPlan, locale, timeZone)
+          updateChat({
+            pendingPlan: refreshed,
+            selectedKeys: new Set(refreshed.items.length === 1 ? [refreshed.items[0]!.key] : []),
+            planApplyError: t('assistant.planRefreshed', undefined, locale),
+          })
+        } else updateChat({ planApplyError: res.errors.join(' ') })
         return
       }
       // The changes are committed even if the chat confirmation fails.

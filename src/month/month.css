@@ -153,27 +153,27 @@
 /* Stepped boundary line strictly between adjacent months */
 .month-day[data-month-top='true'] {
   box-shadow:
-    inset 0 1px 0 0 var(--ds-line-strong),
+    inset 0 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
     inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
     inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
 }
 
 .month-day[data-month-top='true']:nth-child(7n) {
   box-shadow:
-    inset 0 1px 0 0 var(--ds-line-strong),
+    inset 0 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
     inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent);
 }
 
 .month-day[data-month-left='true'] {
   box-shadow:
-    inset 1px 0 0 0 var(--ds-line-strong),
+    inset 2px 0 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
     inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
     inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
 }
 
 .month-day[data-month-top='true'][data-month-left='true'] {
   box-shadow:
-    inset 1px 1px 0 0 var(--ds-line-strong),
+    inset 2px 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
     inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
     inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
 }
@@ -250,8 +250,8 @@
   text-overflow: clip;
   font-size: 0.6875rem;
   line-height: 1.3;
-  font-weight: 400;
-  color: var(--ds-meta);
+  font-weight: 650;
+  color: var(--ds-text);
   white-space: nowrap;
 }
 
@@ -329,6 +329,8 @@
 }
 
 /* Apple-Calendar-style compact event chips inside month cells */
+.event-availability-hint { margin: 0; padding: 0 14px 10px; }
+
 .month-event-stack {
   position: relative;
   z-index: 2;

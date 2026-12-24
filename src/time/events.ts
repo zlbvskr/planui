@@ -7,7 +7,7 @@ import type { DSTChoice } from './intervals'
 import { localPlanningInput } from './planning'
 import { t } from '../i18n'
 
-export type EventDraft = { title:string;date:string;color:string;allDay:boolean;start:string;end:string;endDayOffset:0|1;startChoice:DSTChoice;endChoice:DSTChoice; everyWeeks: string; untilDate: string }
+export type EventDraft = { title:string;date:string;color:string;allDay:boolean;busy?:boolean;start:string;end:string;endDayOffset:0|1;startChoice:DSTChoice;endChoice:DSTChoice; everyWeeks: string; untilDate: string }
 export function eventEndDate(date: string, offset: 0 | 1) {
   return Temporal.PlainDate.from(date).add({ days: offset }).toString()
 }
@@ -23,7 +23,7 @@ export function eventInput(draft:EventDraft,zone:string): Inputs['events'] {
     startChoice: draft.startChoice === 'later' ? 'later' : 'earlier',
     endChoice: draft.endChoice === 'later' ? 'later' : 'earlier',
   } : null
-  if(draft.allDay)return eventFields.parse({title:draft.title,date:draft.date,timeZone:zone,color:draft.color,recurrence,timing:{kind:'allDay'}})
+  if(draft.allDay)return eventFields.parse({title:draft.title,date:draft.date,timeZone:zone,color:draft.color,recurrence,timing:{kind:'allDay', ...(draft.busy === false ? {busy:false} : {})}})
   const startInstant=resolveLocal(draft.date,draft.start,zone,draft.startChoice)
   const endInstant=resolveLocal(eventEndDate(draft.date, draft.endDayOffset),draft.end,zone,draft.endChoice)
   if(instantCompare(startInstant,endInstant)>=0)throw new RangeError(t('time.eventEndAfterStart'))
@@ -31,7 +31,7 @@ export function eventInput(draft:EventDraft,zone:string): Inputs['events'] {
 }
 export function eventDraft(event:Event):EventDraft {
   const repeat = { everyWeeks: event.recurrence ? String(event.recurrence.everyWeeks) : '', untilDate: event.recurrence?.untilDate ?? '' }
-  if(event.timing.kind==='allDay')return {...repeat,title:event.title,date:event.date,color:event.color,allDay:true,start:'09:00',end:'09:30',endDayOffset:0,startChoice:'reject',endChoice:'reject'}
+  if(event.timing.kind==='allDay')return {...repeat,title:event.title,date:event.date,color:event.color,allDay:true,busy:event.timing.busy !== false,start:'09:00',end:'09:30',endDayOffset:0,startChoice:'reject',endChoice:'reject'}
   const start=localPlanningInput(event.timing.startInstant,event.timeZone),end=localPlanningInput(event.timing.endInstant,event.timeZone)
   return {...repeat,title:event.title,date:event.date,color:event.color,allDay:false,start:start.time,end:end.time,endDayOffset:end.date===event.date ? 0 : 1,startChoice:event.recurrence?.startChoice ?? start.choice,endChoice:event.recurrence?.endChoice ?? end.choice}
 }
@@ -66,7 +66,9 @@ function* eventOccurrences(event: Event, first: string, last: string): Generator
   const step = event.recurrence.everyWeeks * 7
   const firstOffset = Math.max(0, seed.until(Temporal.PlainDate.from(first)).days)
   const draft = eventDraft(event)
+  const skipped = new Set(event.recurrence.skipped)
   for (let offset = Math.ceil(firstOffset / step) * step; offset <= finalOffset; offset += step) {
+    if (skipped.has(offset / step)) continue
     const entry = occurrence(event, seed.add({ days: offset }).toString(), draft)
     if (entry) yield entry
   }

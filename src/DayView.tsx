@@ -192,7 +192,7 @@ export function DayView({
     setShiftsOverlayOpen(false)
   }, [isActive, mode])
 
-  const go = (instant: string, positionMode?: JumpRequest['positionMode'], smooth?: boolean) => {
+  const go = (instant: string, positionMode?: JumpRequest['positionMode'], smooth?: boolean, focusTaskId?: string) => {
     clearMonthExitTimer()
     setMonthExiting(false)
     setCompactDay(false)
@@ -200,7 +200,7 @@ export function DayView({
     const targetIso = localDate(instant, timeZone)
     manualDateSelectionRef.current = targetIso !== currentIso
     setSelected(Temporal.PlainDate.from(targetIso))
-    setJump(old => ({ instant, serial: old.serial + 1, positionMode, smooth: shouldSmooth }))
+    setJump(old => ({ instant, serial: old.serial + 1, positionMode, smooth: shouldSmooth && !prefersReducedMotion(), focusTaskId }))
     if (mode !== 'day') onModeChange?.('day')
     setUpcomingExpanded(false)
     setShiftTool(null)
@@ -213,6 +213,16 @@ export function DayView({
     setEventEditor({ id, date })
     onEventOpened?.()
   }, [openEventRequest, isActive, mode])
+
+  const showOnSchedule = (id: string, instant: string) => {
+    setReadyCollapseRequest(count => count + 1)
+    go(instant, 'upper-third', true, id)
+  }
+  const openQueueTask = (id: string) => {
+    const placement = board?.ok && board.value.all.find(v => v.task.id === id)?.placement
+    setTaskId(id, isDesktopLayout && placement ? () => showOnSchedule(id, placement.startInstant) : undefined)
+  }
+  const returnToNow = jump.focusTaskId ? () => go(Temporal.Now.instant().toString(), 'upper-third') : undefined
 
   const chooseDate = (date: Temporal.PlainDate) => go(midnight(date.toString(), timeZone), 'agenda')
   const chooseDateFromMonth = (date: Temporal.PlainDate) => {
@@ -390,7 +400,7 @@ export function DayView({
                 />
               </div>
               <div className="bento-timeline-surface">
-                <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />
+                <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={openQueueTask} returnToNow={returnToNow} complete={id => void complete(id)} />
                 <ContinuousTimeline
                   taskDrag={taskDrag}
                   db={db}
@@ -406,7 +416,7 @@ export function DayView({
                   onTask={setTaskId}
                   onCompleteTask={id => { void complete(id) }}
                   canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
-                  onEvent={id => setEventEditor({ id, date: selected.toString() })}
+                  onEvent={(id, date) => setEventEditor({ id, date })}
                   onEmpty={instant =>
                     setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
                   }
@@ -422,7 +432,7 @@ export function DayView({
                 compact={compactDay}
                 onExpand={() => setCompactDay(false)}
               />
-              {!compactDay && <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={setTaskId} complete={id => void complete(id)} />}
+              {(!compactDay || returnToNow) && <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={openQueueTask} returnToNow={returnToNow} complete={id => void complete(id)} />}
               <ContinuousTimeline
                 onCompactChange={setCompactDay}
                 taskDrag={taskDrag}
@@ -439,7 +449,7 @@ export function DayView({
                 onTask={setTaskId}
                 onCompleteTask={id => { void complete(id) }}
                 canCompleteTask={id => board?.ok === true && board.value.all.find(view => view.task.id === id)?.mission.state === 'available'}
-                onEvent={id => setEventEditor({ id, date: selected.toString() })}
+                onEvent={(id, date) => setEventEditor({ id, date })}
                 onEmpty={instant =>
                   setPlanning({ instant: snapInstant(instant, preferences?.timeStepMinutes ?? 15, timeZone) })
                 }
@@ -635,7 +645,7 @@ export function DayView({
           close={() => setAddOpen(false)}
         />
       )}
-      {taskId && isActive && mode === 'day' && !isDesktopLayout && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={() => setTaskId(null)} schedule={schedule} openMissionRef={ref => {
+      {taskId && isActive && mode === 'day' && !isDesktopLayout && <TaskDetails key={taskId} db={db} id={taskId} zone={timeZone} close={closeTask} schedule={schedule} showOnSchedule={showOnSchedule} openMissionRef={ref => {
         if (ref.kind !== 'tasks') return false
         setTaskId(ref.id)
       }} />}

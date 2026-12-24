@@ -6,11 +6,12 @@ import { t, useLocale } from '../i18n'
 import { formatClockTime, useTimeFormat } from '../settings/preferences'
 import { actionsForDay } from './action-queue'
 
-export function ActionQueue({ date, zone, items, busy, openTask, complete }: {
+export function ActionQueue({ date, zone, items, busy, openTask, complete, returnToNow }: {
   date: string
   zone: string
   items: readonly TaskView[]
   busy: boolean
+  returnToNow?: () => void
   openTask: (id: string) => void
   complete: (id: string) => void
 }) {
@@ -29,10 +30,15 @@ export function ActionQueue({ date, zone, items, busy, openTask, complete }: {
 
   const { current, next } = actionsForDay(items, date, zone, now)
   const queue = current ? [current, ...next] : next
-  if (queue.length === 0) return null
+  if (queue.length === 0 && !returnToNow) return null
   return (
     <section className="action-queue" aria-label={t('ready.actionQueue', undefined, locale)}>
       <h2 className="sr-only">{t('ready.actionQueue', undefined, locale)}</h2>
+      {returnToNow && (
+        <button type="button" className="action-queue-now" onClick={returnToNow}>
+          <DsIcon name="clock" size={16} />{t('ready.currentAction')}
+        </button>
+      )}
       <ul>
         {queue.map(({ task, placement, mission }) => {
           const start = Temporal.Instant.from(placement.startInstant).toZonedDateTimeISO(zone)

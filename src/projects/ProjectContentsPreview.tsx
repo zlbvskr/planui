@@ -60,11 +60,9 @@ export function ProjectContentsPreview({ data, project }: { data: ProjectContent
 export function FolderContentsPreview({
   data,
   projects,
-  dimQueued = false,
 }: {
   data: ProjectContents
   projects: readonly Project[]
-  dimQueued?: boolean
 }) {
   const locale = useLocale()
   if (!projects.length) return <p className="ds-t-meta">{t('projects.noPreviewProjects', undefined, locale)}</p>
@@ -76,22 +74,14 @@ export function FolderContentsPreview({
     if (task.completedAt) count.done++
     counts.set(task.projectId, count)
   }
-  let seenNonQueued = false
-  let markedQueuedDivider = false
   return (
     <div className="inline-preview-groups">
       {projects.map(project => {
         const queued = getProjectLifecycle(project) === 'queued'
-        const isQueuedSecondary = dimQueued && queued
         const count = counts.get(project.id)
-        if (!isQueuedSecondary) seenNonQueued = true
-        const showQueuedDivider = isQueuedSecondary && seenNonQueued && !markedQueuedDivider
-        if (showQueuedDivider) markedQueuedDivider = true
         return (
           <details
             className="inline-preview-project"
-            data-queued-secondary={isQueuedSecondary ? 'true' : undefined}
-            data-queued-divider={showQueuedDivider ? 'true' : undefined}
             key={project.id}
           >
             <summary>

@@ -49,6 +49,7 @@ export type TaskHoldState = {
 
 export function TimelineDaySection({
   day,
+  focusTaskId,
   zone,
   nowMarker,
   timedItems,
@@ -65,6 +66,7 @@ export function TimelineDaySection({
   onOpenItem,
 }: {
   day: TimelineViewDay
+  focusTaskId?: string
   zone: string
   nowMarker: CurrentTimeMarker
   timedItems: TimelineItem[]
@@ -272,6 +274,7 @@ export function TimelineDaySection({
                   className={`timed-paint ${isTask ? 'timed-paint-task' : 'timed-paint-event'} ${item.height < 20 ? 'timed-paint-short' : ''}`}
                   data-has-folder={folderColor ? 'true' : undefined}
                   data-record-id={item.id}
+                  data-highlighted={isTask && item.taskId === focusTaskId || undefined}
                   aria-hidden="true"
                   style={{ top: pct(paintTop), height: pct(paintHeight) }}
                 />
@@ -288,7 +291,10 @@ export function TimelineDaySection({
                       onCheckTask(item.taskId!)
                     }}
                   >
-                    <DsCheckCircle checked={Boolean(completingIds[item.taskId!])} />
+                    <span className="timed-check-position"
+                      style={{ top: `${((paintTop - item.hitTop + paintHeight / 2) / item.hitHeight) * 100}%` }}>
+                      <DsCheckCircle checked={Boolean(completingIds[item.taskId!])} />
+                    </span>
                   </button>
                 )}
 

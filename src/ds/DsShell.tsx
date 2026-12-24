@@ -27,11 +27,14 @@ export function useInspectorTask() {
   const { setTaskVisible } = useContext(InspectorRailContext)
   const [id, setId] = useState<string | null>(null)
   const guard = useRef<((action: () => void) => void) | null>(null)
-  const select = useCallback((next: string | null) => {
+  const select = useCallback((next: string | null, onSelected?: () => void) => {
     if (next) setTaskVisible?.(true)
-    if (next === id) return
-    if (guard.current) guard.current(() => setId(next))
-    else setId(next)
+    const apply = () => {
+      setId(next)
+      onSelected?.()
+    }
+    if (next !== id && guard.current) guard.current(apply)
+    else apply()
   }, [id, setTaskVisible])
   // Actions already confirmed inside the editor must not prompt twice.
   const close = useCallback(() => {

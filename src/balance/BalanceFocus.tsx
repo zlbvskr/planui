@@ -1,13 +1,15 @@
-import type { LifeArea } from '../domain/types'
+import type { BalanceFocusItem } from '../domain/balance'
 import { DsAnimatedNumber, DsChip, DsChipScroll } from '../ds/components'
 import { t, useLocale } from '../i18n'
 
 function FocusChip({
   sphere,
+  index,
   score,
   onClick,
 }: {
-  sphere: LifeArea
+  sphere: BalanceFocusItem['sphere']
+  index: number
   score: number
   onClick: () => void
 }) {
@@ -18,7 +20,7 @@ function FocusChip({
         style={{ background: sphere.color }}
         aria-hidden="true"
       />
-      <span className="balance-focus-name">{sphere.name}</span>
+      <span className="balance-focus-name">№ {index} · {sphere.name}</span>
       <span className="balance-focus-score ds-num">
         <DsAnimatedNumber value={score} />
       </span>
@@ -31,8 +33,8 @@ export function BalanceFocus({
   keep,
   onSelect,
 }: {
-  boost: Array<{ sphere: LifeArea; score: number }>
-  keep: Array<{ sphere: LifeArea; score: number }>
+  boost: BalanceFocusItem[]
+  keep: BalanceFocusItem[]
   onSelect: (sphereId: string) => void
 }) {
   const locale = useLocale()
@@ -47,8 +49,7 @@ export function BalanceFocus({
             {boost.map(item => (
               <FocusChip
                 key={item.sphere.id}
-                sphere={item.sphere}
-                score={item.score}
+                {...item}
                 onClick={() => onSelect(item.sphere.id)}
               />
             ))}
@@ -63,8 +64,7 @@ export function BalanceFocus({
             {keep.map(item => (
               <FocusChip
                 key={item.sphere.id}
-                sphere={item.sphere}
-                score={item.score}
+                {...item}
                 onClick={() => onSelect(item.sphere.id)}
               />
             ))}

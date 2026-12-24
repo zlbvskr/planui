@@ -8,13 +8,14 @@ import {
   clampGoalDayPx,
   GOAL_DAY_PX,
   goalBarGeometry,
+  goalRateLabel,
   goalTimelineWindow,
   isTodayMarkerInView,
   todayMarkerX,
 } from '../time/goals'
 import { classifyPostRebaseScroll, shouldDeferRecenter } from '../timeline/scrollGuard'
 import type { RebaseGuard } from '../timeline/scrollGuard'
-import { t, useLocale } from '../i18n'
+import { formatNumericDate, t, useLocale } from '../i18n'
 
 const DEFAULT_SPHERE_COLOR = '#A8A8AE'
 
@@ -527,7 +528,8 @@ export function GoalsTimeline({
               const contentsId = `${contentsPrefix}-${goal.id}`
               const progress = view.effectiveRawRatio ?? view.effectiveProgress
               const value = formatGoalValueLabel(view, today) ?? (progress === null ? null : `${Math.round(progress * 100)}%`)
-              const label = [goal.title, value].filter(Boolean).join(' · ')
+              const pace = goalRateLabel(goal, view.detail.measure, today, locale)
+              const label = [goal.title, value, pace].filter(Boolean).join(' · ')
               const sphereColor = view.sphere?.color ?? DEFAULT_SPHERE_COLOR
               const geom = goalBarGeometry(
                 { startDate: goal.startDate, deadline: goal.deadline },
@@ -560,6 +562,7 @@ export function GoalsTimeline({
                       <span className="data-dot" style={{ background: sphereColor }} />
                       <span className="goal-lane-title">{goal.title}</span>
                       {value && <span className="goal-lane-value ds-num">{value}</span>}
+                      {pace && <span className="goal-lane-value ds-num" style={{ flexBasis: '100%' }}>{pace}</span>}
                     </button>
                     {geom.side === 'visible' ? (
                       <button
@@ -608,7 +611,7 @@ export function GoalsTimeline({
                         className="goal-jump-chip"
                         onClick={() => focusDate(goal.deadline!)}
                       >
-                        {goal.deadline}
+                        {formatNumericDate(goal.deadline, { withYear: true })}
                       </button>
                     )}
                     <InlineContentsButton

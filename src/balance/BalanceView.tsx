@@ -249,6 +249,7 @@ export function BalanceView({
                   spheres={orderedActiveSpheres}
                   latestBySphere={snapshot.latestBySphere}
                   selectedSphereId={selectedSheet?.sphereId ?? null}
+                  defaultSphereId={isDesktopLayout ? undefined : (focus.boost[0] ?? focus.keep[0])?.sphere.id}
                   onSelect={sphereId => setSelectedSheet({ sphereId })}
                 />
 

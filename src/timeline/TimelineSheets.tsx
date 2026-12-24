@@ -29,7 +29,7 @@ export function TimelineSheets({
   onCloseDetail: () => void
   onSetDetail: (detail: { title: string; text: string; context?: string | null }) => void
   onOpenItem: (item: TimelineItem) => void
-  onEvent?: (id: string) => void
+  onEvent?: (id: string, date: string) => void
   onCompleteTask?: (id: string) => void
 }) {
   const locale = useLocale()
@@ -67,7 +67,7 @@ export function TimelineSheets({
                   title={e.title}
                   onTap={() => {
                     onCloseAgenda()
-                    if (onEvent) onEvent(e.id)
+                    if (onEvent) onEvent(e.id, e.date)
                     else onSetDetail({ title: e.title, text: headerDateLabel(Temporal.PlainDate.from(e.date), locale) })
                   }}
                 />

@@ -44,6 +44,7 @@ export function AddReady({
   const timeFormat = useTimeFormat()
   const [title, setTitle] = useState('')
   const [scheduleDate, setScheduleDate] = useState('')
+  const [suggestion, setSuggestion] = useState<ReturnType<typeof localPlanningInput>>()
   const [scheduleTime, setScheduleTime] = useState('09:00')
   const [focus, setFocus] = useState<TaskFocus>({ context: '', stepSize: null })
   const [newSubtask, setNewSubtask] = useState('')
@@ -54,7 +55,9 @@ export function AddReady({
   const [busy, setBusy] = useState(false)
   const commands = usePlannerCommands(db)
 
-  const review = useScheduleReview(db, scheduleDate, scheduleTime, duration, zone, stepMinutes)
+  const suggested = suggestion?.date === scheduleDate && suggestion.time === scheduleTime
+  const choice = suggested ? suggestion.choice : 'reject'
+  const review = useScheduleReview(db, scheduleDate, scheduleTime, duration, zone, stepMinutes, undefined, choice)
   const effectiveDate = defaultDate ?? today().toString()
   const isDirty = Boolean(title.trim() || scheduleDate || focus.context.trim() || focus.stepSize) || subtasks.length > 0 || Boolean(newSubtask.trim()) || duration !== defaultDurationMinutes
 
@@ -72,9 +75,9 @@ export function AddReady({
         defaultDurationMinutes: duration,
       }
       if (scheduleDate && zone) {
-        const interval = planningInterval(scheduleDate, scheduleTime, duration, zone)
+        const interval = planningInterval(scheduleDate, scheduleTime, duration, zone, choice)
         return commands.runAtomic(async () => {
-          await review.verify(interval)
+          await review.verify(interval, suggested && !review.overlaps.length)
           return commands.createTaskAt(taskInput, interval)
         })
       }
@@ -103,7 +106,9 @@ export function AddReady({
       footer={
         <>
           <ScheduleNotice review={review} disabled={busy} select={slot => {
-            setScheduleTime(localPlanningInput(slot.startInstant, slot.timeZone).time)
+            const next = localPlanningInput(slot.startInstant, slot.timeZone)
+            setSuggestion(next)
+            setScheduleTime(next.time)
             setError('')
             setOpenPicker(null)
           }} />
@@ -146,89 +151,91 @@ export function AddReady({
 
         <TaskSubtasksEditor value={subtasks} onChange={setSubtasks} draft={newSubtask} setDraft={setNewSubtask} disabled={busy} />
 
-        <div className="ds-quick-chips">
-          {zone && (
+        <div className="quick-schedule">
+          <div className="ds-quick-chips">
+            {zone && (
+              <DsChip
+                active={Boolean(scheduleDate) || openPicker === 'date'}
+                onClick={() => setOpenPicker(p => (p === 'date' ? null : 'date'))}
+                onClear={
+                  scheduleDate
+                    ? () => {
+                        setScheduleDate('')
+                        setOpenPicker(null)
+                      }
+                    : undefined
+                }
+                clearLabel={t('common.clearSelection', { label: t('common.date', undefined, locale) }, locale)}
+              >
+                <DsIcon name="calendar" size={16} />
+                <span className="ds-num">
+                  {scheduleDate
+                    ? formatNumericDate(scheduleDate, { withYear: false })
+                    : t('common.date', undefined, locale)}
+                </span>
+              </DsChip>
+            )}
+
             <DsChip
-              active={Boolean(scheduleDate) || openPicker === 'date'}
-              onClick={() => setOpenPicker(p => (p === 'date' ? null : 'date'))}
+              active={hasCustomTime || openPicker === 'time'}
+              onClick={() => setOpenPicker(p => (p === 'time' ? null : 'time'))}
               onClear={
-                scheduleDate
+                hasCustomTime
                   ? () => {
+                      setDuration(defaultDurationMinutes)
                       setScheduleDate('')
                       setOpenPicker(null)
                     }
                   : undefined
               }
-              clearLabel={t('common.clearSelection', { label: t('common.date', undefined, locale) }, locale)}
+              clearLabel={t('common.clearSelection', { label: t('common.time', undefined, locale) }, locale)}
             >
-              <DsIcon name="calendar" size={16} />
-              <span className="ds-num">
-                {scheduleDate
-                  ? formatNumericDate(scheduleDate, { withYear: false })
-                  : t('common.date', undefined, locale)}
-              </span>
+              <DsIcon name="clock" size={16} />
+              <span className="ds-num">{timeChipLabel}</span>
             </DsChip>
-          )}
-
-          <DsChip
-            active={hasCustomTime || openPicker === 'time'}
-            onClick={() => setOpenPicker(p => (p === 'time' ? null : 'time'))}
-            onClear={
-              hasCustomTime
-                ? () => {
-                    setDuration(defaultDurationMinutes)
-                    setScheduleDate('')
-                    setOpenPicker(null)
-                  }
-                : undefined
-            }
-            clearLabel={t('common.clearSelection', { label: t('common.time', undefined, locale) }, locale)}
-          >
-            <DsIcon name="clock" size={16} />
-            <span className="ds-num">{timeChipLabel}</span>
-          </DsChip>
-
-        </div>
-
-        <DsCollapsible open={openPicker === 'date'}>
-          <div className="ds-quick-popover">
-            <DsDatePicker
-              value={scheduleDate}
-              allowClear
-              onChange={iso => {
-                setScheduleDate(iso)
-                setOpenPicker(null)
-              }}
-              onClear={() => {
-                setScheduleDate('')
-                setOpenPicker(null)
-              }}
-            />
           </div>
-        </DsCollapsible>
 
-        <DsCollapsible open={openPicker === 'time'}>
-          <div className="ds-quick-popover ds-stack-2">
-            <div className="ds-chip-row-scroll" role="group" aria-label={t('common.duration', undefined, locale)}>
-              {DURATION_PRESETS.map(mins => (
-                <DsChip key={mins} active={duration === mins} onClick={() => setDuration(mins)}>
-                  <span className="ds-num">
-                    {mins} {t('unit.minutesShort', undefined, locale)}
-                  </span>
-                </DsChip>
-              ))}
-            </div>
-            {zone && (
-              <DsTimePicker
-                value={scheduleTime}
-                onChange={hhmm => {
-                  setScheduleTime(hhmm)
-                  if (!scheduleDate) setScheduleDate(effectiveDate)
+          <DsCollapsible open={openPicker === 'date'}>
+            <div className="ds-quick-popover">
+              <DsDatePicker
+                value={scheduleDate}
+                anchorDate={effectiveDate}
+                allowClear
+                onChange={iso => {
+                  setScheduleDate(iso)
+                  setOpenPicker(null)
+                }}
+                onClear={() => {
+                  setScheduleDate('')
+                  setOpenPicker(null)
                 }}
               />
-            )}
-          </div>
-        </DsCollapsible>
+            </div>
+          </DsCollapsible>
+
+          <DsCollapsible open={openPicker === 'time'}>
+            <div className="ds-quick-popover ds-stack-2">
+              <div className="ds-chip-row quick-durations" role="group" aria-label={t('common.duration', undefined, locale)}>
+                {DURATION_PRESETS.map(mins => (
+                  <DsChip key={mins} active={duration === mins} onClick={() => setDuration(mins)}>
+                    <span className="ds-num">
+                      {mins} {t('unit.minutesShort', undefined, locale)}
+                    </span>
+                  </DsChip>
+                ))}
+              </div>
+              {zone && (
+                <DsTimePicker
+                  value={scheduleTime}
+                  onChange={hhmm => {
+                    setScheduleTime(hhmm)
+                    if (!scheduleDate) setScheduleDate(effectiveDate)
+                  }}
+                />
+              )}
+            </div>
+          </DsCollapsible>
+        </div>
 
         {error && (
           <p className="ds-field-error" role="alert">

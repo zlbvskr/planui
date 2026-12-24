@@ -45,3 +45,18 @@ test('the upcoming badge uses the next occurrence, including all-day conflicts a
   assert.equal(scheduleOverlaps(slot('23:45', 45), { allDay, timed: [] })[0]?.minutes, 30)
   assert.deepEqual(upcomingEvents([{ ...event, recurrence: null }], date, zone), [])
 })
+
+test('offers the last possible earlier start and the first later one, respecting now', () => {
+  const options = { date, zone, duration: 75, step: 15, preferred: slot('09:30', 75).startInstant, busy: [shift] }
+  const slots = findFreeSlots({ ...options, notBefore: slot('06:00', 1).startInstant })
+  assert.deepEqual(slots.map(s => s.startInstant), ['07:45', '18:00', '19:15'].map(h => slot(h, 1).startInstant))
+  const later = findFreeSlots({ ...options, notBefore: slot('07:46', 1).startInstant })
+  assert.equal(later[0]?.startInstant, slot('18:00', 75).startInstant)
+})
+
+test('multiple conflicts retain their full time ranges', () => {
+  const meeting = { ...task, kind: 'event' as const, ...slot('17:00', 45) }
+  const overlaps = scheduleOverlaps(slot('17:00', 30), { timed: [shift, meeting], allDay: [] })
+  assert.equal(overlaps.length, 2)
+  assert.equal(overlaps.find(item => item.id === meeting.id)?.endInstant, meeting.endInstant)
+})

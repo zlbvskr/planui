@@ -18,7 +18,7 @@ import { GoalCard } from './GoalCard'
 import { saveTabScroll, usePersistedTabScroll } from '../ui/navigation-state'
 import { showUndoToast } from '../ui/undo-toast'
 import { BottomDockPortal } from '../ui/BottomDockContext'
-import { t, useLocale, type TranslationKey } from '../i18n'
+import { formatNumericDate, t, useLocale, type TranslationKey } from '../i18n'
 import './goals.css'
 
 type GoalFilter = 'active' | 'completed' | 'all'
@@ -420,7 +420,7 @@ export function GoalsView({
                       <span className="bento-inspector-milestone-title">
                         {view.goal.title}
                       </span>
-                      <span className="ds-t-meta ds-num bento-inspector-milestone-meta">{view.goal.deadline}</span>
+                      <span className="ds-t-meta ds-num bento-inspector-milestone-meta">{view.goal.deadline && formatNumericDate(view.goal.deadline, { withYear: true })}</span>
                     </button>
                   ))}
                 </div>

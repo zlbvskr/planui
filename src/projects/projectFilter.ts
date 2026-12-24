@@ -24,19 +24,9 @@ export function matchesProjectFilter(
   return mode === filter
 }
 
-export function isProjectVisibleInFilter(
-  project: Pick<Project, 'lifecycle' | 'status'>,
-  filter: ProjectFilter,
-): boolean {
-  if (filter === 'active') {
-    const mode = getProjectLifecycle(project)
-    return mode === 'active' || mode === 'queued'
-  }
-  return matchesProjectFilter(project, filter)
-}
+export const isProjectVisibleInFilter = matchesProjectFilter
 
 export function getProjectSectionModes(filter: ProjectFilter): readonly ProjectLifecycle[] {
-  if (filter === 'active') return ['active', 'queued']
   if (filter === 'completed') return ['completed', 'archived']
   if (filter === 'all') return PROJECT_LIFECYCLES
   return [filter]
@@ -49,7 +39,6 @@ export function orderProjectsForFilter<T extends Pick<Project, 'lifecycle' | 'st
   const visible = projects.filter(project => isProjectVisibleInFilter(project, filter))
   const modeRank = (project: T): number => {
     const mode = getProjectLifecycle(project)
-    if (filter === 'active') return mode === 'active' ? 0 : 1
     if (filter === 'all') {
       const idx = PROJECT_LIFECYCLES.indexOf(mode)
       return idx === -1 ? PROJECT_LIFECYCLES.length : idx

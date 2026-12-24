@@ -17,14 +17,14 @@ const sample = [
   { id: 'c1', lifecycle: 'completed' as const, status: 'completed' as const, priority: 2 as const, order: 5 },
 ]
 
-test('active filter shows active projects first and queued projects after them', () => {
+test('active filter contains exactly the active count and leaves queued projects to their tab', () => {
   const ordered = orderProjectsForFilter(sample, 'active')
   assert.deepEqual(
     ordered.map(p => p.id),
-    ['a1', 'a2', 'q1'],
+    ['a1', 'a2'],
   )
-  assert.deepEqual(getProjectSectionModes('active'), ['active', 'queued'])
-  assert.equal(isProjectVisibleInFilter(sample[0]!, 'active'), true)
+  assert.deepEqual(getProjectSectionModes('active'), ['active'])
+  assert.equal(isProjectVisibleInFilter(sample[0]!, 'active'), false)
   assert.equal(isProjectVisibleInFilter(sample[3]!, 'active'), false)
 })
 

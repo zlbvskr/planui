@@ -5,7 +5,8 @@ import type { PlannerDatabase } from '../data/database'
 import type { Event } from '../domain/types'
 import { usePlannerCommands } from '../data/queries'
 import { attempt } from '../data/errors'
-import { eventDraft, eventEndDate, eventInput } from '../time/events'
+import { changeEvent, type EventScope } from '../data/event-changes'
+import { eventDraft, eventEndDate, eventInput, eventsInRange } from '../time/events'
 import type { EventDraft } from '../time/events'
 import { resolveLocal } from '../time/intervals'
 import type { DSTChoice } from '../time/intervals'
@@ -79,7 +80,8 @@ export function EventEditor({
   }
 
   return (
-    <EventFormSheet
+    <ScopedEvent
+      key={id ?? 'new'}
       db={db}
       event={result.value ?? undefined}
       date={date}
@@ -89,7 +91,41 @@ export function EventEditor({
   )
 }
 
+function ScopedEvent({ db, event: source, date, zone, close }: {
+  db: PlannerDatabase
+  event?: Event
+  date: string
+  zone: string
+  close: () => void
+}) {
+  // Keep the revision the user saw, even if another tab edits this series.
+  const [event] = useState(source)
+  const [scope, setScope] = useState<EventScope | null>(event?.recurrence ? null : 'all')
+  const instance = event?.recurrence ? eventsInRange([event], date, date, zone)[0] : undefined
+  if (!scope && event) {
+    return (
+      <DsBottomSheet open title={t('event.choose')} onClose={close}>
+        <div className="ds-stack-2">
+          <strong className="ds-t-card">{event.title}</strong>
+          <p className="ds-t-meta">{t('event.chooseHint')}</p>
+          {instance && <DsButton variant="primary" onClick={() => setScope('only')}>
+            {t('event.only', { date: formatNumericDate(date, { withYear: true }) })}
+          </DsButton>}
+          {instance && instance.date !== event.date && <DsButton variant="secondary" onClick={() => setScope('future')}>
+            {t('event.future')}
+          </DsButton>}
+          <DsButton variant="secondary" onClick={() => setScope('all')}>{t('event.all')}</DsButton>
+        </div>
+      </DsBottomSheet>
+    )
+  }
+  return <EventFormSheet db={db} event={event} date={date} zone={zone} close={close}
+    scope={scope ?? 'all'} instance={instance} />
+}
+
 function EventFormSheet({
+  scope,
+  instance,
   db,
   event,
   date,
@@ -98,6 +134,8 @@ function EventFormSheet({
 }: {
   db: PlannerDatabase
   event?: Event
+  scope: EventScope
+  instance?: Event
   date: string
   zone: string
   close: () => void
@@ -105,14 +143,18 @@ function EventFormSheet({
   const locale = useLocale()
   const formId = useId()
   const commands = usePlannerCommands(db)
+  const target = scope === 'all' ? event : instance
+  const sourceDate = instance?.date ?? date
+  const dayLabel = formatNumericDate(date, { withYear: true })
   const [initialDraft] = useState<EventDraft>(() =>
-    event
-      ? eventDraft(event)
+    target
+      ? eventDraft(scope === 'only' ? { ...target, recurrence: null } : target)
       : {
           title: '',
           date,
           color: DS_ACCENTS[1].hex,
           allDay: false,
+          busy: true,
           start: '09:00',
           end: '09:30',
           endDayOffset: 0,
@@ -137,13 +179,17 @@ function EventFormSheet({
     draft.title !== initialDraft.title ||
     draft.date !== initialDraft.date ||
     draft.color !== initialDraft.color ||
-    draft.allDay !== initialDraft.allDay ||
+    draft.allDay !== initialDraft.allDay || (draft.allDay && draft.busy !== initialDraft.busy) ||
     draft.start !== initialDraft.start ||
     draft.end !== initialDraft.end ||
     draft.endDayOffset !== initialDraft.endDayOffset || draft.startChoice !== initialDraft.startChoice || draft.endChoice !== initialDraft.endChoice ||
     draft.everyWeeks !== initialDraft.everyWeeks || draft.untilDate !== initialDraft.untilDate
 
   async function save() {
+    if (event && !isDirty) {
+      close()
+      return
+    }
     setError('')
     let input
     try {
@@ -154,7 +200,7 @@ function EventFormSheet({
     }
     setBusy(true)
     const result = await attempt(() =>
-      event ? commands.edit('events', event.id, input) : commands.create('events', input),
+      event ? changeEvent(commands, event, sourceDate, scope, input) : commands.create('events', input).then(() => undefined),
     )
     setBusy(false)
     if (result.ok) close()
@@ -180,7 +226,8 @@ function EventFormSheet({
   return (
     <DsBottomSheet
       open
-      title={t(event?.recurrence ? 'event.series' : event ? 'common.edit' : 'month.newEvent')}
+      title={scope === 'only' ? t('event.only', { date: dayLabel }) : scope === 'future'
+        ? t('event.future') : t(event?.recurrence ? 'event.series' : event ? 'common.edit' : 'month.newEvent')}
       dirty={isDirty}
       onClose={() => {
         if (!busy) close()
@@ -235,6 +282,13 @@ function EventFormSheet({
               onChange={checked => edit({ allDay: checked })}
             />
           </DsFormRow>
+          {draft.allDay && <>
+            <DsFormRow label={t('event.busy')}>
+              <DsSwitch checked={draft.busy !== false} disabled={busy} ariaLabel={t('event.busy')}
+                onChange={checked => edit({ busy: checked })} />
+            </DsFormRow>
+            {draft.busy === false && <p className="event-availability-hint ds-t-meta">{t('event.reminderHint')}</p>}
+          </>}
           {!draft.allDay && (
             <>
               <DsFormRow label={t('event.endNextDay')}>
@@ -299,7 +353,7 @@ function EventFormSheet({
           </div>
         )}
 
-        <DsFormGroup>
+        {scope !== 'only' && <DsFormGroup>
           <DsFormRow label={t('event.repeat')}>
             <DsSwitch checked={Boolean(draft.everyWeeks)} disabled={busy} ariaLabel={t('event.repeat')}
               onChange={checked => edit({ everyWeeks: checked ? '1' : '', untilDate: checked ? draft.untilDate : '' })} />
@@ -311,7 +365,7 @@ function EventFormSheet({
               onChange={untilDate => edit({ untilDate })} />
             {!draft.allDay && <p className="ds-t-meta">{t('event.repeatDST')}</p>}
           </div>}
-        </DsFormGroup>
+        </DsFormGroup>}
 
         <div className="ds-field">
           <span className="ds-field-label">{t('common.color', undefined, locale)}</span>
@@ -332,21 +386,21 @@ function EventFormSheet({
 
         {event && deleting && (
           <div className="ds-stack-1">
-            <p className="ds-t-meta">{t(event.recurrence ? 'event.deleteSeriesConfirm' : 'event.deleteConfirm', { title: event.title }, locale)}</p>
+            <p className="ds-t-meta">{t(scope === 'only' ? 'event.thisDelete' : scope === 'future'
+              ? 'event.futureDelete' : event.recurrence ? 'event.deleteSeriesConfirm' : 'event.deleteConfirm',
+              { title: event.title, date: dayLabel }, locale)}</p>
             <DsButton
               variant="danger"
               disabled={busy}
               onClick={() => {
                 setBusy(true)
-                void attempt(() => commands.deleteEvent(event.id, 'delete-event')).then(r => {
+                void attempt(() => changeEvent(commands, event, sourceDate, scope, null)).then(r => {
                   setBusy(false)
                   if (r.ok) {
                     close()
-                    showUndoToast({
-                      message: t('common.deletedToast', { title: r.value.event.title }, locale),
-                      onUndo: async () => {
-                        await commands.restoreRecords(r.value.records)
-                      },
+                    if (r.value) showUndoToast({
+                      message: t('common.deletedToast', { title: event.title }, locale),
+                      onUndo: r.value,
                     })
                   } else {
                     setError(r.error.message)

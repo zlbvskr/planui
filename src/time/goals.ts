@@ -1,7 +1,26 @@
 import { Temporal } from '@js-temporal/polyfill'
 import { scoreColor } from '../domain/balance'
-import { formatShortDate, getLocale, getMonthName, t, type Locale } from '../i18n'
-import type { Goal } from '../domain/types'
+import { formatDateIntl, formatNumber, formatPlural, formatShortDate, getLocale, getMonthName, t, type Locale } from '../i18n'
+import type { Goal, Measure } from '../domain/types'
+
+export function goalRateLabel(goal: Pick<Goal, 'startDate' | 'deadline' | 'completedAt' | 'horizon'>,
+  measure: Measure | null, today: string, locale = getLocale()): string | null {
+  if (goal.completedAt || !goal.deadline ||
+    measure?.kind !== 'numeric' || measure.target == null || measure.current >= measure.target) return null
+  const remaining = measure.target - measure.current
+  const start = goal.startDate > today ? goal.startDate : today
+  const days = Temporal.PlainDate.from(start).until(goal.deadline).days
+  if (days <= 0 || !Number.isFinite(remaining)) return null
+  const amount = formatNumber(remaining, { maximumSignificantDigits: 10 }, locale)
+  const date = formatDateIntl(goal.deadline, {
+    day: 'numeric', month: 'long', year: days >= 365 ? 'numeric' : undefined,
+  }, locale)
+  const perDay = remaining / days
+  const pace = Number.isInteger(remaining) && days >= remaining * 2
+    ? t('goals.perPeriod', { days: formatPlural(Math.round(days / remaining), 'days', locale) }, locale)
+    : t('goals.perDay', { amount: formatNumber(perDay, { maximumSignificantDigits: 3 }, locale) }, locale)
+  return t('goals.remainingBy', { amount, date }, locale) + ' · ' + pace
+}
 
 export const GOAL_DAY_PX = 4
 export const GOAL_MIN_DAY_PX = 1

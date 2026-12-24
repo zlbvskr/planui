@@ -26,11 +26,13 @@ export function BalanceWheel({
   spheres,
   latestBySphere,
   selectedSphereId,
+  defaultSphereId,
   onSelect,
 }: {
   spheres: readonly LifeArea[]
   latestBySphere: ReadonlyMap<string, BalanceAssessment>
   selectedSphereId: string | null
+  defaultSphereId?: string
   onSelect: (sphereId: string) => void
 }) {
   const locale = useLocale()
@@ -234,7 +236,7 @@ export function BalanceWheel({
   )
 
   const [previewId, setPreviewId] = useState<string | null>(null)
-  const preview = sectors.find(sector => sector.sphere.id === (previewId ?? selectedSphereId))
+  const preview = sectors.find(sector => sector.sphere.id === (previewId ?? selectedSphereId ?? defaultSphereId))
 
   return (
     <div className="balance-wheel-wrap">
@@ -402,7 +404,7 @@ export function BalanceWheel({
       <p className="balance-wheel-caption ds-t-meta">
         {preview ? <>
           <span className="data-dot" style={{ background: preview.sphere.color }} />
-          <strong>{preview.sphere.name}</strong>
+          <strong>№ {preview.index} · {preview.sphere.name}</strong>
           <span className="ds-num">{preview.score === null ? t('balance.unassessed') : t('balance.scoreOutOfTen', { score: preview.score })}</span>
         </> : t('balance.selectSector')}
       </p>

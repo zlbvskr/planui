@@ -43,6 +43,7 @@ export function TaskDetails({
   zone,
   close,
   schedule,
+  showOnSchedule,
   openMissionRef,
   inline = false,
   guardRef,
@@ -51,6 +52,7 @@ export function TaskDetails({
   id: string
   zone: string
   close: () => void
+  showOnSchedule?: (id: string, instant: string) => void
   schedule: (id: string) => void
   openMissionRef?: (ref: MissionRef) => boolean | void
   inline?: boolean
@@ -182,6 +184,14 @@ export function TaskDetails({
                 .filter(Boolean)
                 .join(' · ')}
             </p>
+          )}
+          {view.placement && showOnSchedule && (
+            <DsButton variant="secondary" disabled={busy} onClick={() => requestAction(() => {
+              close()
+              showOnSchedule(id, view.placement!.startInstant)
+            })}>
+              {t('timeline.showTask')}
+            </DsButton>
           )}
 
           <form

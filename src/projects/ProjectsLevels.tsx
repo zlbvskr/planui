@@ -194,6 +194,7 @@ export function ProjectsRootLevel({
   const displayedFolders = showAllFor === filter ? foldersSorted : matchingFolders
   const matchingRootProjects = rootProjects.filter(project => isProjectVisibleInFilter(project, filter))
   const hasVisibleProject = snapshot.projects.some(project => isProjectVisibleInFilter(project, filter))
+  const offerQueue = filter === 'active' && lifecycleCounts.queued > 0
   const filteredOut = filter !== 'all' && (filter !== 'active' || snapshot.projects.length > 0)
 
   return (
@@ -228,7 +229,7 @@ export function ProjectsRootLevel({
                   key={folder.id}
                   folder={folder}
                   count={projects.length}
-                  contents={<FolderContentsPreview data={snapshot} projects={projects} dimQueued={filter === 'active'} />}
+                  contents={<FolderContentsPreview data={snapshot} projects={projects} />}
                   isEmptyFolder={isEmptyFolder}
                   entering={newFolderIds.has(folder.id)}
                   canReorder={displayedFolders.length === foldersSorted.length && foldersSorted.length >= 2}
@@ -336,8 +337,8 @@ export function ProjectsRootLevel({
             <DsEmptyState
               icon="projects"
               message={filteredOut ? t('projects.noFilterMatches') : t('projects.empty')}
-              actionLabel={filteredOut ? t('filters.showAll') : t('projects.createAction')}
-              onAction={filteredOut ? () => onSelectFilter('all') : onCreate}
+              actionLabel={offerQueue ? t('projects.openQueue') : filteredOut ? t('filters.showAll') : t('projects.createAction')}
+              onAction={filteredOut ? () => onSelectFilter(offerQueue ? 'queued' : 'all') : onCreate}
             />
           )}
         </>
@@ -399,6 +400,7 @@ export function ProjectsFolderLevel({
       item: { kind: 'folders', id: activeFolder.id, title: activeFolder.title },
       initialAction: 'edit',
     })
+  const offerQueue = filter === 'active' && folderProjects.some(p => getProjectLifecycle(p) === 'queued')
   const visibleFolderProjects = folderProjects.filter(p => isProjectVisibleInFilter(p, filter))
 
   return (
@@ -481,8 +483,8 @@ export function ProjectsFolderLevel({
                     ? t('projects.noPreviewProjects', undefined, locale)
                     : t('projects.empty', undefined, locale)
               }
-              actionLabel={filter === 'completed' || folderProjects.length ? t('filters.showAll') : t('projects.createAction')}
-              onAction={filter === 'completed' || folderProjects.length ? () => onSelectFilter('all') : onCreate}
+              actionLabel={offerQueue ? t('projects.openQueue') : filter === 'completed' || folderProjects.length ? t('filters.showAll') : t('projects.createAction')}
+              onAction={filter === 'completed' || folderProjects.length ? () => onSelectFilter(offerQueue ? 'queued' : 'all') : onCreate}
             />
           )}
         </>
@@ -541,7 +543,6 @@ function ProjectStatusSections({
         : rawEntries
     const sectionIds = rawEntries.map(p => p.id)
     const canDragSection = filter !== 'completed' && (rawEntries.length >= 2 || canDropIntoFolder)
-    const isQueuedAfterActive = filter === 'active' && mode === 'queued'
 
     const cards = (
       <div className="proj-card-list">
@@ -556,7 +557,6 @@ function ProjectStatusSections({
               mission={graph.project(project.id)}
               onActivate={() => onActivateProject(project)}
               busy={busy}
-              secondaryQueued={isQueuedAfterActive}
               entering={newProjectIds.has(project.id)}
               canDrag={canDragSection}
               isReordering={isReordering}
@@ -582,16 +582,6 @@ function ProjectStatusSections({
         })}
       </div>
     )
-    if (isQueuedAfterActive) {
-      return (
-        <div key={mode} className="proj-queued-after-active">
-          <p className="proj-queued-after-active-label">
-            {t('mission.lifecycle.queued', undefined, locale)} · {entries.length}
-          </p>
-          {cards}
-        </div>
-      )
-    }
     return filter !== 'all' || mode === 'active' ? (
       <div key={mode}>{cards}</div>
     ) : (

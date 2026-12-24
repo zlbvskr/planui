@@ -25,11 +25,13 @@ const MINUTE_PRESETS = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55] as const
 /* Inline mini-calendar date picker respecting app locale and weekStart */
 export function DsDatePicker({
   value,
+  anchorDate,
   onChange,
   allowClear = false,
   onClear,
 }: {
   value: string // YYYY-MM-DD or ''
+  anchorDate?: string
   onChange: (isoDate: string) => void
   allowClear?: boolean
   onClear?: () => void
@@ -38,27 +40,21 @@ export function DsDatePicker({
   const weekStart = useWeekStart()
   const todayIso = today().toString()
 
+  const anchor = value || anchorDate
   const initialAnchor = useMemo(() => {
     try {
-      const parsed = value ? Temporal.PlainDate.from(value) : today()
+      const parsed = anchor ? Temporal.PlainDate.from(anchor) : today()
       return { year: parsed.year, month: parsed.month }
     } catch {
       const now = today()
       return { year: now.year, month: now.month }
     }
-  }, [value])
+  }, [anchor])
 
   const [viewMonth, setViewMonth] = useState(initialAnchor)
-
   useEffect(() => {
-    if (!value) return
-    try {
-      const parsed = Temporal.PlainDate.from(value)
-      setViewMonth({ year: parsed.year, month: parsed.month })
-    } catch {
-      // ignore invalid partial string
-    }
-  }, [value])
+    if (anchor) setViewMonth(initialAnchor)
+  }, [anchor, initialAnchor])
 
   const weekdays = useMemo(() => getWeekdayHeaders(locale, weekStart), [locale, weekStart])
   const cells = useMemo(
@@ -104,12 +100,14 @@ export function DsDatePicker({
         {cells.map(cell => {
           const isSelected = value === cell.iso
           const isToday = cell.iso === todayIso
+          const isAnchor = !value && cell.iso === anchorDate
           return (
             <button
               key={cell.iso}
               type="button"
-              className={`ds-cal-cell ${cell.inMonth ? '' : 'is-outside'} ${isToday ? 'is-today' : ''} ${isSelected ? 'is-selected' : ''}`.trim()}
+              className={`ds-cal-cell ${cell.inMonth ? '' : 'is-outside'} ${isToday ? 'is-today' : ''} ${isAnchor ? 'is-anchor' : ''} ${isSelected ? 'is-selected' : ''}`.trim()}
               aria-pressed={isSelected}
+              aria-current={isToday ? 'date' : undefined}
               aria-label={formatNumericDate(cell.date, { withYear: true })}
               onClick={() => {
                 haptic('tick')
@@ -256,61 +254,32 @@ export function DsTimePicker({
     onChange(formatTimeHHMM(h, m))
   }
 
+  const editingHour = minuteMode === 'hour'
+  const adjust = (direction: -1 | 1) => {
+    if (editingHour) commit(stepHour(hour, direction), minute)
+    else commit(hour, stepMinute(minute, direction * 5))
+  }
+  const hoursLabel = t('common.hours', undefined, locale)
+  const minutesLabel = t('common.minutes', undefined, locale)
+  const unitLabel = editingHour ? hoursLabel : minutesLabel
+  const hourText = timeFormat === '12h' ? String(hour12) : String(hour).padStart(2, '0')
+  const minuteText = String(minute).padStart(2, '0')
+
   return (
     <div className="ds-time-picker" data-testid="ds-time-picker">
       <div className="ds-time-readout">
         <div className="ds-time-stepper">
-          <button
-            type="button"
-            className="ds-time-step-btn"
-            aria-label={`${t('common.hours', undefined, locale)} −1`}
-            onClick={() => commit(stepHour(hour, -1), minute)}
-          >
-            −
+          <button type="button" className="ds-time-step-btn" aria-label={unitLabel + (editingHour ? ' −1' : ' −5')} onClick={() => adjust(-1)}>−</button>
+          <button type="button" className="ds-time-unit-btn ds-num" aria-pressed={editingHour}
+            aria-label={hoursLabel + ' ' + hourText} onClick={() => setMinuteMode('hour')}>
+            {hourText}
           </button>
-          <button
-            type="button"
-            className={`ds-time-unit-btn ds-num ${minuteMode === 'hour' ? 'is-active' : ''}`.trim()}
-            onClick={() => setMinuteMode('hour')}
-          >
-            {timeFormat === '12h' ? String(hour12) : String(hour).padStart(2, '0')}
+          <span className="ds-time-colon" aria-hidden="true">:</span>
+          <button type="button" className="ds-time-unit-btn ds-num" aria-pressed={!editingHour}
+            aria-label={minutesLabel + ' ' + minuteText} onClick={() => setMinuteMode('minute')}>
+            {minuteText}
           </button>
-          <button
-            type="button"
-            className="ds-time-step-btn"
-            aria-label={`${t('common.hours', undefined, locale)} +1`}
-            onClick={() => commit(stepHour(hour, 1), minute)}
-          >
-            +
-          </button>
-        </div>
-
-        <span className="ds-time-colon" aria-hidden="true">:</span>
-
-        <div className="ds-time-stepper">
-          <button
-            type="button"
-            className="ds-time-step-btn"
-            aria-label={`${t('common.minutes', undefined, locale)} −5`}
-            onClick={() => commit(hour, stepMinute(minute, -5))}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className={`ds-time-unit-btn ds-num ${minuteMode === 'minute' ? 'is-active' : ''}`.trim()}
-            onClick={() => setMinuteMode('minute')}
-          >
-            {String(minute).padStart(2, '0')}
-          </button>
-          <button
-            type="button"
-            className="ds-time-step-btn"
-            aria-label={`${t('common.minutes', undefined, locale)} +5`}
-            onClick={() => commit(hour, stepMinute(minute, 5))}
-          >
-            +
-          </button>
+          <button type="button" className="ds-time-step-btn" aria-label={unitLabel + (editingHour ? ' +1' : ' +5')} onClick={() => adjust(1)}>+</button>
         </div>
 
         {timeFormat === '12h' && (

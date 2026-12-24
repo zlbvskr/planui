@@ -1,16 +1,15 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import type { PlannerDatabase } from '../data/database'
 import type { AppSettings } from '../domain/types'
 import type { TaskView } from '../data/task-board'
 import { usePlannerCommands } from '../data/queries'
-import { attempt, StorageError } from '../data/errors'
+import { attempt } from '../data/errors'
 import { ScheduleNotice, useScheduleReview } from './ScheduleNotice'
 import type { DragSource } from '../drag/geometry'
 import { localPlanningInput, planningInterval } from '../time/planning'
-import { dayBounds, instantCompare, resolveLocal } from '../time/intervals'
+import { resolveLocal } from '../time/intervals'
 import type { DSTChoice } from '../time/intervals'
-import { findFreeSlots } from '../time/free-slots'
 import { formatClockTime, useTimeFormat } from '../settings/preferences'
 import { TaskFocusFields, type TaskFocus } from './TaskFocusFields'
 import {
@@ -72,33 +71,11 @@ export function ScheduleForm({
   const [settingMessage, setSettingMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [suggestedStart, setSuggestedStart] = useState<string>()
-  const [clock, setClock] = useState(() => Temporal.Now.instant().toString())
   const commands = usePlannerCommands(db)
   const stepMinutes = settings?.timeStepMinutes ?? 15
   const canSuggest = !taskId || task?.mission.state === 'available'
   const review = useScheduleReview(db, date, time, Number(duration), zone, stepMinutes, placementId, choice)
-  const timeline = review.timeline
-
-  useEffect(() => {
-    const refresh = () => setClock(Temporal.Now.instant().toString())
-    const timer = window.setInterval(refresh, 30_000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [])
-
-  const suggestions = canSuggest && timeline && !timeline.allDay.some(event => event.date === date)
-    ? findFreeSlots({
-      date,
-      zone,
-      notBefore: date === initial.date && instantCompare(instant, clock) > 0 ? instant : clock,
-      duration: Number(duration),
-      step: stepMinutes,
-      busy: timeline.timed.filter(item => item.kind !== 'task' || item.id !== placementId),
-    })
-    : []
+  const suggestions = canSuggest ? review.suggestions : []
 
   const isDirty =
     Boolean(title.trim() || focus.context.trim() || focus.stepSize) ||
@@ -132,10 +109,6 @@ export function ScheduleForm({
     const result = await attempt(() => commands.runAtomic(async () => {
       const suggested = interval.startInstant === suggestedStart && !review.overlaps.length
       await review.verify(interval, suggested)
-      if (suggested && (instantCompare(interval.startInstant, Temporal.Now.instant().toString()) < 0 ||
-        instantCompare(interval.endInstant, dayBounds(date, zone).endInstant) > 0)) {
-        throw new StorageError('conflict', t('ready.slotChanged', undefined, locale))
-      }
       if (dragSource) await commands.commitTaskDrop(dragSource, interval)
       else if (placementId) await commands.rescheduleTask(placementId, interval)
       else if (taskId) await commands.scheduleTask(taskId, interval)
@@ -189,7 +162,7 @@ export function ScheduleForm({
       }}
       footer={
         <>
-          <ScheduleNotice review={review} disabled={busy} select={slot => selectSlot(slot.startInstant)} />
+          <ScheduleNotice review={review} disabled={busy} />
           <DsPrimaryButton
             type="submit"
             form={formId}

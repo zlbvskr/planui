@@ -41,10 +41,12 @@ import { useTimeFormat } from '../settings/preferences'
 
 function AllDayChip({
   title,
+  availability,
   color,
   onClick,
 }: {
   title: string
+  availability: string
   color: string
   onClick: () => void
 }) {
@@ -55,12 +57,13 @@ function AllDayChip({
       onClick={onClick}
     >
       <span className="data-dot" style={{ background: color }} aria-hidden="true" />
-      <span>{title}</span>
+      <span><small>{availability}</small>{title}</span>
     </button>
   )
 }
 
 export type JumpRequest = {
+  focusTaskId?: string
   instant: string
   serial: number
   positionMode?: 'top' | 'upper-third' | 'agenda'
@@ -90,7 +93,7 @@ export function ContinuousTimeline({
   onTask?: (id: string) => void
   onCompleteTask?: (id: string) => void
   canCompleteTask?: (id: string) => boolean
-  onEvent?: (id: string) => void
+  onEvent?: (id: string, date: string) => void
   onEmpty?: (instant: string) => void
   onCompactChange?: (compact: boolean) => void
   taskDrag?: TaskDrag
@@ -517,7 +520,7 @@ export function ContinuousTimeline({
       return
     }
     if (item.kind === 'event' && onEvent) {
-      onEvent(item.eventId ?? item.id)
+      onEvent(item.eventId ?? item.id, localDate(item.startInstant, zone))
       return
     }
     setDetail({
@@ -589,10 +592,11 @@ export function ContinuousTimeline({
             <AllDayChip
               key={event.id}
               title={event.title}
+              availability={t(event.timing.kind === 'allDay' && event.timing.busy === false ? 'event.reminder' : 'event.busyDay')}
               color={event.color}
               onClick={() =>
                 onEvent
-                  ? onEvent(event.id)
+                  ? onEvent(event.id, event.date)
                   : setDetail({ title: event.title, text: headerDateLabel(Temporal.PlainDate.from(event.date), locale) })
               }
             />
@@ -646,6 +650,7 @@ export function ContinuousTimeline({
             <TimelineDaySection
               key={day.date}
               day={day}
+              focusTaskId={jump.focusTaskId}
               zone={zone}
               nowMarker={nowMarker}
               timedItems={data?.timed ?? []}

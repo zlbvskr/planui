@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { searchEntries, isExactTitle } from './search'
 import { DsBadge } from './DsBadge'
 import { isTopmostDialog, trapDialogTab } from './DsBottomSheet'
 import { DsIcon, type DsIconName } from './DsIcon'
@@ -57,26 +58,16 @@ export function DsCommandPalette({
     }
   }, [open])
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) {
-      return entries.slice(0, 24)
-    }
-    return entries
-      .filter(entry => {
-        const hay = `${entry.title} ${entry.meta ?? ''} ${entry.badge ?? ''} ${entry.keywords ?? ''}`.toLowerCase()
-        return hay.includes(q)
-      })
-      .sort((a, b) => Number(b.title.toLowerCase() === q) - Number(a.title.toLowerCase() === q))
-      .slice(0, 32)
-  }, [entries, query])
-
   const grouped = useMemo(() => {
-    return GROUP_ORDER.map(group => ({
+    const filtered = searchEntries(entries, query)
+    const best = filtered[0]
+    const top = best && isExactTitle(best.title, query) ? best.group : null
+    const order = top ? [top, ...GROUP_ORDER.filter(group => group !== top)] : GROUP_ORDER
+    return order.map(group => ({
       group,
       items: filtered.filter(item => item.group === group),
     })).filter(bucket => bucket.items.length > 0)
-  }, [filtered])
+  }, [entries, query])
 
   const flatItems = useMemo(() => grouped.flatMap(g => g.items), [grouped])
 

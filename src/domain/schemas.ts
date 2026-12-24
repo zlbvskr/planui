@@ -107,11 +107,13 @@ export const ShiftAssignmentSchema = z.strictObject({ ...base, ...content, templ
 const SeriesChoice = z.enum(['earlier', 'later']).default('earlier')
 const RecurrenceSchema = z.strictObject({
   everyWeeks: z.number().int().positive(),
+  // Zero-based positions in this series. Moving the series keeps its exceptions.
+  skipped: z.array(z.number().int().nonnegative()).optional(),
   untilDate: DateOnly.nullable().default(null),
   startChoice: SeriesChoice,
   endChoice: SeriesChoice,
 })
-export const EventSchema = z.strictObject({ ...base, ...content, title: Title, date: DateOnly, timeZone: TimeZone, color: Color, recurrence: RecurrenceSchema.nullable().default(null), timing: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('allDay') }), z.strictObject({ kind: z.literal('timed'), startInstant: Instant, endInstant: Instant, endDayOffset: z.union([z.literal(0), z.literal(1)]).optional() })]) })
+export const EventSchema = z.strictObject({ ...base, ...content, title: Title, date: DateOnly, timeZone: TimeZone, color: Color, recurrence: RecurrenceSchema.nullable().default(null), timing: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('allDay'), busy: z.boolean().optional() }), z.strictObject({ kind: z.literal('timed'), startInstant: Instant, endInstant: Instant, endDayOffset: z.union([z.literal(0), z.literal(1)]).optional() })]) })
   .refine(v => safeCheck(() => {
     if (v.timing.kind === 'allDay') return true
     const next = Temporal.PlainDate.from(v.date).add({ days: 1 }).toString()

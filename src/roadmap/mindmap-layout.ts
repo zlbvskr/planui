@@ -1,8 +1,19 @@
 import { isProjectPaused, type RoadmapFolderGroup, type RoadmapGraph, type RoadmapModel, type RoadmapNode } from './model'
 
 export type MindmapDetailLevel = 0 | 1 | 2
-export type MindmapNodeKind = 'root' | 'folder' | 'project' | 'goal' | 'stage' | 'task' | 'vision'
-export type MindmapEdgeKind = 'trunk' | 'branch' | 'subbranch' | 'goal' | 'vision' | 'dependency' | 'cross'
+export type MindmapNodeKind = 'root' | 'folder' | 'project' | 'goal' | 'vision'
+export type MindmapEdgeKind = 'trunk' | 'branch' | 'goal' | 'vision' | 'dependency' | 'cross'
+
+export type MindmapCardStage = {
+  node: RoadmapNode
+  tasks: RoadmapNode[]
+  showTasks: boolean
+}
+
+export type MindmapProjectContents = {
+  stages: MindmapCardStage[]
+  directTasks: RoadmapNode[]
+}
 
 export type MindmapBox = {
   id: string
@@ -16,6 +27,7 @@ export type MindmapBox = {
   sectorId: string
   node?: RoadmapNode
   group?: RoadmapFolderGroup
+  projectContents?: MindmapProjectContents
   childCount: number
   isExpanded: boolean
   canExpand: boolean
@@ -43,18 +55,6 @@ export type MindmapSectorLane = {
   height: number
 }
 
-export type MindmapProjectCluster = {
-  id: string
-  projectId: string
-  sectorId: string
-  color: string
-  x: number
-  y: number
-  width: number
-  height: number
-  expanded: boolean
-}
-
 export type MindmapLayoutOptions = {
   detailLevel: MindmapDetailLevel
   expanded: ReadonlySet<string>
@@ -69,7 +69,7 @@ export type MindmapLayout = {
   edges: MindmapEdge[]
   sectorBounds: Map<string, MindmapRect>
   sectorLanes: MindmapSectorLane[]
-  projectClusters: MindmapProjectCluster[]
+  ownerProject: Map<string, string>
   width: number
   height: number
 }
@@ -104,32 +104,25 @@ export function resolveSemanticDetailLevel(
 const MARGIN = 52
 const LANE_PAD_X = 20
 const LANE_PAD_Y = 18
-const CLUSTER_PAD = 14
-const ROOT_W = 290
-const ROOT_H = 136
+const ROOT_W = 300
+const ROOT_H = 132
 const SECTOR_W = 304
 const SECTOR_H = 112
-const PROJECT_W = 248
-const PROJECT_H = 98
-const GOAL_W = 232
+const PROJECT_W = 296
+const PROJECT_COLLAPSED_H = 98
+const PROJECT_PAUSED_H = 78
+const GOAL_W = 236
 const GOAL_H = 84
-const STAGE_W = 186
-const STAGE_H = 64
-const TASK_W = 166
-const TASK_H = 52
 const VISION_W = 276
 
-const TRUNK_GAP = 84
+const TRUNK_GAP = 80
 const BRANCH_GAP = 64
 const COL_GAP = 56
-const SUB_GAP = 32
-const TASK_GAP_X = 24
-const GOAL_GAP = 58
-const VISION_GAP = 60
+const GOAL_GAP = 56
+const VISION_GAP = 58
 const ITEM_GAP = 16
-const TASK_ITEM_GAP = 8
-const GROUP_GAP = 34
-const LANE_GAP = 60
+const GROUP_GAP = 28
+const LANE_GAP = 52
 
 /** Condense strongly connected components so topological layering always stays monotonic left-to-right. */
 function computeLayers(ids: readonly string[], edges: readonly { from: string; to: string }[]): Map<string, number> {
@@ -196,30 +189,52 @@ function computeLayers(ids: readonly string[], edges: readonly { from: string; t
   return result
 }
 
-type PlacedSubItem = {
-  id: string
-  kind: 'stage' | 'task'
-  node: RoadmapNode
-  width: number
+type ProjectCard = {
+  project: RoadmapNode
   height: number
-  relX: number
-  relY: number
-  subItems: PlacedSubItem[]
   isExpanded: boolean
   canExpand: boolean
-  childCount: number
+  projectContents?: MindmapProjectContents
 }
 
-type ProjectBlock = {
-  project: RoadmapNode
-  width: number
-  height: number
-  relY: number
-  cardH: number
-  isExpanded: boolean
-  canExpand: boolean
-  children: PlacedSubItem[]
-  stageEdges: { from: string; to: string }[]
+function estimateLines(text: string, charsPerLine: number, maxLines = 2): number {
+  const trimmed = text.trim()
+  if (!trimmed) return 1
+  return trimmed.length <= charsPerLine ? 1 : Math.min(maxLines, Math.ceil(trimmed.length / charsPerLine))
+}
+
+function measureProjectCardHeight(
+  project: RoadmapNode,
+  paused: boolean,
+  contents: MindmapProjectContents | undefined,
+): number {
+  if (!contents) return paused ? PROJECT_PAUSED_H : PROJECT_COLLAPSED_H
+
+  const headerHeight = 22 + estimateLines(project.title, 22, 2) * 19 + 4 + 18 + (project.progress !== null ? 4 : 0)
+  let bodyHeight = 18
+
+  contents.stages.forEach((stage, index) => {
+    if (index > 0) bodyHeight += 8
+    bodyHeight += 10 + estimateLines(stage.node.title, 20, 2) * 17
+    if (stage.showTasks && stage.tasks.length > 0) {
+      bodyHeight += 4
+      for (const task of stage.tasks) {
+        bodyHeight += 8 + estimateLines(task.title, 21, 2) * 16
+      }
+      bodyHeight += (stage.tasks.length - 1) * 2
+    }
+  })
+
+  if (contents.directTasks.length > 0) {
+    if (contents.stages.length > 0) bodyHeight += 8
+    for (const task of contents.directTasks) {
+      bodyHeight += 8 + estimateLines(task.title, 23, 2) * 16
+    }
+    bodyHeight += (contents.directTasks.length - 1) * 2
+  }
+
+  // Bottom safety buffer keeps the final row clear across different OS font metrics.
+  return headerHeight + bodyHeight + 10
 }
 
 function visionHeight(text: string): number {
@@ -239,12 +254,12 @@ export function buildRoadmapMindmap(
   const edgeKeys = new Set<string>()
   const sectorBounds = new Map<string, MindmapRect>()
   const sectorLanes: MindmapSectorLane[] = []
-  const projectClusters: MindmapProjectCluster[] = []
+  const ownerProject = new Map<string, string>()
 
-  const isOpen = (id: string, defaultOpen: boolean) => {
+  const isSectorOpen = (id: string) => {
     if (collapsed.has(id)) return false
     if (expanded.has(id)) return true
-    return defaultOpen
+    return true
   }
 
   function addNode(box: MindmapBox) {
@@ -259,186 +274,61 @@ export function buildRoadmapMindmap(
     edges.push({ id: `${kind}:${key}`, from, to, color, kind })
   }
 
-  // Decide which sectors appear on the canvas.
-  const filteredFolders = model.allFolders.filter(
-    group => showEmptySectors || group.hasContent,
-  )
+  const filteredFolders = model.allFolders.filter(group => showEmptySectors || group.hasContent)
   const visibleFolders = filteredFolders.length > 0 ? filteredFolders : model.allFolders
 
-  // Map every stage/task to its owning project/stage for dependency projection.
+  // Map every stage/task to its owning project for dependency projection and inner-card selection.
   const projectOfEntity = new Map<string, string>()
-  const stageOfTask = new Map<string, string>()
   for (const project of model.projects) {
     projectOfEntity.set(project.id, project.id)
     for (const child of project.children) {
       projectOfEntity.set(child.id, project.id)
+      ownerProject.set(child.id, project.id)
       if (child.stage) {
         for (const task of child.children) {
           projectOfEntity.set(task.id, project.id)
-          stageOfTask.set(task.id, child.id)
+          ownerProject.set(task.id, project.id)
         }
       }
     }
   }
 
-  const goalH = GOAL_H
-
-  function buildProjectBlock(project: RoadmapNode): ProjectBlock {
+  function buildProjectCard(project: RoadmapNode): ProjectCard {
     const paused = isProjectPaused(project)
-    const projectH = paused ? 76 : PROJECT_H
-    const canExpand = project.children.length > 0
-    const open = canExpand && isOpen(project.id, !paused && detailLevel >= 1)
-    if (!open) {
-      return {
-        project,
-        width: PROJECT_W,
-        height: projectH,
-        relY: 0,
-        cardH: projectH,
-        isExpanded: false,
-        canExpand,
-        children: [],
-        stageEdges: [],
-      }
-    }
-
     const stages = project.children.filter(child => child.kind === 'stages')
     const directTasks = project.children.filter(child => child.kind === 'tasks')
-    const stageIds = new Set(stages.map(stage => stage.id))
+    const canExpand = stages.length > 0 || directTasks.length > 0
 
-    const stageEdges: { from: string; to: string }[] = []
-    for (const edge of graph.edges) {
-      if (edge.kind === 'parent') continue
-      const fromStage = stageIds.has(edge.from.id) ? edge.from.id : stageOfTask.get(edge.from.id)
-      const toStage = stageIds.has(edge.to.id) ? edge.to.id : stageOfTask.get(edge.to.id)
-      if (fromStage && toStage && fromStage !== toStage && stageIds.has(fromStage) && stageIds.has(toStage)) {
-        stageEdges.push({ from: fromStage, to: toStage })
-      }
-    }
-
-    const stageLayerMap = computeLayers(stages.map(s => s.id), stageEdges)
-    const layers: RoadmapNode[][] = []
-    for (const stage of stages) {
-      const layer = stageLayerMap.get(stage.id) ?? 0
-      ;(layers[layer] ??= []).push(stage)
-    }
-    const maxLayers = Math.max(layers.length, directTasks.length > 0 ? 1 : 0)
-
-    const measuredItems: PlacedSubItem[] = []
-    let cursorX = PROJECT_W + SUB_GAP
-    let maxSubH = 0
-
-    for (let layerIdx = 0; layerIdx < maxLayers; layerIdx++) {
-      const layerStages = layers[layerIdx] ?? []
-      const layerDirectTasks = layerIdx === 0 ? directTasks : []
-      const layerSubBlocks: PlacedSubItem[] = []
-      let maxLayerW = 0
-
-      for (const stage of layerStages) {
-        const taskCount = stage.children.length
-        const stageOpen = taskCount > 0 && isOpen(stage.id, detailLevel >= 2)
-        if (!stageOpen) {
-          layerSubBlocks.push({
-            id: stage.id,
-            kind: 'stage',
-            node: stage,
-            width: STAGE_W,
-            height: STAGE_H,
-            relX: cursorX,
-            relY: 0,
-            subItems: [],
-            isExpanded: false,
-            canExpand: taskCount > 0,
-            childCount: taskCount,
-          })
-          maxLayerW = Math.max(maxLayerW, STAGE_W)
+    let isExpanded = false
+    let showTasks = false
+    if (canExpand && !collapsed.has(project.id)) {
+      if (expanded.has(project.id)) {
+        isExpanded = true
+        showTasks = true
+      } else if (!paused && detailLevel >= 1) {
+        if (detailLevel === 1) {
+          isExpanded = stages.length > 0
+          showTasks = false
         } else {
-          const tasksH = taskCount * TASK_H + Math.max(0, taskCount - 1) * TASK_ITEM_GAP
-          const blockH = Math.max(STAGE_H, tasksH)
-          const taskItems: PlacedSubItem[] = stage.children.map((task, tIdx) => ({
-            id: task.id,
-            kind: 'task',
-            node: task,
-            width: TASK_W,
-            height: TASK_H,
-            relX: cursorX + STAGE_W + TASK_GAP_X,
-            relY: (blockH - tasksH) / 2 + tIdx * (TASK_H + TASK_ITEM_GAP),
-            subItems: [],
-            isExpanded: false,
-            canExpand: false,
-            childCount: 0,
-          }))
-          layerSubBlocks.push({
-            id: stage.id,
-            kind: 'stage',
-            node: stage,
-            width: STAGE_W + TASK_GAP_X + TASK_W,
-            height: blockH,
-            relX: cursorX,
-            relY: 0,
-            subItems: taskItems,
-            isExpanded: true,
-            canExpand: true,
-            childCount: taskCount,
-          })
-          maxLayerW = Math.max(maxLayerW, STAGE_W + TASK_GAP_X + TASK_W)
+          isExpanded = true
+          showTasks = true
         }
       }
-
-      for (const task of layerDirectTasks) {
-        layerSubBlocks.push({
-          id: task.id,
-          kind: 'task',
-          node: task,
-          width: TASK_W,
-          height: TASK_H,
-          relX: cursorX,
-          relY: 0,
-          subItems: [],
-          isExpanded: false,
-          canExpand: false,
-          childCount: 0,
-        })
-        maxLayerW = Math.max(maxLayerW, TASK_W)
-      }
-
-      const layerH = layerSubBlocks.reduce((sum, item) => sum + item.height, 0) + Math.max(0, layerSubBlocks.length - 1) * ITEM_GAP
-      maxSubH = Math.max(maxSubH, layerH)
-
-      // Store temporary relative Y within this layer; re-centered against total block height below.
-      let y = 0
-      for (const item of layerSubBlocks) {
-        const delta = y - item.relY
-        item.relY = y
-        for (const sub of item.subItems) sub.relY += delta
-        y += item.height + ITEM_GAP
-        measuredItems.push(item)
-      }
-      for (const item of layerSubBlocks) {
-        item.relY -= layerH / 2
-        for (const sub of item.subItems) sub.relY -= layerH / 2
-      }
-
-      cursorX += maxLayerW + SUB_GAP
     }
 
-    const totalW = cursorX - SUB_GAP
-    const totalH = Math.max(projectH, maxSubH)
-    for (const item of measuredItems) {
-      item.relY += totalH / 2
-      for (const sub of item.subItems) sub.relY += totalH / 2
-    }
+    const projectContents: MindmapProjectContents | undefined = isExpanded
+      ? {
+          stages: stages.map(node => ({ node, tasks: showTasks ? node.children : [], showTasks })),
+          directTasks: showTasks ? directTasks : [],
+        }
+      : undefined
 
     return {
       project,
-      width: totalW + CLUSTER_PAD * 2,
-      height: totalH + CLUSTER_PAD * 2,
-      relY: CLUSTER_PAD + (totalH - projectH) / 2,
-      cardH: projectH,
-      isExpanded: true,
-      canExpand: true,
-      children: measuredItems,
-      stageEdges,
+      height: measureProjectCardHeight(project, paused, projectContents),
+      isExpanded,
+      canExpand,
+      projectContents,
     }
   }
 
@@ -451,7 +341,7 @@ export function buildRoadmapMindmap(
 
   for (const group of visibleFolders) {
     const sectorNodeId = `folder:${group.id}`
-    const sectorOpen = !group.hasContent || isOpen(sectorNodeId, true)
+    const sectorOpen = !group.hasContent || isSectorOpen(sectorNodeId)
     const color = group.color || '#A8A8AE'
     const showVision = Boolean(group.sphere)
     const visionId = `vision:${group.id}`
@@ -480,16 +370,13 @@ export function buildRoadmapMindmap(
       }
 
       const projLayerMap = computeLayers(group.projects.map(p => p.id), projDeps)
-      const projLayers: ProjectBlock[][] = []
-      const blockById = new Map<string, ProjectBlock>()
+      const projLayers: ProjectCard[][] = []
       for (const project of group.projects) {
-        const block = buildProjectBlock(project)
-        blockById.set(project.id, block)
+        const card = buildProjectCard(project)
         const layer = projLayerMap.get(project.id) ?? 0
-        ;(projLayers[layer] ??= []).push(block)
+        ;(projLayers[layer] ??= []).push(card)
       }
 
-      // Split sector goals into linked (linked to >=1 visible project in this sector) vs standalone.
       const linkedGoals: RoadmapNode[] = []
       const standaloneGoals: RoadmapNode[] = []
       for (const goal of group.goals) {
@@ -499,12 +386,12 @@ export function buildRoadmapMindmap(
       }
 
       const projectsBandHeight = projLayers.reduce((max, layer) => {
-        const h = layer.reduce((sum, b) => sum + b.height, 0) + Math.max(0, layer.length - 1) * GROUP_GAP
+        const h = layer.reduce((sum, c) => sum + c.height, 0) + Math.max(0, layer.length - 1) * GROUP_GAP
         return Math.max(max, h)
       }, 0)
-      const linkedGoalsHeight = linkedGoals.length * goalH + Math.max(0, linkedGoals.length - 1) * ITEM_GAP
+      const linkedGoalsHeight = linkedGoals.length * GOAL_H + Math.max(0, linkedGoals.length - 1) * ITEM_GAP
       const mainBandHeight = Math.max(projectsBandHeight, linkedGoalsHeight)
-      const standaloneBandHeight = standaloneGoals.length * goalH + Math.max(0, standaloneGoals.length - 1) * ITEM_GAP
+      const standaloneBandHeight = standaloneGoals.length * GOAL_H + Math.max(0, standaloneGoals.length - 1) * ITEM_GAP
 
       const totalContentHeight =
         mainBandHeight +
@@ -517,7 +404,6 @@ export function buildRoadmapMindmap(
       const mainBandTop = laneTop + (laneHeight - totalContentHeight) / 2
       const standaloneTop = mainBandTop + mainBandHeight + (mainBandHeight > 0 ? GROUP_GAP : 0)
 
-      // Place projects layer-by-layer left to right.
       let cursorX = workStartX
       let projectsMaxRight = workStartX
       const hasOutgoingInSector = new Set(projDeps.map(dep => dep.from))
@@ -525,42 +411,27 @@ export function buildRoadmapMindmap(
       const projectsFeedingGoal = new Set<string>()
 
       for (const layer of projLayers) {
-        const layerH = layer.reduce((sum, b) => sum + b.height, 0) + Math.max(0, layer.length - 1) * GROUP_GAP
+        const layerH = layer.reduce((sum, c) => sum + c.height, 0) + Math.max(0, layer.length - 1) * GROUP_GAP
         let y = mainBandTop + (mainBandHeight - layerH) / 2
-        let maxW = 0
 
-        for (const block of layer) {
-          const p = block.project
-          const padX = block.isExpanded ? CLUSTER_PAD : 0
-          const padY = block.isExpanded ? CLUSTER_PAD : 0
-          const px = cursorX + padX
-          const py = y + block.relY
-          projectClusters.push({
-            id: `cluster:${p.id}`,
-            projectId: p.id,
-            sectorId: group.id,
-            color,
-            x: cursorX,
-            y,
-            width: block.width,
-            height: block.height,
-            expanded: block.isExpanded,
-          })
+        for (const card of layer) {
+          const p = card.project
           addNode({
             id: p.id,
             kind: 'project',
             title: p.title,
             color,
-            x: px,
-            y: py,
+            x: cursorX,
+            y,
             width: PROJECT_W,
-            height: block.cardH,
+            height: card.height,
             sectorId: group.id,
             node: p,
             group,
+            projectContents: card.projectContents,
             childCount: p.children.length,
-            isExpanded: block.isExpanded,
-            canExpand: block.canExpand,
+            isExpanded: card.isExpanded,
+            canExpand: card.canExpand,
             detailLevel,
           })
 
@@ -568,66 +439,10 @@ export function buildRoadmapMindmap(
             addEdge(sectorNodeId, p.id, color, 'branch')
           }
 
-          if (block.isExpanded) {
-            const stageIdsInBlock = new Set(block.children.filter(c => c.kind === 'stage').map(c => c.id))
-            const stageIncoming = new Set(block.stageEdges.map(e => e.to))
-
-            for (const sub of block.children) {
-              const sx = px + sub.relX
-              const sy = y + padY + sub.relY
-              addNode({
-                id: sub.id,
-                kind: sub.kind,
-                title: sub.node.title,
-                color,
-                x: sx,
-                y: sy,
-                width: sub.kind === 'stage' ? STAGE_W : TASK_W,
-                height: sub.kind === 'stage' ? STAGE_H : TASK_H,
-                sectorId: group.id,
-                node: sub.node,
-                group,
-                childCount: sub.childCount,
-                isExpanded: sub.isExpanded,
-                canExpand: sub.canExpand,
-                detailLevel,
-              })
-              if (sub.kind === 'task' || !stageIncoming.has(sub.id)) {
-                addEdge(p.id, sub.id, color, 'subbranch')
-              }
-              for (const task of sub.subItems) {
-                addNode({
-                  id: task.id,
-                  kind: 'task',
-                  title: task.node.title,
-                  color,
-                  x: px + task.relX,
-                  y: y + padY + task.relY,
-                  width: TASK_W,
-                  height: TASK_H,
-                  sectorId: group.id,
-                  node: task.node,
-                  group,
-                  childCount: 0,
-                  isExpanded: false,
-                  canExpand: false,
-                  detailLevel,
-                })
-                addEdge(sub.id, task.id, color, 'subbranch')
-              }
-            }
-            for (const sEdge of block.stageEdges) {
-              if (stageIdsInBlock.has(sEdge.from) && stageIdsInBlock.has(sEdge.to)) {
-                addEdge(sEdge.from, sEdge.to, 'var(--ds-warning)', 'dependency')
-              }
-            }
-          }
-
-          maxW = Math.max(maxW, block.width)
-          projectsMaxRight = Math.max(projectsMaxRight, cursorX + block.width)
-          y += block.height + GROUP_GAP
+          projectsMaxRight = Math.max(projectsMaxRight, cursorX + PROJECT_W)
+          y += card.height + GROUP_GAP
         }
-        cursorX += maxW + COL_GAP
+        cursorX += PROJECT_W + COL_GAP
       }
 
       for (const dep of projDeps) {
@@ -636,9 +451,8 @@ export function buildRoadmapMindmap(
 
       sectorRight = Math.max(sectorRight, projectsMaxRight)
 
-      // Place linked goals to the right of all projects in this sector.
       if (linkedGoals.length > 0) {
-        const goalX = (group.projects.length > 0 ? projectsMaxRight + GOAL_GAP : workStartX)
+        const goalX = group.projects.length > 0 ? projectsMaxRight + GOAL_GAP : workStartX
         let gy = mainBandTop + (mainBandHeight - linkedGoalsHeight) / 2
         for (const goal of linkedGoals) {
           addNode({
@@ -649,7 +463,7 @@ export function buildRoadmapMindmap(
             x: goalX,
             y: gy,
             width: GOAL_W,
-            height: goalH,
+            height: GOAL_H,
             sectorId: group.id,
             node: goal,
             group,
@@ -665,19 +479,17 @@ export function buildRoadmapMindmap(
             }
           }
           visionSources.push({ id: goal.id, kind: 'vision' })
-          gy += goalH + ITEM_GAP
+          gy += GOAL_H + ITEM_GAP
         }
         sectorRight = Math.max(sectorRight, goalX + GOAL_W)
       }
 
-      // Sink projects that don't already feed another project or a goal converge directly to 10/10.
       for (const project of group.projects) {
         if (!hasOutgoingInSector.has(project.id) && !projectsFeedingGoal.has(project.id)) {
           visionSources.push({ id: project.id, kind: 'vision' })
         }
       }
 
-      // Place standalone goals directly connected to the sector.
       if (standaloneGoals.length > 0) {
         let sgy = standaloneTop
         for (const goal of standaloneGoals) {
@@ -689,7 +501,7 @@ export function buildRoadmapMindmap(
             x: workStartX,
             y: sgy,
             width: GOAL_W,
-            height: goalH,
+            height: GOAL_H,
             sectorId: group.id,
             node: goal,
             group,
@@ -700,7 +512,7 @@ export function buildRoadmapMindmap(
           })
           addEdge(sectorNodeId, goal.id, 'var(--road-goal)', 'goal')
           visionSources.push({ id: goal.id, kind: 'vision' })
-          sgy += goalH + ITEM_GAP
+          sgy += GOAL_H + ITEM_GAP
         }
         sectorRight = Math.max(sectorRight, workStartX + GOAL_W)
       }
@@ -795,11 +607,9 @@ export function buildRoadmapMindmap(
     detailLevel,
   })
 
-  // Cross-sector / cross-stage residual dependency edges.
+  // Cross-sector / reverse residual dependency edges projected onto owning project cards.
   const resolveVisibleOwner = (id: string): string | undefined => {
     if (nodes.has(id)) return id
-    const stageId = stageOfTask.get(id)
-    if (stageId && nodes.has(stageId)) return stageId
     const projectId = projectOfEntity.get(id)
     if (projectId && nodes.has(projectId)) return projectId
     return undefined
@@ -824,7 +634,7 @@ export function buildRoadmapMindmap(
     edges,
     sectorBounds,
     sectorLanes,
-    projectClusters,
+    ownerProject,
     width: maxRight + MARGIN + LANE_PAD_X,
     height: totalHeight + LANE_PAD_Y,
   }
@@ -837,7 +647,6 @@ export function mindmapEdgePath(from: MindmapBox, to: MindmapBox, kind: MindmapE
   const y2 = to.y + to.height / 2
 
   if (kind === 'cross' && x2 < x1 + 8) {
-    // Route cross-sector or reverse arcs cleanly over the gap between source right and target left.
     const startX = x1
     const endX = x2
     const bend = Math.max(44, Math.min(120, Math.abs(y2 - y1) * 0.25))

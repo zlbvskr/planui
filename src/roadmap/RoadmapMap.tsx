@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { scoreColor, scoreInkColor } from '../domain/balance'
 import { DsButton, DsIcon, DsIconButton, DsPrimaryButton, DsSegmented } from '../ds/components'
 import { formatPlural, t, useLocale } from '../i18n'
 import {
-  buildRoadmapMindmap, computeLodThresholds, mindmapEdgePath, resolveSemanticDetailLevel, traceMindmapPath,
-  type MindmapBox, type MindmapDetailLevel, type MindmapEdge, type MindmapNodeKind, type MindmapRect,
+  buildRoadmapMindmap, mindmapEdgePath, traceMindmapPath,
+  type MindmapBox, type MindmapDetailLevel, type MindmapRect,
 } from './mindmap-layout'
-import { deadlineGap, resolveRoadmapStatus, roadmapDate, type RoadmapGraph, type RoadmapModel } from './model'
+import { deadlineGap, resolveRoadmapStatus, roadmapDate, type RoadmapGraph, type RoadmapModel, type RoadmapNode } from './model'
 
 export type RoadmapTarget =
   | { kind: 'root' }
@@ -28,20 +28,6 @@ type Point = { x: number; y: number }
 const MIN_SCALE = 0.1
 const MAX_SCALE = 3.2
 const PAN_THRESHOLD = 6
-
-function nodeDepth(kind: MindmapNodeKind): 0 | 1 | 2 {
-  if (kind === 'stage') return 1
-  if (kind === 'task') return 2
-  return 0
-}
-
-function edgeDepth(edge: MindmapEdge, from: MindmapBox, to: MindmapBox): 0 | 1 | 2 {
-  if (edge.kind === 'subbranch' || edge.kind === 'dependency') {
-    if (from.kind === 'task' || to.kind === 'task') return 2
-    if (from.kind === 'stage' || to.kind === 'stage') return 1
-  }
-  return 0
-}
 
 function clampScale(scale: number) {
   return Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale))
@@ -95,7 +81,7 @@ export function RoadmapMap({
   const zoomLabelRef = useRef<HTMLButtonElement>(null)
   const [size, setSize] = useState({ width: 920, height: 600 })
   const [camera, setCamera] = useState<Camera>({ x: 24, y: 24, scale: 0.62 })
-  const [zoomTier, setZoomTier] = useState<MindmapDetailLevel>(0)
+  const [detailLevel, setDetailLevel] = useState<MindmapDetailLevel>(2)
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const [showEmptySectors, setShowEmptySectors] = useState(false)
@@ -103,30 +89,18 @@ export function RoadmapMap({
   const cameraRef = useRef(camera)
   const sizeRef = useRef(size)
   sizeRef.current = size
-  const zoomTierRef = useRef<MindmapDetailLevel>(0)
-  const fitScaleRef = useRef(0.5)
 
   const initializedRef = useRef(false)
   const lastFocusSerialRef = useRef(0)
   const pendingFocusFolderRef = useRef<string | null>(null)
   const pendingAnchorRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null)
+  const pendingFitAllRef = useRef(false)
   const pointersRef = useRef(new Map<number, Point>())
   const dragStartRef = useRef<{ pointerId: number; point: Point; origin: Point; moved: boolean } | null>(null)
   const pinchRef = useRef<{ startDist: number; startScale: number; worldMidX: number; worldMidY: number } | null>(null)
   const rafRef = useRef<number | null>(null)
   const wheelCommitTimerRef = useRef<number | null>(null)
   const suppressClickRef = useRef(false)
-
-  const syncZoomTier = useCallback((scale: number, commitState = false) => {
-    const nextTier = resolveSemanticDetailLevel(zoomTierRef.current, scale, fitScaleRef.current)
-    zoomTierRef.current = nextTier
-    if (mapRef.current && mapRef.current.dataset.zoomTier !== String(nextTier)) {
-      mapRef.current.dataset.zoomTier = String(nextTier)
-    }
-    if (commitState) {
-      setZoomTier(prev => (prev === nextTier ? prev : nextTier))
-    }
-  }, [])
 
   const applySceneTransformImmediate = useCallback(() => {
     if (rafRef.current !== null) return
@@ -139,9 +113,8 @@ export function RoadmapMap({
       if (zoomLabelRef.current) {
         zoomLabelRef.current.textContent = `${Math.round(latest.scale * 100)}%`
       }
-      syncZoomTier(latest.scale)
     })
-  }, [syncZoomTier])
+  }, [])
 
   useEffect(() => () => {
     if (rafRef.current !== null) {
@@ -173,23 +146,39 @@ export function RoadmapMap({
   }, [])
 
   const layout = useMemo(() => buildRoadmapMindmap(model, graph, {
-    detailLevel: 2,
+    detailLevel,
     expanded,
     collapsed,
     showEmptySectors,
     rootTitle: t('roadmap.lifeMap'),
-  }), [model, graph, expanded, collapsed, showEmptySectors, locale])
+  }), [model, graph, detailLevel, expanded, collapsed, showEmptySectors, locale])
 
   const layoutRef = useRef(layout)
   layoutRef.current = layout
 
   const selectedId = targetKey(selected)
-  const selectedBox = selectedId ? layout.nodes.get(selectedId) : undefined
+  const selectedOwnerId = selectedId ? (layout.ownerProject.get(selectedId) ?? selectedId) : undefined
+  const selectedBox = selectedOwnerId ? layout.nodes.get(selectedOwnerId) : undefined
+  const selectedInnerNode = selectedId && selectedOwnerId !== selectedId ? model.nodes.get(selectedId) : undefined
 
   const chain = useMemo(
-    () => (selectedId && layout.nodes.has(selectedId) ? traceMindmapPath(selectedId, layout.edges) : null),
-    [selectedId, layout],
+    () => (selectedOwnerId && layout.nodes.has(selectedOwnerId) ? traceMindmapPath(selectedOwnerId, layout.edges) : null),
+    [selectedOwnerId, layout],
   )
+
+  const fitAll = useCallback(() => {
+    const { width, height } = sizeRef.current
+    const currentLayout = layoutRef.current
+    const fitted = fitRectCamera(
+      { x: 0, y: 0, width: currentLayout.width, height: currentLayout.height },
+      width,
+      height,
+      28,
+      1,
+    )
+    cameraRef.current = fitted
+    setCamera(fitted)
+  }, [])
 
   const queueAnchor = useCallback((id: string | undefined, focal: Point, nextCamera: Camera) => {
     const currentLayout = layoutRef.current
@@ -224,10 +213,14 @@ export function RoadmapMap({
     }
   }, [])
 
-  // Keep the anchor node pinned at the exact same screen pixel whenever semantic zoom or expansion relayouts.
+  // Keep the anchor node pinned at the exact same screen pixel whenever detail level or card expansion relayouts.
   useLayoutEffect(() => {
-    const anchor = pendingAnchorRef.current
-    if (anchor) {
+    if (pendingFitAllRef.current) {
+      pendingFitAllRef.current = false
+      pendingAnchorRef.current = null
+      fitAll()
+    } else if (pendingAnchorRef.current) {
+      const anchor = pendingAnchorRef.current
       pendingAnchorRef.current = null
       const nextBox = layout.nodes.get(anchor.id)
       if (nextBox) {
@@ -241,13 +234,10 @@ export function RoadmapMap({
         }
       }
     }
-    if (mapRef.current) {
-      mapRef.current.dataset.zoomTier = String(zoomTierRef.current)
-    }
     if (pointersRef.current.size === 2) {
       beginPinchFromPointers()
     }
-  }, [layout, beginPinchFromPointers])
+  }, [layout, beginPinchFromPointers, fitAll])
 
   useLayoutEffect(() => {
     if (sceneRef.current) positionScene(sceneRef.current, cameraRef.current, true)
@@ -262,16 +252,9 @@ export function RoadmapMap({
       const nextSize = { width: entry.contentRect.width, height: entry.contentRect.height }
       setSize(nextSize)
       sizeRef.current = nextSize
-      const currentLayout = layoutRef.current
-      fitScaleRef.current = fitRectCamera(
-        { x: 0, y: 0, width: currentLayout.width, height: currentLayout.height },
-        nextSize.width,
-        nextSize.height,
-        28,
-        1,
-      ).scale
       if (!initializedRef.current) {
         initializedRef.current = true
+        const currentLayout = layoutRef.current
         const fitted = fitRectCamera(
           { x: 0, y: 0, width: currentLayout.width, height: currentLayout.height },
           nextSize.width,
@@ -279,15 +262,13 @@ export function RoadmapMap({
           28,
           1,
         )
-        fitScaleRef.current = fitted.scale
         cameraRef.current = fitted
         setCamera(fitted)
-        syncZoomTier(fitted.scale, true)
       }
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [syncZoomTier])
+  }, [])
 
   const applyZoom = useCallback((nextRawScale: number, focal: Point) => {
     const cam = cameraRef.current
@@ -301,33 +282,15 @@ export function RoadmapMap({
       y: focal.y - worldY * targetScale,
     }
     cameraRef.current = nextCamera
-    syncZoomTier(targetScale, true)
     setCamera(nextCamera)
-  }, [syncZoomTier])
-
-  const fitAll = useCallback(() => {
-    const { width, height } = sizeRef.current
-    const currentLayout = layoutRef.current
-    const fitted = fitRectCamera(
-      { x: 0, y: 0, width: currentLayout.width, height: currentLayout.height },
-      width,
-      height,
-      28,
-      1,
-    )
-    fitScaleRef.current = fitted.scale
-    cameraRef.current = fitted
-    setCamera(fitted)
-    syncZoomTier(fitted.scale, true)
-  }, [syncZoomTier])
+  }, [])
 
   const focusRect = useCallback((rect: MindmapRect, maxScale = 1.05) => {
     const { width, height } = sizeRef.current
     const fitted = fitRectCamera(rect, width, height, 40, maxScale)
     cameraRef.current = fitted
     setCamera(fitted)
-    syncZoomTier(fitted.scale, true)
-  }, [syncZoomTier])
+  }, [])
 
   const focusSector = useCallback((folderId: string) => {
     const rect = layoutRef.current.sectorBounds.get(folderId)
@@ -390,7 +353,6 @@ export function RoadmapMap({
       wheelCommitTimerRef.current = window.setTimeout(() => {
         wheelCommitTimerRef.current = null
         setCamera(cameraRef.current)
-        syncZoomTier(cameraRef.current.scale, true)
       }, 120)
     }
     const onTouchMove = (event: TouchEvent) => {
@@ -402,47 +364,24 @@ export function RoadmapMap({
       element.removeEventListener('wheel', onWheel)
       element.removeEventListener('touchmove', onTouchMove)
     }
-  }, [applySceneTransformImmediate, syncZoomTier])
+  }, [applySceneTransformImmediate])
 
-  const jumpToLod = useCallback((targetLod: MindmapDetailLevel) => {
-    if (targetLod === 0) {
-      fitAll()
+  const changeDetailLevel = useCallback((nextLevel: MindmapDetailLevel) => {
+    if (nextLevel === detailLevel && expanded.size === 0 && collapsed.size === 0) {
+      if (nextLevel === 0) fitAll()
       return
     }
-    const { lod1Enter, lod2Enter } = computeLodThresholds(fitScaleRef.current)
-    const targetScale = targetLod === 1
-      ? Math.min(1.2, Math.max(lod1Enter * 1.18, 0.52))
-      : Math.min(1.65, Math.max(lod2Enter * 1.22, 0.95))
-    const { width, height } = sizeRef.current
-    const focal = { x: width / 2, y: height / 2 }
-    const cam = cameraRef.current
-    const currentLayout = layoutRef.current
-    let worldX = (focal.x - cam.x) / cam.scale
-    let worldY = (focal.y - cam.y) / cam.scale
-    if (selectedBox) {
-      const target = selectedBox.kind === 'project'
-        ? (currentLayout.projectClusters.find(c => c.projectId === selectedBox.id) ?? selectedBox)
-        : selectedBox
-      worldX = target.x + target.width / 2
-      worldY = target.y + target.height / 2
-    } else if (zoomTierRef.current === 0) {
-      const firstTarget = currentLayout.projectClusters[0] ?? currentLayout.sectorLanes[0]
-      if (firstTarget) {
-        worldX = firstTarget.x + firstTarget.width / 2
-        worldY = firstTarget.y + firstTarget.height / 2
-      }
+    if (nextLevel === 0) {
+      pendingFitAllRef.current = true
+      pendingAnchorRef.current = null
+    } else {
+      const center = { x: sizeRef.current.width / 2, y: sizeRef.current.height / 2 }
+      queueAnchor(selectedOwnerId, center, cameraRef.current)
     }
-    const nextCamera: Camera = {
-      scale: targetScale,
-      x: width / 2 - worldX * targetScale,
-      y: height / 2 - worldY * targetScale,
-    }
-    cameraRef.current = nextCamera
-    zoomTierRef.current = targetLod
-    if (mapRef.current) mapRef.current.dataset.zoomTier = String(targetLod)
-    setZoomTier(targetLod)
-    setCamera(nextCamera)
-  }, [fitAll, selectedBox])
+    setExpanded(new Set())
+    setCollapsed(new Set())
+    setDetailLevel(nextLevel)
+  }, [detailLevel, expanded.size, collapsed.size, fitAll, queueAnchor, selectedOwnerId])
 
   const toggleExpand = useCallback((box: MindmapBox) => {
     const focal = { x: sizeRef.current.width / 2, y: sizeRef.current.height / 2 }
@@ -551,7 +490,6 @@ export function RoadmapMap({
     if (dragStartRef.current?.pointerId === event.pointerId || pointersRef.current.size === 0) {
       dragStartRef.current = null
       setCamera(cameraRef.current)
-      syncZoomTier(cameraRef.current.scale, true)
     }
   }
 
@@ -595,18 +533,59 @@ export function RoadmapMap({
   const totalActiveProjects = model.projects.length
   const totalGoals = model.roots.length
 
-  const selectedMeta = selectedBox
-    ? selectedBox.node
-      ? resolveRoadmapStatus(selectedBox.node).label
-      : selectedBox.kind === 'vision' && selectedBox.group?.score != null
-        ? `${selectedBox.group.score}/10`
-        : selectedBox.kind === 'folder' && selectedBox.group
-          ? formatPlural(selectedBox.group.projects.length, 'projects', locale)
-          : undefined
-    : undefined
+  const selectedMeta = selectedInnerNode
+    ? resolveRoadmapStatus(selectedInnerNode).label
+    : selectedBox
+      ? selectedBox.node
+        ? resolveRoadmapStatus(selectedBox.node).label
+        : selectedBox.kind === 'vision' && selectedBox.group?.score != null
+          ? `${selectedBox.group.score}/10`
+          : selectedBox.kind === 'folder' && selectedBox.group
+            ? formatPlural(selectedBox.group.projects.length, 'projects', locale)
+            : undefined
+      : undefined
+
+  const selectionNextTask = (selectedInnerNode ?? selectedBox?.node)?.nextTask
+
+  function renderTaskRow(task: RoadmapNode, nextTaskId: string | undefined) {
+    const taskStatus = resolveRoadmapStatus(task)
+    const isNext = task.id === nextTaskId
+    const taskSelected = selectedId === task.id
+    return (
+      <li
+        key={task.id}
+        className="road-mm-task"
+        data-tone={taskStatus.tone}
+        data-next={isNext || undefined}
+      >
+        <button
+          type="button"
+          className="road-mm-task-row"
+          aria-pressed={taskSelected}
+          title={task.title}
+          onClick={() => onSelect({ kind: 'node', id: task.id })}
+          onDoubleClick={() => onOpenDetails({ kind: 'node', id: task.id })}
+        >
+          <span className="road-mm-task-mark" aria-hidden="true">
+            {taskStatus.tone === 'done'
+              ? <DsIcon name="check" size={12} />
+              : taskStatus.tone === 'blocked'
+                ? <DsIcon name="lock" size={11} />
+                : isNext
+                  ? <DsIcon name="arrowRight" size={12} />
+                  : <i />}
+          </span>
+          <span className="road-mm-task-title">{task.title}</span>
+          {task.task && (
+            <span className="road-mm-task-dur ds-num">{task.task.defaultDurationMinutes}′</span>
+          )}
+        </button>
+      </li>
+    )
+  }
 
   return (
-    <div ref={mapRef} className="road-map" data-zoom-tier={zoomTier}>
+    <div ref={mapRef} className="road-map">
       <div
         ref={viewportRef}
         className="road-map-viewport"
@@ -648,29 +627,12 @@ export function RoadmapMap({
                   width: lane.width,
                   height: lane.height,
                   '--sector-accent': lane.color,
-                } as React.CSSProperties
+                } as CSSProperties
               }
               aria-hidden="true"
             />
           ))}
-          {layout.projectClusters.filter(cluster => cluster.expanded).map(cluster => (
-            <div
-              key={cluster.id}
-              className="road-mm-project-cluster"
-              data-depth="1"
-              data-dimmed={chain !== null && !chain.relatedNodes.has(cluster.projectId) || undefined}
-              style={
-                {
-                  left: cluster.x,
-                  top: cluster.y,
-                  width: cluster.width,
-                  height: cluster.height,
-                  '--node-accent': cluster.color,
-                } as React.CSSProperties
-              }
-              aria-hidden="true"
-            />
-          ))}
+
           <svg width={layout.width} height={layout.height} aria-hidden="true" className="road-map-links">
             <defs>
               <marker id={markerId} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
@@ -688,7 +650,6 @@ export function RoadmapMap({
                   key={edge.id}
                   d={mindmapEdgePath(from, to, edge.kind)}
                   className={`road-edge road-edge-${edge.kind}`}
-                  data-depth={edgeDepth(edge, from, to)}
                   style={{ stroke: edge.color }}
                   data-dimmed={dimmed || undefined}
                   markerEnd={hasArrow ? `url(#${markerId})` : undefined}
@@ -699,6 +660,7 @@ export function RoadmapMap({
 
           {layout.nodeList.map(box => {
             const isSelected = selectedId === box.id
+            const ownsSelection = box.kind === 'project' && selectedOwnerId === box.id
             const dimmed = chain !== null && !chain.relatedNodes.has(box.id)
             const status = box.node ? resolveRoadmapStatus(box.node) : undefined
             const late = Boolean(
@@ -711,27 +673,146 @@ export function RoadmapMap({
             const handleDoubleClick = () => {
               if (box.kind === 'folder' && box.group) {
                 focusSector(box.group.id)
-              } else if (box.kind === 'project') {
-                const cluster = box.isExpanded
-                  ? layout.projectClusters.find(c => c.projectId === box.id)
-                  : undefined
-                if (cluster) {
-                  focusRect({ x: cluster.x - 36, y: cluster.y - 36, width: cluster.width + 72, height: cluster.height + 72 }, 1.35)
-                } else {
-                  focusRect({ x: box.x - 40, y: box.y - 30, width: box.width + 80, height: box.height + 60 }, 1.25)
-                }
-              } else if (box.kind === 'vision') {
+              } else if (box.kind === 'project' || box.kind === 'vision') {
                 focusRect({ x: box.x - 40, y: box.y - 30, width: box.width + 80, height: box.height + 60 }, 1.25)
-              } else if (box.node?.task) {
-                onOpenDetails(targetForBox(box))
               }
+            }
+
+            if (box.kind === 'project' && box.node) {
+              const projectNode = box.node
+              const contents = box.projectContents
+              const hasBody = Boolean(contents && (contents.stages.length > 0 || contents.directTasks.length > 0))
+              return (
+                <div
+                  key={box.id}
+                  className="road-mm-node-wrap"
+                  style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+                  data-dimmed={dimmed || undefined}
+                >
+                  <article
+                    className="road-mm-node road-mm-project-card"
+                    data-kind="project"
+                    data-tone={status?.tone}
+                    data-late={late || undefined}
+                    data-selected={ownsSelection || undefined}
+                    data-expanded={hasBody || undefined}
+                    style={{ '--node-accent': box.color } as CSSProperties}
+                    aria-label={box.title}
+                  >
+                    <div className="road-mm-project-head">
+                      <button
+                        type="button"
+                        className="road-mm-project-head-btn"
+                        aria-pressed={isSelected}
+                        title={box.title || undefined}
+                        onClick={handleClick}
+                        onDoubleClick={handleDoubleClick}
+                      >
+                        <span className="road-mm-title">{box.title}</span>
+                        <span className="road-mm-meta-row">
+                          <span className="road-mm-status" data-tone={status?.tone}>
+                            {status?.tone === 'done' && <DsIcon name="check" size={13} />}
+                            {status?.tone === 'blocked' && <DsIcon name="lock" size={13} />}
+                            {status?.tone === 'queued' && <DsIcon name="clock" size={13} />}
+                            {status?.tone === 'frozen' && <DsIcon name="snowflake" size={14} />}
+                            <span>{status?.tone === 'blocked' ? t('mission.state.locked') : status?.label}</span>
+                          </span>
+                          {projectNode.deadline && (
+                            <span className="road-mm-date ds-num" data-late={late || undefined}>
+                              {roadmapDate(projectNode.deadline, locale, true)}
+                            </span>
+                          )}
+                        </span>
+                        {!hasBody && projectNode.nextTask && (
+                          <span className="road-mm-next-preview">{projectNode.nextTask.title}</span>
+                        )}
+                      </button>
+
+                      {box.canExpand && (
+                        <button
+                          type="button"
+                          data-road-toggle={box.id}
+                          className="road-mm-card-toggle ds-num"
+                          aria-expanded={box.isExpanded}
+                          aria-label={t(box.isExpanded ? 'common.collapseContents' : 'common.expandContents', { title: box.title })}
+                          onClick={event => {
+                            event.stopPropagation()
+                            toggleExpand(box)
+                          }}
+                        >
+                          {box.isExpanded ? '−' : `+${box.childCount}`}
+                        </button>
+                      )}
+
+                      {progress !== null && (
+                        <span className="road-mm-progress" aria-hidden="true">
+                          <span style={{ width: `${Math.round(progress * 100)}%`, background: box.color }} />
+                        </span>
+                      )}
+                    </div>
+
+                    {contents && hasBody && (
+                      <div className="road-mm-project-body">
+                        {contents.stages.length > 0 && (
+                          <ol className="road-mm-stages">
+                            {contents.stages.map(cardStage => {
+                              const stageNode = cardStage.node
+                              const stageStatus = resolveRoadmapStatus(stageNode)
+                              const stageSelected = selectedId === stageNode.id
+                              const stageDoneCount = stageNode.children.filter(c => c.state.state === 'done').length
+                              const stageCount = stageNode.stage?.progressMode === 'measure' && stageNode.summary
+                                ? stageNode.summary
+                                : stageNode.children.length > 0
+                                  ? `${stageDoneCount}/${stageNode.children.length}`
+                                  : null
+                              return (
+                                <li key={stageNode.id} className="road-mm-stage" data-tone={stageStatus.tone}>
+                                  <button
+                                    type="button"
+                                    className="road-mm-stage-row"
+                                    aria-pressed={stageSelected}
+                                    title={stageNode.title}
+                                    onClick={() => onSelect({ kind: 'node', id: stageNode.id })}
+                                    onDoubleClick={() => onOpenDetails({ kind: 'node', id: stageNode.id })}
+                                  >
+                                    <span className="road-mm-stage-badge" aria-hidden="true">
+                                      {stageStatus.tone === 'done'
+                                        ? <DsIcon name="check" size={11} />
+                                        : stageStatus.tone === 'blocked'
+                                          ? <DsIcon name="lock" size={10} />
+                                          : stageNode.stage?.number ?? <DsIcon name="chevronRight" size={11} />}
+                                    </span>
+                                    <span className="road-mm-stage-title">{stageNode.title}</span>
+                                    {stageCount && (
+                                      <span className="road-mm-stage-meta ds-num">{stageCount}</span>
+                                    )}
+                                  </button>
+                                  {cardStage.showTasks && cardStage.tasks.length > 0 && (
+                                    <ul className="road-mm-tasks">
+                                      {cardStage.tasks.map(task => renderTaskRow(task, projectNode.nextTask?.id))}
+                                    </ul>
+                                  )}
+                                </li>
+                              )
+                            })}
+                          </ol>
+                        )}
+                        {contents.directTasks.length > 0 && (
+                          <ul className="road-mm-tasks road-mm-direct-tasks">
+                            {contents.directTasks.map(task => renderTaskRow(task, projectNode.nextTask?.id))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                </div>
+              )
             }
 
             return (
               <div
                 key={box.id}
                 className="road-mm-node-wrap"
-                data-depth={nodeDepth(box.kind)}
                 style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
                 data-dimmed={dimmed || undefined}
               >
@@ -741,9 +822,9 @@ export function RoadmapMap({
                   data-kind={box.kind}
                   data-tone={status?.tone}
                   data-late={late || undefined}
-                  data-expandable={box.canExpand ? 'true' : undefined}
+                  data-expandable={box.kind === 'folder' && box.canExpand ? 'true' : undefined}
                   aria-pressed={isSelected}
-                  style={{ '--node-accent': box.color } as React.CSSProperties}
+                  style={{ '--node-accent': box.color } as CSSProperties}
                   title={box.title || undefined}
                   onClick={handleClick}
                   onDoubleClick={handleDoubleClick}
@@ -781,40 +862,10 @@ export function RoadmapMap({
                           </span>
                         )}
                       </span>
-                      <span className="road-mm-meta road-mm-tier1 ds-num">
+                      <span className="road-mm-meta ds-num">
                         {formatPlural(box.group.projects.length, 'projects', locale)}
                         {box.group.goals.length > 0 ? ` · ${formatPlural(box.group.goals.length, 'goals', locale)}` : ''}
                       </span>
-                    </>
-                  )}
-
-                  {box.kind === 'project' && box.node && (
-                    <>
-                      <span className="road-mm-title">{box.title}</span>
-                      <span className="road-mm-meta-row road-mm-tier1">
-                        <span className="road-mm-status" data-tone={status?.tone}>
-                          {status?.tone === 'done' && <DsIcon name="check" size={13} />}
-                          {status?.tone === 'blocked' && <DsIcon name="lock" size={13} />}
-                          {status?.tone === 'queued' && <DsIcon name="clock" size={13} />}
-                          {status?.tone === 'frozen' && <DsIcon name="snowflake" size={14} />}
-                          <span>{status?.tone === 'blocked' ? t('mission.state.locked') : status?.label}</span>
-                        </span>
-                        {box.node.deadline && (
-                          <span className="road-mm-date ds-num" data-late={late || undefined}>
-                            {roadmapDate(box.node.deadline, locale, true)}
-                          </span>
-                        )}
-                      </span>
-                      {box.node.nextTask && (
-                        <span className="road-mm-next-preview road-mm-tier2">
-                          {box.node.nextTask.title}
-                        </span>
-                      )}
-                      {progress !== null && (
-                        <span className="road-mm-progress" aria-hidden="true">
-                          <span style={{ width: `${Math.round(progress * 100)}%`, background: box.color }} />
-                        </span>
-                      )}
                     </>
                   )}
 
@@ -824,7 +875,7 @@ export function RoadmapMap({
                         <DsIcon name="goals" size={15} />
                         <span className="road-mm-title">{box.title}</span>
                       </span>
-                      <span className="road-mm-meta-row road-mm-tier1">
+                      <span className="road-mm-meta-row">
                         <span className="road-mm-meta ds-num">{status?.label}</span>
                         {box.node.deadline && (
                           <span className="road-mm-date ds-num">{roadmapDate(box.node.deadline, locale, true)}</span>
@@ -836,30 +887,6 @@ export function RoadmapMap({
                         </span>
                       )}
                     </>
-                  )}
-
-                  {box.kind === 'stage' && box.node && (
-                    <>
-                      <span className="road-mm-head">
-                        <span className="road-mm-state-dot" data-tone={status?.tone}>
-                          <DsIcon name={status?.tone === 'done' ? 'check' : status?.tone === 'blocked' ? 'lock' : 'clock'} size={13} />
-                        </span>
-                        <span className="road-mm-title">{box.title}</span>
-                      </span>
-                      <span className="road-mm-meta road-mm-tier1 ds-num">{box.node.summary ?? status?.label}</span>
-                    </>
-                  )}
-
-                  {box.kind === 'task' && box.node && (
-                    <span className="road-mm-head">
-                      <span className="road-mm-state-dot" data-tone={status?.tone}>
-                        <DsIcon name={status?.tone === 'done' ? 'check' : status?.tone === 'blocked' ? 'lock' : 'clock'} size={12} />
-                      </span>
-                      <span className="road-mm-title">{box.title}</span>
-                      {box.node.task && (
-                        <span className="road-mm-date ds-num">{box.node.task.defaultDurationMinutes}′</span>
-                      )}
-                    </span>
                   )}
 
                   {box.kind === 'vision' && box.group && (
@@ -877,7 +904,7 @@ export function RoadmapMap({
                   )}
                 </button>
 
-                {box.canExpand && (
+                {box.kind === 'folder' && box.canExpand && (
                   <button
                     type="button"
                     data-road-toggle={box.id}
@@ -898,7 +925,7 @@ export function RoadmapMap({
         </div>
       </div>
 
-      {/* Floating XMind bottom HUD */}
+      {/* Floating bottom HUD */}
       <div className="road-map-hud" role="toolbar" aria-label={t('roadmap.mapControls')}>
         <div className="road-hud-group">
           <DsIconButton
@@ -922,13 +949,13 @@ export function RoadmapMap({
 
         <DsSegmented<`${MindmapDetailLevel}`>
           ariaLabel={t('roadmap.detailLevel')}
-          value={`${zoomTier}`}
+          value={`${detailLevel}`}
           options={[
             { value: '0', label: t('roadmap.lod.overview') },
             { value: '1', label: t('roadmap.lod.stages') },
             { value: '2', label: t('roadmap.lod.tasks') },
           ]}
-          onChange={value => jumpToLod(Number(value) as MindmapDetailLevel)}
+          onChange={value => changeDetailLevel(Number(value) as MindmapDetailLevel)}
         />
 
         {emptyCount > 0 && (
@@ -943,15 +970,21 @@ export function RoadmapMap({
       </div>
 
       {/* Mobile selection pill: keeps the map visible until the user taps Details */}
-      {!desktop && selected && selectedBox && (
+      {!desktop && selected && (selectedInnerNode || selectedBox) && (
         <div className="road-map-selection" aria-live="polite">
           <div className="road-map-selection-info">
-            <strong>{selectedBox.kind === 'vision' ? `${t('roadmap.visionTitle')} · ${selectedBox.group?.title ?? ''}` : selectedBox.title}</strong>
+            <strong>
+              {selectedInnerNode
+                ? selectedInnerNode.title
+                : selectedBox?.kind === 'vision'
+                  ? `${t('roadmap.visionTitle')} · ${selectedBox.group?.title ?? ''}`
+                  : selectedBox?.title}
+            </strong>
             {selectedMeta && <span className="ds-t-meta">{selectedMeta}</span>}
           </div>
           <div className="road-map-selection-actions">
-            {selectedBox.node?.nextTask && (
-              <DsPrimaryButton onClick={() => onSchedule(selectedBox.node!.nextTask!.id)}>
+            {selectionNextTask && (
+              <DsPrimaryButton onClick={() => onSchedule(selectionNextTask.id)}>
                 {t('schedule.plan')}
               </DsPrimaryButton>
             )}

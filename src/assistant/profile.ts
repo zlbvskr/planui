@@ -99,7 +99,7 @@ function computeProfileInputDigest(dataset: Dataset, today: string): string {
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     wishes: dataset.wishes
       .slice().sort(byId)
-      .map(w => [w.id, w.title, w.urgency, w.order, w.purchasedAt, w.blockedByProjectId, w.blockedByStageId, w.unlocksProjectId, w.unlockAt, w.seasonTag]),
+      .map(w => [w.id, w.title, w.urgency, w.order, w.purchasedAt, w.blockedByProjectId, w.blockedByStageId, w.unlocksProjectId, w.unlockAt]),
   }
   return fnv1aHash(JSON.stringify(relevant))
 }

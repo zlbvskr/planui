@@ -1,9 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { TASK_STEP_SIZES } from '../domain/schemas'
 import type { BlockerRef } from '../domain/mission-graph'
 import { countSubtasks } from '../domain/subtasks'
 import { compareTaskFocus, type TaskView } from '../data/task-board'
-import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsEmptyState, DsIcon, DsIconButton, DsLoading, DsRow, DsSegmented, DsSelect } from '../ds/components'
+import { DsAnimatedNumber, DsButton, DsChip, DsDetentDrawer, DsEmptyState, DsIcon, DsIconButton, DsLoading, DsRow, DsSegmented } from '../ds/components'
 import { DRAG_LONG_PRESS_MS } from '../ds/gestures'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { useNewItemIds } from '../ds/useNewItemIds'
@@ -16,7 +15,7 @@ import {
   clampReadyExpandedHeight,
 } from './resize'
 import { formatNumericDate, t, useLocale } from '../i18n'
-import { taskContextLabel, type StepSize } from './TaskFocusFields'
+import { taskContextLabel } from './TaskFocusFields'
 import { PersonalList, type PersonalBoard } from './PersonalList'
 
 type PanelView = 'personal' | 'ready'
@@ -75,16 +74,8 @@ export function ReadyPanel({
   const personal = panel === 'personal'
   const personalCount = personalBoard?.personal.filter(item => !item.task.completedAt).length ?? 0
   const [showLimited, setShowLimited] = useState(false)
-  const [context, setContext] = useState('')
-  const [stepSize, setStepSize] = useState<'' | StepSize>('')
   const available = useMemo(() => showLimited ? [...items, ...limitedItems].sort(compareTaskFocus) : items, [items, limitedItems, showLimited])
-  const contexts = [...new Set(available.flatMap(view => view.task.context ? [view.task.context] : []))]
-    .sort((a, b) => taskContextLabel(a, locale).localeCompare(taskContextLabel(b, locale)))
-  const selectedContext = contexts.includes(context) ? context : ''
-  const filtered = Boolean(selectedContext || stepSize)
-  const canFilter = available.length > 0 || filtered
   const canToggleLimited = showLimited || limitedItems.length > 0 || waitingItems.some(item => item.lifecycle === 'limited')
-  const visible = available.filter(view => (!selectedContext || view.task.context === selectedContext) && (!stepSize || view.task.stepSize === stepSize))
   const waiting = waitingItems.filter(view => showLimited || view.lifecycle !== 'limited')
   const newItemIds = useNewItemIds(
     available.map(v => v.task.id),
@@ -185,42 +176,18 @@ export function ReadyPanel({
   const readyListContent = (
     <>
       {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
-      {!loading && (canFilter || canToggleLimited) && (
+      {!loading && canToggleLimited && (
         <div className="ready-tools">
-          {canToggleLimited && (
-            <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
-              {t('ready.showLimited', undefined, locale)}
-            </DsChip>
-          )}
-          {canFilter && <details className="ready-filters">
-            <summary className="ds-t-meta ds-disclosure-summary">
-              <span className="ds-disclosure-chevron" aria-hidden="true">
-                <DsIcon name="chevronRight" size={14} />
-              </span>
-              <span>{t('ready.filters', undefined, locale)}{filtered && ' ·'}</span>
-            </summary>
-            <div className="ready-filter-fields">
-              <DsSelect
-                label={t('mission.context', undefined, locale)}
-                value={selectedContext}
-                onChange={setContext}
-                options={[{ value: '', label: t('filter.all', undefined, locale) }, ...contexts.map(value => ({ value, label: taskContextLabel(value, locale) }))]}
-              />
-              <DsSelect<'' | StepSize>
-                label={t('mission.stepSize', undefined, locale)}
-                value={stepSize}
-                onChange={setStepSize}
-                options={[{ value: '', label: t('filter.all', undefined, locale) }, ...TASK_STEP_SIZES.map(value => ({ value, label: t(`mission.stepSize.${value}`, undefined, locale) }))]}
-              />
-            </div>
-          </details>}
+          <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
+            {t('ready.showLimited', undefined, locale)}
+          </DsChip>
         </div>
       )}
       {loading ? (
         <DsLoading label={t('common.loadingAlt', undefined, locale)} />
-      ) : visible.length ? (
+      ) : available.length ? (
         <ul className="ds-row-list ready-task-list">
-          {visible.map(view => {
+          {available.map(view => {
             const sub = countSubtasks(view.task.subtasks)
             const meta = [
               view.deadline ? t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale) : null,
@@ -289,13 +256,10 @@ export function ReadyPanel({
         <DsEmptyState
           compact={desktopInline || waiting.length > 0}
           icon="day"
-          message={t(filtered ? 'ready.noMatches' : 'ready.empty', undefined, locale)}
-          actionLabel={t(filtered ? 'ready.resetFilters' : 'ready.addTaskAria', undefined, locale)}
+          message={t('ready.empty', undefined, locale)}
+          actionLabel={t('ready.addTaskAria', undefined, locale)}
           actionVariant="text"
-          onAction={filtered ? () => {
-            setContext('')
-            setStepSize('')
-          } : add}
+          onAction={add}
         />
       )}
       {waiting.length > 0 && (

@@ -6,10 +6,14 @@ import { PlannerCommands } from '../data/commands'
 import { PlannerDatabase } from '../data/database'
 import { PlannerRepository } from '../data/repository'
 import { buildMissionGraph } from '../domain/mission-graph'
+import { WishSchema } from '../domain/schemas'
 import { isLocalDatasetDefaultOrEmpty } from '../sync/first-signin'
 import { loadNavState, resolveNavRoute } from '../ui/navigation-state'
 import { buildRoadmapMindmap, computeLodThresholds, resolveSemanticDetailLevel } from './mindmap-layout'
-import { boardFolders, buildRoadmap, deadlineGap, isProjectPaused, NO_FOLDER, resolveRoadmapStatus } from './model'
+import {
+  boardFolders, buildRoadmap, clampTimelineSpan, computeTimelineScrollBounds, computeTimelineTicks,
+  deadlineGap, isProjectPaused, NO_FOLDER, resolveRoadmapStatus, zoomTimelineOffset,
+} from './model'
 
 const today = '2026-12-29'
 
@@ -157,7 +161,7 @@ test('Boards keep related work together and sort paused cards last without chang
   assert.deepEqual(group.projects.map(project => project.id), original)
 })
 
-test('Left-to-right mindmap keeps monotonic X order, shows 10/10 outcomes, unfolds with semantic zoom, and never overlaps', async t => {
+test('Left-to-right mindmap renders unified project cards, keeps monotonic X order, shows 10/10 outcomes, and never overlaps', async t => {
   const { commands, repository, goal } = await setup(t)
   const snap0 = await repository.snapshot()
   const sphere = snap0.spheres[0]!
@@ -165,8 +169,8 @@ test('Left-to-right mindmap keeps monotonic X order, shows 10/10 outcomes, unfol
   await commands.assessBalance(sphere.id, 7, 'Calm daily rhythm and clean focus')
 
   const source = await commands.create('projects', { title: 'Design', folderId: folder.id })
-  const stage1 = await commands.create('stages', { projectId: source.id, title: 'Wireframes' })
-  const stage2 = await commands.create('stages', { projectId: source.id, title: 'Polish', dependsOnStageIds: [stage1.id] })
+  const stage1 = await commands.create('stages', { projectId: source.id, title: 'Wireframes', order: 0 })
+  const stage2 = await commands.create('stages', { projectId: source.id, title: 'Polish', order: 1, dependsOnStageIds: [stage1.id] })
   const task1 = await commands.createTask({ projectId: source.id, stageId: stage1.id, title: 'Sketch flow' })
   await commands.createTask({ projectId: source.id, stageId: stage2.id, title: 'Tune contrast' })
   const blocked = await commands.create('projects', {
@@ -179,20 +183,50 @@ test('Left-to-right mindmap keeps monotonic X order, shows 10/10 outcomes, unfol
   const graph = buildMissionGraph(data, today)
   const model = buildRoadmap(data, graph, today, '', 'active')
 
-  for (const detailLevel of [0, 1, 2] as const) {
-    const layout = buildRoadmapMindmap(model, graph, {
+  const layouts = ([0, 1, 2] as const).map(detailLevel =>
+    buildRoadmapMindmap(model, graph, {
       detailLevel,
       expanded: new Set(),
       collapsed: new Set(),
       showEmptySectors: false,
       rootTitle: 'Life Map',
-    })
+    }),
+  )
 
-    // Semantic zoom visibility
-    assert.equal(layout.nodes.has(stage1.id), detailLevel >= 1)
-    assert.equal(layout.nodes.has(task1.id), detailLevel >= 2)
-    assert.equal(layout.nodes.has(pausedTask.id), false)
-    assert.ok(layout.nodes.get(blocked.id)!.height < layout.nodes.get(source.id)!.height)
+  for (const detailLevel of [0, 1, 2] as const) {
+    const layout = layouts[detailLevel]!
+    const sourceBox = layout.nodes.get(source.id)!
+    const blockedBox = layout.nodes.get(blocked.id)!
+
+    // Stages and tasks stay embedded inside their owning project card rather than floating as separate nodes.
+    assert.equal(layout.nodes.has(stage1.id), false)
+    assert.equal(layout.nodes.has(task1.id), false)
+    assert.equal(layout.ownerProject.get(stage1.id), source.id)
+    assert.equal(layout.ownerProject.get(task1.id), source.id)
+    assert.equal(layout.ownerProject.get(pausedTask.id), blocked.id)
+    assert.ok(layout.edges.every(edge => (edge.kind as string) !== 'subbranch'))
+
+    // Unified project card contents by detail level
+    if (detailLevel === 0) {
+      assert.equal(sourceBox.isExpanded, false)
+      assert.equal(sourceBox.projectContents, undefined)
+    } else if (detailLevel === 1) {
+      assert.equal(sourceBox.isExpanded, true)
+      assert.deepEqual(
+        sourceBox.projectContents?.stages.map(s => s.node.id),
+        [stage1.id, stage2.id],
+      )
+      assert.ok(sourceBox.projectContents?.stages.every(s => !s.showTasks && s.tasks.length === 0))
+    } else {
+      assert.equal(sourceBox.isExpanded, true)
+      assert.ok(sourceBox.projectContents?.stages.every(s => s.showTasks))
+      assert.deepEqual(
+        sourceBox.projectContents?.stages.find(s => s.node.id === stage1.id)?.tasks.map(t => t.id),
+        [task1.id],
+      )
+    }
+    assert.equal(blockedBox.isExpanded, false)
+    assert.equal(blockedBox.projectContents, undefined)
 
     // 10/10 outcome node exists on right end of sector
     const vision = layout.nodes.get(`vision:${folder.id}`)
@@ -226,65 +260,142 @@ test('Left-to-right mindmap keeps monotonic X order, shows 10/10 outcomes, unfol
       }
     }
 
-    // Sector lanes exist and expanded project clusters fully enclose their nodes
     assert.ok(layout.sectorLanes.some(lane => lane.sectorId === folder.id))
-    const sourceCluster = layout.projectClusters.find(c => c.projectId === source.id)!
-    assert.ok(sourceCluster)
-    assert.equal(sourceCluster.expanded, detailLevel >= 1)
-    const sourceBox = layout.nodes.get(source.id)!
-    assert.ok(sourceBox.x >= sourceCluster.x && sourceBox.x + sourceBox.width <= sourceCluster.x + sourceCluster.width)
-    assert.ok(sourceBox.y >= sourceCluster.y && sourceBox.y + sourceBox.height <= sourceCluster.y + sourceCluster.height)
-    if (detailLevel >= 1) {
-      const s1Box = layout.nodes.get(stage1.id)!
-      assert.ok(s1Box.x >= sourceCluster.x && s1Box.x + s1Box.width <= sourceCluster.x + sourceCluster.width)
-      assert.ok(s1Box.y >= sourceCluster.y && s1Box.y + s1Box.height <= sourceCluster.y + sourceCluster.height)
-    }
-    if (detailLevel >= 2) {
-      const t1Box = layout.nodes.get(task1.id)!
-      assert.ok(t1Box.x >= sourceCluster.x && t1Box.x + t1Box.width <= sourceCluster.x + sourceCluster.width)
-      assert.ok(t1Box.y >= sourceCluster.y && t1Box.y + t1Box.height <= sourceCluster.y + sourceCluster.height)
+  }
+
+  // Card height grows monotonically as stages and tasks unfold inside the project card.
+  const [lod0, lod1, lod2] = layouts as [typeof layouts[0], typeof layouts[1], typeof layouts[2]]
+  assert.ok(lod1.nodes.get(source.id)!.height > lod0.nodes.get(source.id)!.height)
+  assert.ok(lod2.nodes.get(source.id)!.height > lod1.nodes.get(source.id)!.height)
+
+  // Manual expansion reveals direct tasks even on a paused project, without overlaps.
+  const manualExpanded = buildRoadmapMindmap(model, graph, {
+    detailLevel: 2,
+    expanded: new Set([blocked.id]),
+    collapsed: new Set(),
+    showEmptySectors: false,
+    rootTitle: 'Life Map',
+  })
+  const expandedBlocked = manualExpanded.nodes.get(blocked.id)!
+  assert.equal(expandedBlocked.isExpanded, true)
+  assert.deepEqual(expandedBlocked.projectContents?.directTasks.map(t => t.id), [pausedTask.id])
+  for (let i = 0; i < manualExpanded.nodeList.length; i++) {
+    const a = manualExpanded.nodeList[i]!
+    for (let j = i + 1; j < manualExpanded.nodeList.length; j++) {
+      const b = manualExpanded.nodeList[j]!
+      const separated =
+        a.x + a.width <= b.x ||
+        b.x + b.width <= a.x ||
+        a.y + a.height <= b.y ||
+        b.y + b.height <= a.y
+      assert.ok(separated, `Overlap between ${a.id} and ${b.id} when blocked project is manually expanded`)
     }
   }
 
-  // Miro cascading size hierarchy: root -> folder -> project -> goal -> stage -> task
-  const lod2 = buildRoadmapMindmap(model, graph, {
-    detailLevel: 2, expanded: new Set(), collapsed: new Set(), showEmptySectors: false, rootTitle: 'Life Map',
-  })
-  const rootBox = lod2.nodes.get('root')!
-  const folderBox = lod2.nodes.get(`folder:${folder.id}`)!
-  const projectBox = lod2.nodes.get(source.id)!
-  const goalBox = lod2.nodes.get(linkedGoal.id)!
-  const stageBox = lod2.nodes.get(stage1.id)!
-  const taskBox = lod2.nodes.get(task1.id)!
-  assert.ok(
-    rootBox.height > folderBox.height &&
-    folderBox.height > projectBox.height &&
-    projectBox.height > goalBox.height &&
-    goalBox.height > stageBox.height &&
-    stageBox.height > taskBox.height,
-    'Expected cascading Miro heights: root > folder > project > goal > stage > task',
-  )
-  assert.ok(
-    folderBox.width > projectBox.width &&
-    projectBox.width > goalBox.width &&
-    goalBox.width > stageBox.width &&
-    stageBox.width > taskBox.width,
-    'Expected cascading Miro widths: folder > project > goal > stage > task',
-  )
-
-  // Card dimensions stay constant across all LOD levels so zooming never causes card-size jumps.
-  const lod0 = buildRoadmapMindmap(model, graph, {
-    detailLevel: 0, expanded: new Set(), collapsed: new Set(), showEmptySectors: false, rootTitle: 'Life Map',
-  })
-  const lod1 = buildRoadmapMindmap(model, graph, {
-    detailLevel: 1, expanded: new Set(), collapsed: new Set(), showEmptySectors: false, rootTitle: 'Life Map',
-  })
-  for (const id of [source.id, linkedGoal.id, `folder:${folder.id}`, `vision:${folder.id}`]) {
+  // Non-project card dimensions stay constant across detail levels, with folder > project > goal widths.
+  for (const id of [linkedGoal.id, `folder:${folder.id}`, `vision:${folder.id}`]) {
     const a = lod0.nodes.get(id)!
     const b = lod1.nodes.get(id)!
     const c = lod2.nodes.get(id)!
     assert.deepEqual({ w: a.width, h: a.height }, { w: b.width, h: b.height }, `Width/height changed for ${id} at LOD 1`)
     assert.deepEqual({ w: a.width, h: a.height }, { w: c.width, h: c.height }, `Width/height changed for ${id} at LOD 2`)
+  }
+  const folderBox = lod2.nodes.get(`folder:${folder.id}`)!
+  const projectBox = lod2.nodes.get(source.id)!
+  const goalBox = lod2.nodes.get(linkedGoal.id)!
+  assert.ok(
+    folderBox.width > projectBox.width && projectBox.width > goalBox.width,
+    'Expected width hierarchy: folder > project > goal',
+  )
+})
+
+test('computeTimelineScrollBounds covers default range, expands for distant dates and offset, and normalizes markers', async t => {
+  const { commands, repository, goal } = await setup(t)
+  const emptyBounds = computeTimelineScrollBounds([], today, 42, 0)
+  assert.ok(emptyBounds.minOffset <= -180)
+  assert.ok(emptyBounds.maxOffset >= 365)
+  assert.ok(emptyBounds.todayRatio > 0 && emptyBounds.todayRatio < 1)
+  assert.deepEqual(emptyBounds.markerRatios, [])
+
+  const [folder] = await repository.all('folders')
+  await commands.create('projects', { title: 'Far Past', folderId: folder!.id, startDate: '2025-11-01', deadline: '2026-01-15' })
+  await commands.create('projects', { title: 'Far Future', folderId: folder!.id, deadline: '2029-03-01' })
+  await commands.create('goals', { ...goal, title: 'Long Goal', deadline: '2028-06-01' })
+
+  const data = await repository.snapshot()
+  const model = buildRoadmap(data, buildMissionGraph(data, today), today, '', 'active')
+  const bounds = computeTimelineScrollBounds(model.folders, today, 91, 1200)
+  assert.ok(bounds.minOffset < -365)
+  assert.ok(bounds.maxOffset >= 1200)
+  assert.ok(bounds.todayRatio > 0 && bounds.todayRatio < 1)
+  assert.ok(bounds.markerRatios.length >= 2)
+  assert.ok(bounds.markerRatios.every(r => r >= 0 && r <= 1))
+})
+
+test('Legacy wishes with seasonTag and seasonal urgency remain valid and are never blocked by season', async t => {
+  const { commands, repository } = await setup(t)
+  const parsed = WishSchema.parse({
+    id: crypto.randomUUID(),
+    createdAt: today + 'T00:00:00Z',
+    updatedAt: today + 'T00:00:00Z',
+    schemaVersion: 1,
+    title: 'Winter Coat',
+    wishFolderId: null,
+    kind: 'purchase',
+    urgency: 'seasonal',
+    currency: 'UAH',
+    price: null,
+    saved: null,
+    deadline: null,
+    tags: [],
+    blockedByProjectId: null,
+    unlocksProjectId: null,
+    purchasedAt: null,
+    seasonTag: 'winter',
+    order: 0,
+  })
+  assert.equal(parsed.seasonTag, 'winter')
+  assert.equal(parsed.urgency, 'seasonal')
+
+  const wish = await commands.create('wishes', {
+    title: 'Summer Trip',
+    urgency: 'seasonal',
+    seasonTag: 'winter',
+  })
+  const data = await repository.snapshot()
+  // Check in July when a legacy winter wish would previously have been blocked.
+  const summerGraph = buildMissionGraph(data, '2027-07-15')
+  const state = summerGraph.wish(wish.id)
+  assert.equal(state.state, 'available')
+  assert.deepEqual(state.blockedBy, [])
+})
+
+test('Timeline continuous zoom clamps span, preserves anchor date, and emits adaptive calendar ticks', () => {
+  assert.equal(clampTimelineSpan(3), 14)
+  assert.equal(clampTimelineSpan(1000), 540)
+  assert.equal(clampTimelineSpan(Number.NaN), 42)
+  assert.equal(clampTimelineSpan(77.5), 77.5)
+
+  for (const anchorRatio of [0.25, 0.75]) {
+    const prevOffset = 30
+    const prevSpan = 91
+    const nextSpan = 42
+    const nextOffset = zoomTimelineOffset(prevOffset, prevSpan, nextSpan, anchorRatio)
+    const prevAnchorDate = (prevOffset - prevSpan * 0.25) + anchorRatio * prevSpan
+    const nextAnchorDate = (nextOffset - nextSpan * 0.25) + anchorRatio * nextSpan
+    assert.ok(Math.abs(prevAnchorDate - nextAnchorDate) < 1e-9)
+
+    const outSpan = 220
+    const outOffset = zoomTimelineOffset(nextOffset, nextSpan, outSpan, anchorRatio)
+    const outAnchorDate = (outOffset - outSpan * 0.25) + anchorRatio * outSpan
+    assert.ok(Math.abs(prevAnchorDate - outAnchorDate) < 1e-9)
+  }
+
+  for (const spanDays of [14, 42, 91, 182, 365, 540]) {
+    const ticks = computeTimelineTicks(today, -spanDays * 0.25, spanDays, 'uk')
+    assert.ok(ticks.length >= 3 && ticks.length <= 16, `Unexpected tick count ${ticks.length} for span ${spanDays}`)
+    assert.ok(ticks.every(tick => tick.posPct >= 0 && tick.posPct <= 100))
+    assert.ok(ticks.every(tick => tick.label.length > 0))
   }
 })
 

@@ -7,10 +7,10 @@ import type { Dataset, Folder, LifeArea, Project, Stage, Task } from '../domain/
 import { formatMeasureSummary } from '../domain/measures'
 import { formatGoalValueLabel } from '../goals/goal-labels'
 import { blockerTitle } from '../projects/projectHelpers'
-import { t, getIntlLocale, type Locale } from '../i18n'
+import { formatDateIntl, t, getIntlLocale, type Locale } from '../i18n'
 
 export type RoadmapGraph = ReturnType<typeof buildMissionGraph>
-export type RoadmapMode = 'board' | 'map' | 'timeline' | 'list'
+export type RoadmapMode = 'board' | 'map' | 'timeline'
 export type RoadmapFilter = 'active' | 'completed' | 'all'
 export type RoadmapStatusTone = 'done' | 'frozen' | 'archived' | 'blocked' | 'queued' | 'limited' | 'active'
 export const NO_FOLDER = 'unfiled'
@@ -347,4 +347,161 @@ export function boardFolders(folders: RoadmapFolderGroup[]) {
     ...folder,
     projects: [...folder.projects].sort((a, b) => Number(isProjectPaused(a)) - Number(isProjectPaused(b))),
   }))
+}
+
+export type TimelineScrollBounds = {
+  minOffset: number
+  maxOffset: number
+  todayRatio: number
+  markerRatios: number[]
+}
+
+export function computeTimelineScrollBounds(
+  folders: readonly RoadmapFolderGroup[],
+  today: string,
+  spanDays: number,
+  currentOffset: number,
+): TimelineScrollBounds {
+  const origin = Temporal.PlainDate.from(today)
+  const dayDelta = (iso: string) => origin.until(iso).days
+  const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
+
+  const allDeltas: number[] = []
+  const markerDeltas: number[] = []
+
+  const visitNodeDates = (node: RoadmapNode) => {
+    if (node.start) allDeltas.push(dayDelta(node.start))
+    if (node.deadline) allDeltas.push(dayDelta(node.deadline))
+    for (const child of node.children) visitNodeDates(child)
+  }
+
+  for (const group of folders) {
+    if (group.folder?.deadline) {
+      const delta = dayDelta(group.folder.deadline)
+      allDeltas.push(delta)
+      markerDeltas.push(delta)
+    }
+    for (const goal of group.goals) {
+      if (goal.deadline) markerDeltas.push(dayDelta(goal.deadline))
+      visitNodeDates(goal)
+    }
+    for (const project of group.projects) {
+      if (project.deadline) markerDeltas.push(dayDelta(project.deadline))
+      visitNodeDates(project)
+    }
+  }
+
+  const baseMin = -Math.max(180, spanDays)
+  const baseMax = Math.max(365, spanDays * 2)
+  const margin = Math.round(spanDays * 0.35)
+  const minOffset = Math.floor(Math.min(baseMin, ...(allDeltas.length ? [Math.min(...allDeltas) - margin] : []), currentOffset))
+  const maxOffset = Math.ceil(Math.max(baseMax, ...(allDeltas.length ? [Math.max(...allDeltas) + margin] : []), currentOffset))
+  const total = Math.max(1, maxOffset - minOffset)
+
+  const seenMarkers = new Set<number>()
+  for (const delta of markerDeltas) {
+    const ratio = clamp01((delta - minOffset) / total)
+    seenMarkers.add(Math.round(ratio * 200) / 200)
+  }
+
+  return {
+    minOffset,
+    maxOffset,
+    todayRatio: clamp01((0 - minOffset) / total),
+    markerRatios: [...seenMarkers].sort((a, b) => a - b),
+  }
+}
+
+export const TIMELINE_MIN_SPAN_DAYS = 14
+export const TIMELINE_MAX_SPAN_DAYS = 540
+export const TIMELINE_DEFAULT_SPAN_DAYS = 42
+
+export function clampTimelineSpan(days: number): number {
+  if (!Number.isFinite(days)) return TIMELINE_DEFAULT_SPAN_DAYS
+  return Math.max(TIMELINE_MIN_SPAN_DAYS, Math.min(TIMELINE_MAX_SPAN_DAYS, days))
+}
+
+export function zoomTimelineOffset(
+  offset: number,
+  prevSpan: number,
+  nextSpan: number,
+  anchorRatio: number,
+): number {
+  const r = Math.max(0, Math.min(1, anchorRatio))
+  return offset + (r - 0.25) * (prevSpan - nextSpan)
+}
+
+export type TimelineTick = {
+  key: string
+  posPct: number
+  label: string
+  showLabel: boolean
+}
+
+export function computeTimelineTicks(
+  today: string,
+  windowStart: number,
+  spanDays: number,
+  locale: Locale,
+): TimelineTick[] {
+  const origin = Temporal.PlainDate.from(today)
+  const firstDay = Math.floor(windowStart)
+  const lastDay = Math.ceil(windowStart + spanDays)
+  const firstDate = origin.add({ days: firstDay })
+  const lastDate = origin.add({ days: lastDay })
+
+  const dates: Temporal.PlainDate[] = []
+  let monthly = false
+
+  if (spanDays <= 24) {
+    for (let d = Math.floor(firstDay / 3) * 3; d <= lastDay; d += 3) {
+      dates.push(origin.add({ days: d }))
+    }
+  } else if (spanDays <= 56) {
+    let cur = firstDate.subtract({ days: firstDate.dayOfWeek - 1 })
+    while (Temporal.PlainDate.compare(cur, lastDate) <= 0) {
+      dates.push(cur)
+      cur = cur.add({ days: 7 })
+    }
+  } else if (spanDays <= 115) {
+    const refMonday = Temporal.PlainDate.from('2024-01-01')
+    const diff = refMonday.until(firstDate).days
+    let cur = refMonday.add({ days: Math.floor(diff / 14) * 14 })
+    while (Temporal.PlainDate.compare(cur, lastDate) <= 0) {
+      dates.push(cur)
+      cur = cur.add({ days: 14 })
+    }
+  } else if (spanDays <= 270) {
+    monthly = true
+    let cur = firstDate.with({ day: 1 })
+    while (Temporal.PlainDate.compare(cur, lastDate) <= 0) {
+      dates.push(cur)
+      cur = cur.add({ months: 1 })
+    }
+  } else {
+    monthly = true
+    const startMonth = firstDate.month % 2 === 1 ? firstDate.month : firstDate.month - 1
+    let cur = firstDate.with({ month: startMonth, day: 1 })
+    while (Temporal.PlainDate.compare(cur, lastDate) <= 0) {
+      dates.push(cur)
+      cur = cur.add({ months: 2 })
+    }
+  }
+
+  const ticks: TimelineTick[] = []
+  for (const date of dates) {
+    const posPct = ((origin.until(date).days - windowStart) * 100) / spanDays
+    if (posPct < 0 || posPct > 100) continue
+    const iso = date.toString()
+    const label = monthly
+      ? formatDateIntl(date, date.month === 1 ? { month: 'short', year: '2-digit' } : { month: 'short' }, locale)
+      : roadmapDate(iso, locale, true)
+    ticks.push({
+      key: iso,
+      posPct,
+      label,
+      showLabel: posPct >= 4 && posPct <= 96,
+    })
+  }
+  return ticks
 }

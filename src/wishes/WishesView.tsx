@@ -45,7 +45,6 @@ import { useToday } from '../useToday'
 import './wishes.css'
 
 type WishFilter = 'active' | 'received' | 'all' | 'available' | 'waiting' | 'locked'
-type SeasonFilter = 'all' | NonNullable<Wish['seasonTag']>
 
 const WISH_FILTER_OPTIONS: readonly { value: WishFilter; labelKey: TranslationKey }[] = [
   { value: 'active', labelKey: 'filter.active' },
@@ -79,7 +78,6 @@ export function WishesView({
   const commands = usePlannerCommands(db)
   const result = useLiveQuery(() => attempt(() => readWishesSnapshot(db)), [db])
   const [filter, setFilter] = useState<WishFilter>('active')
-  const [season, setSeason] = useState<SeasonFilter>('all')
   const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [openFolderId, setOpenFolderId] = useState<string | null>(() => loadNavState().wishesFolderId)
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set())
@@ -102,7 +100,6 @@ export function WishesView({
       prevResetRequestRef.current = resetRequest
       setFilterMenuOpen(false)
       setFilter('active')
-      setSeason('all')
       setCreateOpen(false)
       setEditWish(null)
       setEditFolder(null)
@@ -133,7 +130,6 @@ export function WishesView({
     const wish = snapshot.wishes.find(item => item.id === openWishId)
     if (wish) {
       setFilter('active')
-      setSeason('all')
       navigate(wish.wishFolderId)
       setEditWish(wish)
     }
@@ -292,7 +288,6 @@ export function WishesView({
   }
 
   const filterMatches = (wish: Wish) => {
-    if (season !== 'all' && (wish.seasonTag ?? 'any') !== season) return false
     if (filter === 'all') return true
     if (filter === 'active') return !wish.purchasedAt
     if (filter === 'received') return Boolean(wish.purchasedAt)
@@ -316,18 +311,15 @@ export function WishesView({
     : []
 
   const filterOption = WISH_FILTER_OPTIONS.find(o => o.value === filter)
-  const filterLabel = [t(filterOption?.labelKey ?? 'filter.active'), season !== 'all' && t(`wishes.season.${season}`)].filter(Boolean).join(' · ')
-  const filtered = season !== 'all' || !['active', 'all'].includes(filter)
+  const filterLabel = t(filterOption?.labelKey ?? 'filter.active')
+  const filtered = !['active', 'all'].includes(filter)
     || (filter === 'active' && data.wishes.some(wish => wish.wishFolderId === activeFolderId && wish.purchasedAt))
-  const showAll = () => {
-    setSeason('all')
-    setFilter('all')
-  }
+  const showAll = () => setFilter('all')
   const emptyWishes = (
     <DsEmptyState
       icon="wishes"
       title={!filtered && !currentFolder ? t('nav.wishes', undefined, locale) : undefined}
-      message={filter === 'received' && season === 'all' ? t('wishes.emptyReceived') : filtered ? t('wishes.emptyFiltered') : t('wishes.empty')}
+      message={filter === 'received' ? t('wishes.emptyReceived') : filtered ? t('wishes.emptyFiltered') : t('wishes.empty')}
       actionLabel={filtered ? t('filters.showAll') : t('wishes.createAction')}
       onAction={filtered ? showAll : () => setCreateOpen(true)}
     />
@@ -479,16 +471,6 @@ export function WishesView({
                       </DsChip>
                     )
                   })}
-                  <span className="bento-toolbar-sep" aria-hidden="true" />
-                  {(['all', 'winter', 'warm'] as const).map(value => (
-                    <DsChip
-                      key={value}
-                      active={season === value && value !== 'all'}
-                      onClick={() => setSeason(value)}
-                    >
-                      {t(`wishes.season.${value}`, undefined, locale)}
-                    </DsChip>
-                  ))}
                 </div>
                 <DsChip active action onClick={() => setCreateOpen(true)}>
                   <DsIcon name="plus" size={14} />
@@ -560,7 +542,7 @@ export function WishesView({
             <div className="ds-filter-dock">
               <div className="ds-filter-anchor" ref={filterAnchorRef}>
                 <DsChip
-                  active={filter !== 'active' || season !== 'all'}
+                  active={filter !== 'active'}
                   aria-haspopup="menu"
                   aria-expanded={filterMenuOpen}
                   onClick={() => setFilterMenuOpen(open => !open)}
@@ -586,17 +568,6 @@ export function WishesView({
                         <span>{t(option.labelKey)}</span>
                         {filter === option.value && <DsIcon name="check" size={16} />}
                       </button>
-                      ))}
-                    </div>
-                    <div className="wish-filter-group" role="group" aria-label={t('wishes.seasonFilter')}>
-                      {(['all', 'any', 'winter', 'warm'] as const).map(value => (
-                        <button key={value} type="button" role="menuitemradio" className="ds-filter-option" aria-checked={season === value} onClick={() => {
-                          setSeason(value)
-                          setFilterMenuOpen(false)
-                        }}>
-                          <span>{t(`wishes.season.${value}`)}</span>
-                          {season === value && <DsIcon name="check" size={16} />}
-                        </button>
                       ))}
                     </div>
                   </div>

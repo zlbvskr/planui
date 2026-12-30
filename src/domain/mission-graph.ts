@@ -5,7 +5,7 @@ export type { ProjectLifecycle } from './types'
 export type MissionDataset = Pick<Dataset, 'projects' | 'stages' | 'tasks' | 'wishes' | 'goals'>
 export type MissionKind = keyof MissionDataset
 export type MissionRef = { kind: MissionKind; id: string; title: string }
-export type BlockerRef = MissionRef | { kind: 'date' | 'external' | 'lifecycle' | 'season'; title: string; date?: string }
+export type BlockerRef = MissionRef | { kind: 'date' | 'external' | 'lifecycle'; title: string; date?: string }
 export type MissionState = { state: 'locked' | 'waiting' | 'available' | 'done'; blockedBy: BlockerRef[]; unlocks: MissionRef[] }
 
 export const MISSION_LINKS = [
@@ -106,16 +106,6 @@ function distinctRefs<T extends BlockerRef>(refs: readonly T[]): T[] {
   return [...distinct.values()]
 }
 
-function nextSeason(wish: Wish, today: Temporal.PlainDate): string | null {
-  if (wish.seasonTag === 'winter' && today.month >= 3 && today.month <= 11) {
-    return today.with({ month: 12, day: 1 }).toString()
-  }
-  if (wish.seasonTag === 'warm' && (today.month < 5 || today.month > 9)) {
-    return today.with({ year: today.year + Number(today.month > 9), month: 5, day: 1 }).toString()
-  }
-  return null
-}
-
 export function buildMissionGraph(data: MissionDataset, now: string | Temporal.PlainDate) {
   const today = Temporal.PlainDate.from(now)
   const date = today.toString()
@@ -197,10 +187,6 @@ export function buildMissionGraph(data: MissionDataset, now: string | Temporal.P
       case 'wishes': {
         const wish = wishes.get(id)!
         addGate(blockedBy, wish.unlockAt)
-        const seasonDate = nextSeason(wish, today)
-        if (seasonDate) {
-          blockedBy.push({ kind: 'season', title: wish.seasonTag!, date: seasonDate })
-        }
         break
       }
     }

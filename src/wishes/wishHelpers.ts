@@ -9,7 +9,8 @@ export function pluralWishes(count: number, locale?: Locale): string {
 }
 
 export function formatWishMeta(wish: Wish, blockedTitle?: string): string {
-  const parts = [t(`wishes.urgency.${wish.urgency}`)]
+  const displayUrgency = wish.urgency === 'seasonal' ? 'flexible' : wish.urgency
+  const parts = [t(`wishes.urgency.${displayUrgency}`)]
   const price = formatWishPrice(wish.price)
   const saved = wish.kind !== 'leisure' ? formatWishPrice(wish.saved ?? { amount: '0', currency: wish.currency }) : null
   const remaining = formatWishPrice(wishSavingsProgress(wish.price, wish.saved ?? { amount: '0', currency: wish.currency }).remaining)

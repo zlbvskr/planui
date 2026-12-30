@@ -24,7 +24,7 @@ import {
 } from './model'
 import { RoadmapMap, targetKey, type RoadmapTarget } from './RoadmapMap'
 import { RoadmapBoard } from './RoadmapBoard'
-import { NextTask, RoadmapList, RoadmapTimeline } from './RoadmapTree'
+import { NextTask, RoadmapTimeline } from './RoadmapTree'
 import './roadmap.css'
 
 type RoadmapProps = {
@@ -549,7 +549,6 @@ export function RoadmapView({
           options={[
             { value: 'board', label: t('roadmap.board') },
             { value: 'timeline', label: t('roadmap.timeline') },
-            { value: 'list', label: t('projects.mission.list') },
             { value: 'map', label: t('projects.mission.map') },
           ]}
           value={mode}
@@ -619,10 +618,8 @@ export function RoadmapView({
           onOpenDetails={showDetails}
           onSchedule={schedule}
         />
-      ) : mode === 'timeline' ? (
-        <RoadmapTimeline {...treeProps} graph={graph} />
       ) : (
-        <RoadmapList {...treeProps} />
+        <RoadmapTimeline {...treeProps} graph={graph} />
       )}
 
       {isMobile && (

@@ -168,8 +168,6 @@ export function describeMissionFields(fields: Record<string, unknown>, lookup: (
   if (fields.waitingOn === null) details.push(t('assistant.plan.clearWait', undefined, locale))
   if (typeof fields.followUpAt === 'string' && fields.followUpAt.trim()) details.push(`${t('mission.followUpAt', undefined, locale)} · ${fields.followUpAt.trim()}`)
   if (typeof fields.gateLabel === 'string' && fields.gateLabel.trim()) details.push(fields.gateLabel.trim())
-  const season = fields.seasonTag
-  if (season === 'any' || season === 'winter' || season === 'warm') details.push(t(`wishes.season.${season}`, undefined, locale))
   if (typeof fields.context === 'string' && fields.context.trim()) details.push(`${t('mission.context', undefined, locale)} · ${fields.context.trim()}`)
   const stepSize = fields.stepSize
   if (stepSize === 'quick' || stepSize === 'normal' || stepSize === 'deep') details.push(t(`mission.stepSize.${stepSize}`, undefined, locale))

@@ -133,6 +133,7 @@ const WishMoneySchema = z.strictObject({ amount: z.string().regex(/^(0|[1-9]\d*)
 export const WishFolderSchema = z.strictObject({ ...base, ...content, title: Title, parentFolderId: nullableId })
 export const WISH_KINDS = ['purchase', 'obligation', 'leisure'] as const
 export const WISH_URGENCIES = ['timely', 'seasonal', 'flexible', 'longTerm'] as const
+export const ACTIVE_WISH_URGENCIES = ['timely', 'flexible', 'longTerm'] as const
 export const WISH_SEASONS = ['winter', 'warm', 'any'] as const
 export const WishSchema = z.strictObject({
   ...base, ...content, title: Title, wishFolderId: nullableId,

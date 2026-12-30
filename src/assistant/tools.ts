@@ -23,7 +23,7 @@ export const BASE_ASSISTANT_SYSTEM_PROMPT = [
   'АРХІТЕКТУРА PlanUI — ЩО, ДЕ І ДЛЯ ЧОГО:\n' +
     '- День: шкала часу (`taskPlacements`, `events`, `shifts`), «На часі» (`tasks` з `isReady: true`), «Мій список» (спільний чекліст `tasks` із `listOrder != null`), «Рутини» (`routines` + `routineMarks`).\n' +
     '- Місяць: календар змін (`shifts`, шаблони `shiftTemplates` підтримують як часові зміни `kind: "shift"`, так і кольорові позначки дня `kind: "dayMark"`, як-от Відпустка/Поїздка, що не блокують години на шкалі Дня) і подій (`events`, зокрема повторювані та на весь день).\n' +
-    '- Родмапа: Карта (інтерактивна XMind-карта зліва направо: `Карта життя → Сектор/Папка → Проєкти → Цілі → 10/10`), Шкала і Список — усе згруповано по папках. Папки (`folders`) 1-до-1 синхронізовані із секторами Колеса балансу (`spheres`) через `folders.sphereId` (`title`, `color`, `order` синхронізуються автоматично) — тому для проєктів обирай наявну папку відповідного сектора й не створюй дублюючих папок. Проєкти (`projects`) містять етапи (`stages`) і завдання (`tasks`), мають життєвий цикл (`active`, `limited`, `queued`, `frozen`, `completed`, `archived`) та залежності (`dependsOnProjectIds`, `dependsOnStageIds`, `unlockAt`, `waitingOn`). Цілі (`goals`) прив’язані до сфери (`sphereId`) і можуть вестися за проєктами (`linkedProjectIds`), фінансами, мірою або як вектор (`horizon: \'vector\'`).\n' +
+    '- Родмапа: Дошка, Шкала і Карта — усе згруповано по папках. Папки (`folders`) 1-до-1 синхронізовані із секторами Колеса балансу (`spheres`) через `folders.sphereId` (`title`, `color`, `order` синхронізуються автоматично) — тому для проєктів обирай наявну папку відповідного сектора й не створюй дублюючих папок. Проєкти (`projects`) містять етапи (`stages`) і завдання (`tasks`), мають життєвий цикл (`active`, `limited`, `queued`, `frozen`, `completed`, `archived`) та залежності (`dependsOnProjectIds`, `dependsOnStageIds`, `unlockAt`, `waitingOn`). Цілі (`goals`) прив’язані до сфери (`sphereId`) і можуть вестися за проєктами (`linkedProjectIds`), фінансами, мірою або як вектор (`horizon: \'vector\'`).\n' +
     '- Баланс: сектори Колеса балансу (`spheres`), де `name` = назва сфери/папки, а `tenDescription` («Що для мене 10/10») — це ОСОБИСТИЙ ІДЕАЛ / КІНЦЕВИЙ РЕЗУЛЬТАТ користувача, який також відображається справа на карті Родмапи. Піраміда Маслоу (`settings.maslowScores` — 5 рівнів потреб 1..10, дані лише для контексту).\n' +
     '- СУВОРЕ ПРАВИЛО щодо `tenDescription` («10/10»): НІКОЛИ не записуй туди нотатки для себе, службові коментарі, поточний стан справ або пояснення оцінки! Оновлюй `tenDescription` / `assessBalance.description` ТІЛЬКИ коли користувач прямо попросив сформулювати чи змінити його бачення «10/10». Для пояснення поточної оцінки в `assessBalance` використовуй ВИКЛЮЧНО `comment`, а `description` ПРОПУСКАЙ, щоб зберегти чинне «10/10» користувача недоторканим.\n' +
     '- Бажання: папки (`wishFolders`) і записи (`wishes`: покупки, зобов’язання, дозвілля), можуть блокувати або розблоковувати проєкти/завдання.',
@@ -120,14 +120,13 @@ const wishFields: Record<string, Schema> = {
     required: ['amount', 'currency'],
   },
   kind: { type: Type.STRING, enum: ['purchase', 'obligation', 'leisure'] },
-  urgency: { type: Type.STRING, enum: ['timely', 'seasonal', 'flexible', 'longTerm'] },
+  urgency: { type: Type.STRING, enum: ['timely', 'flexible', 'longTerm'] },
   deadline: optionalDate,
   wishFolderId: optionalId,
   blockedByProjectId: optionalId,
   blockedByStageId: optionalId,
   unlocksProjectId: optionalId,
   unlockAt: optionalDate,
-  seasonTag: { type: Type.STRING, enum: ['any', 'winter', 'warm'] },
 }
 const wishFolderFields: Record<string, Schema> = {
   title: { type: Type.STRING },
@@ -1032,7 +1031,7 @@ export async function executeReadTool(
         .slice(0, 40).map(wish => ({
           id: wish.id, title: wish.title, kind: wish.kind, state: graph.wish(wish.id).state,
           blockedByProjectId: wish.blockedByProjectId, blockedByStageId: wish.blockedByStageId, unlockAt: wish.unlockAt,
-          seasonTag: wish.seasonTag, wishFolderId: wish.wishFolderId,
+          wishFolderId: wish.wishFolderId,
         })),
     })
   }

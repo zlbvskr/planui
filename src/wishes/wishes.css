@@ -68,7 +68,6 @@
 .wish-folder-contents .ds-row-surface { padding-inline: 10px; gap: 8px; }
 .wish-folder-contents .wish-row-top { gap: 8px; }
 .wish-folder-contents .ds-row-meta { overflow-wrap: anywhere; white-space: normal; }
-.wish-filter-group + .wish-filter-group { border-top: 1px solid var(--ds-line); }
 .wish-view .wish-row-wrap[data-mission-state='locked'] .wish-row-main,
 .wish-view .wish-row-wrap[data-mission-state='waiting'] .wish-row-main { color: var(--ds-meta); }
 
@@ -155,12 +154,6 @@
   background: color-mix(in srgb, var(--ds-warning) 13%, var(--ds-elevated));
   border-color: color-mix(in srgb, var(--ds-warning) 34%, transparent);
   color: var(--ds-warning);
-}
-
-.wish-urgency-pill[data-urgency='seasonal'] {
-  background: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent-ink) 32%, transparent);
-  color: var(--accent-ink);
 }
 
 .wish-folder-empty {

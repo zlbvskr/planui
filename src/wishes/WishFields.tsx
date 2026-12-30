@@ -1,5 +1,5 @@
-import type { Inputs, Project, Stage, Task, Wish, WishFolder } from '../domain/types'
-import { WISH_KINDS, WISH_URGENCIES } from '../domain/schemas'
+import type { ActiveWishUrgency, Inputs, Project, Stage, Task, Wish, WishFolder } from '../domain/types'
+import { ACTIVE_WISH_URGENCIES, WISH_KINDS } from '../domain/schemas'
 import { formatWishCurrencyUnit, fromMinorUnits, parseWishPriceInput, toMinorUnits, wishPriceToInput } from '../domain/wishes'
 import { DsChip, DsDateField, DsField, DsFormGroup, DsSegmented, DsSelect } from '../ds/components'
 import { t, useLocale } from '../i18n'
@@ -10,7 +10,7 @@ export type WishLinks = { projects: readonly Project[]; stages: readonly Stage[]
 export function wishDraft(currency: string, folderId: string | null, wish?: Wish, taskIds: readonly string[] = []) {
   return {
     kind: wish?.kind ?? 'purchase' as const,
-    urgency: wish?.urgency ?? 'flexible' as const,
+    urgency: (wish?.urgency && wish.urgency !== 'seasonal' ? wish.urgency : 'flexible') as ActiveWishUrgency,
     currency: wish?.currency ?? currency,
     price: wishPriceToInput(wish?.price ?? null),
     saved: wishPriceToInput(wish?.saved ?? null),
@@ -21,7 +21,6 @@ export function wishDraft(currency: string, folderId: string | null, wish?: Wish
     blockedBy: wish?.blockedByProjectId ?? '',
     blockedByStageId: wish?.blockedByStageId ?? '',
     unlockAt: wish?.unlockAt ?? '',
-    seasonTag: wish?.seasonTag ?? 'any' as const,
     unlocks: wish?.unlocksProjectId ?? '',
     taskIds: [...taskIds],
   }
@@ -41,7 +40,7 @@ export function wishInput(title: string, draft: WishDraft): Inputs['wishes'] {
     blockedByProjectId: draft.blockedBy || null,
     blockedByStageId: draft.blockedByStageId || null,
     unlockAt: draft.unlockAt || null,
-    seasonTag: draft.seasonTag,
+    seasonTag: null,
     unlocksProjectId: draft.unlocks || null,
   }
 }
@@ -79,7 +78,7 @@ export function WishFields({ draft, onChange, links, folders, busy, wishId }: {
     label: t(`wishes.kind.${kind}`, undefined, locale),
   }))
 
-  const urgencyOptions = WISH_URGENCIES.map(urgency => ({
+  const urgencyOptions = ACTIVE_WISH_URGENCIES.map(urgency => ({
     value: urgency,
     label: t(`wishes.urgency.${urgency}`, undefined, locale),
   }))
@@ -116,7 +115,7 @@ export function WishFields({ draft, onChange, links, folders, busy, wishId }: {
 
       <div className="ds-field">
         <span className="ds-field-label">{t('wishes.urgency', undefined, locale)}</span>
-        <DsSegmented<Wish['urgency']>
+        <DsSegmented<ActiveWishUrgency>
           ariaLabel={t('wishes.urgency', undefined, locale)}
           options={urgencyOptions}
           value={draft.urgency}
@@ -220,13 +219,6 @@ export function WishFields({ draft, onChange, links, folders, busy, wishId }: {
       )}
 
       <DsDateField label={t('mission.unlockAt', undefined, locale)} allowClear value={draft.unlockAt} onChange={date => set('unlockAt', date)} />
-      <DsSelect
-        label={t('wishes.seasonFilter', undefined, locale)}
-        value={draft.seasonTag}
-        options={(['any', 'winter', 'warm'] as const).map(value => ({ value, label: t(`wishes.season.${value}`, undefined, locale) }))}
-        disabled={busy}
-        onChange={value => set('seasonTag', value as WishDraft['seasonTag'])}
-      />
 
       {selectedTasks.length > 0 && (
         <div className="ds-chip-row" role="group" aria-label={t('wishes.linkedTasks', undefined, locale)}>

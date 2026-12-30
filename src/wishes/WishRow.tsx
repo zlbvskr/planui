@@ -66,7 +66,8 @@ export function WishRow({
     ? Math.round(savings.ratio * 100)
     : 0
 
-  const urgencyLabel = t(`wishes.urgency.${wish.urgency}`, undefined, locale)
+  const displayUrgency = wish.urgency === 'seasonal' ? 'flexible' : wish.urgency
+  const urgencyLabel = t(`wishes.urgency.${displayUrgency}`, undefined, locale)
   const extraParts: string[] = []
   if (wish.deadline) extraParts.push(t('format.until', { date: formatShortDateUk(wish.deadline) }, locale))
   if (wish.tags.length) extraParts.push(wish.tags.join(', '))
@@ -76,8 +77,6 @@ export function WishRow({
     if (!blocker) extraParts.push(t(`mission.state.${mission.state}`, undefined, locale))
     else if (blocker.kind === 'date' && blocker.date) {
       extraParts.push(t('mission.availableAfter', { date: formatShortDate(blocker.date, locale) }, locale))
-    } else if (blocker.kind === 'season') {
-      extraParts.push(t('mission.waitingForSeason', undefined, locale))
     } else {
       extraParts.push(t(mission.state === 'waiting' ? 'mission.waitingFor' : 'mission.blockedBy', { title: blocker.title }, locale))
     }
@@ -174,7 +173,7 @@ export function WishRow({
                   {wish.title}
                 </span>
                 <div className="wish-row-sub">
-                  <span className="wish-urgency-pill" data-urgency={wish.urgency}>{urgencyLabel}</span>
+                  <span className="wish-urgency-pill" data-urgency={displayUrgency}>{urgencyLabel}</span>
                   {extraMeta && <span className="wish-row-extra">{extraMeta}</span>}
                 </div>
               </div>

@@ -774,7 +774,6 @@
   .day-timeline,
   .ready-body,
   .section-scroll,
-  .road-list-view,
   .road-time-scroll,
   .assistant-messages-scroll {
     scrollbar-width: thin;
@@ -788,7 +787,6 @@
   .day-timeline::-webkit-scrollbar,
   .ready-body::-webkit-scrollbar,
   .section-scroll::-webkit-scrollbar,
-  .road-list-view::-webkit-scrollbar,
   .road-time-scroll::-webkit-scrollbar,
   .assistant-messages-scroll::-webkit-scrollbar {
     display: block;
@@ -803,7 +801,6 @@
   .day-timeline::-webkit-scrollbar-thumb,
   .ready-body::-webkit-scrollbar-thumb,
   .section-scroll::-webkit-scrollbar-thumb,
-  .road-list-view::-webkit-scrollbar-thumb,
   .road-time-scroll::-webkit-scrollbar-thumb,
   .assistant-messages-scroll::-webkit-scrollbar-thumb {
     background: var(--ds-line-strong);

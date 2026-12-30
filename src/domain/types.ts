@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { schemas, MeasureSchema, TaskSubtaskSchema, ProjectBlockerRefSchema, BLOCKER_ENTITY_KINDS } from './schemas'
+import type { schemas, MeasureSchema, TaskSubtaskSchema, ProjectBlockerRefSchema, BLOCKER_ENTITY_KINDS, ACTIVE_WISH_URGENCIES } from './schemas'
 export type TableName = keyof typeof schemas
 export type Entities = { [K in TableName]: z.output<(typeof schemas)[K]> }
 export type Inputs = { [K in TableName]: Omit<z.input<(typeof schemas)[K]>, 'id' | 'createdAt' | 'updatedAt' | 'schemaVersion'> }
@@ -24,7 +24,7 @@ export type ShiftAssignment = Entities['shifts']
 export type Event = Entities['events']
 export type WishFolder = Entities['wishFolders']
 export type Wish = Entities['wishes']
-export type WishSeason = NonNullable<Wish['seasonTag']>
+export type ActiveWishUrgency = (typeof ACTIVE_WISH_URGENCIES)[number]
 export type Routine = Entities['routines']
 export type RoutineMark = Entities['routineMarks']
 export type AppSettings = Entities['settings']

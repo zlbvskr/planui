@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Temporal } from '@js-temporal/polyfill'
 import { scoreColor, scoreInkColor } from '../domain/balance'
-import { DsButton, DsIcon, DsIconButton, DsPrimaryButton, DsProgress, DsSegmented } from '../ds/components'
-import { formatPlural, t, useLocale } from '../i18n'
+import { DsButton, DsIcon, DsIconButton, DsPrimaryButton } from '../ds/components'
+import { formatDateIntl, formatPlural, t, useLocale } from '../i18n'
 import {
-  deadlineGap, resolveRoadmapStatus, roadmapDate,
+  clampTimelineSpan, computeTimelineScrollBounds, computeTimelineTicks, deadlineGap,
+  resolveRoadmapStatus, roadmapDate, TIMELINE_DEFAULT_SPAN_DAYS, zoomTimelineOffset,
   type RoadmapFolderGroup, type RoadmapGraph, type RoadmapModel, type RoadmapNode,
 } from './model'
 import type { RoadmapTarget } from './RoadmapMap'
@@ -40,239 +41,166 @@ export function NextTask({ node, schedule, open }: {
   )
 }
 
-export function RoadmapList(props: TreeProps) {
-  const locale = useLocale()
-  const { model, expanded, expand, select, showDetails, schedule, onAddProject, folderFilter } = props
-
-  const activeFolders = folderFilter ? model.folders : model.folders.filter(group => group.hasContent)
-  const emptyFolders = folderFilter ? [] : model.folders.filter(group => !group.hasContent)
-
-  function renderNode(node: RoadmapNode, color: string) {
-    const open = expanded.has(node.id)
-    const status = resolveRoadmapStatus(node)
-    const deadline = node.deadline && t('roadmap.due', { date: roadmapDate(node.deadline, locale) })
-    const linkedGoals = node.project ? model.goalsByProject.get(node.id) ?? [] : []
-    const worstGap = node.project ? Math.max(0, ...linkedGoals.map(goal => deadlineGap(goal, node))) : 0
-    const meta = [
-      node.stage || status.tone === 'active' || node.summary !== status.label ? node.summary : null,
-      status.tone !== 'active' ? status.label : null,
-      deadline,
-    ].filter(Boolean).join(' · ')
-    const hasChildren = !node.goal && node.children.length > 0
-    const isGoal = Boolean(node.goal)
-    const target: RoadmapTarget = { kind: 'node', id: node.id }
-
-    return (
-      <li key={node.id} data-kind={node.kind} data-tone={status.tone} className="road-list-item">
-        <div className="road-list-heading" data-selected={props.selectedKey === node.id}>
-          <button
-            type="button"
-            className="road-list-title"
-            aria-expanded={hasChildren ? open : undefined}
-            onClick={() => {
-              select(target)
-              if (hasChildren) expand(node.id)
-              else showDetails(target)
-            }}
-          >
-            <span className="road-state" data-tone={status.tone}>
-              <DsIcon
-                name={
-                  status.tone === 'frozen' ? 'snowflake'
-                    : status.tone === 'blocked' ? 'lock'
-                    : isGoal ? 'goals' : node.project ? 'projects' : status.tone === 'done' ? 'check' : 'clock'
-                }
-                size={isGoal ? 20 : 18}
-              />
-            </span>
-            <span className="road-list-text">
-              <strong>{node.title}</strong>
-              {meta && <span className="ds-t-meta">{meta}</span>}
-              {worstGap > 0 && <span className="road-warning">{t('roadmap.conflict', { days: formatPlural(worstGap, 'days') })}</span>}
-            </span>
-            {hasChildren && <DsIcon name={open ? 'chevronDown' : 'chevronRight'} size={18} />}
-          </button>
-          <DsIconButton aria-label={`${t('projects.mission.details')} · ${node.title}`} onClick={() => showDetails(target)}>
-            <DsIcon name="more" size={18} />
-          </DsIconButton>
-        </div>
-
-        {isGoal && node.progress !== null && (
-          <DsProgress value={node.progress * 100} color="var(--road-goal)" label={node.title} />
-        )}
-        {node.project && node.progress !== null && (
-          <DsProgress value={node.progress * 100} color={color} label={node.title} />
-        )}
-
-        {/* Linked project chips on goal cards avoid duplicating entire project subtrees under multiple goals. */}
-        {isGoal && node.children.length > 0 && (
-          <div className="road-goal-links">
-            {node.children.map(proj => (
-              <button
-                key={proj.id}
-                type="button"
-                className="road-goal-link-chip"
-                onClick={() => showDetails({ kind: 'node', id: proj.id })}
-              >
-                <DsIcon name="projects" size={13} />
-                <span>{proj.title}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {node.nextTask && !open && (node.stage || node.project) && (
-          <NextTask node={node} schedule={schedule} open={id => showDetails({ kind: 'node', id })} />
-        )}
-        {node.task && node.nextTask && (
-          <DsPrimaryButton className="road-plan-task" onClick={() => schedule(node.id)}>{t('schedule.plan')}</DsPrimaryButton>
-        )}
-        {hasChildren && open && (
-          <ul className="road-list">{node.children.map(child => renderNode(child, color))}</ul>
-        )}
-      </li>
-    )
-  }
-
-  function renderFolder(group: RoadmapFolderGroup) {
-    const folderNodeId = `folder:${group.id}`
-    const isOpen = expanded.has(folderNodeId)
-    const target: RoadmapTarget = { kind: 'folder', id: group.id }
-    const countLabel = [
-      group.projects.length > 0 ? formatPlural(group.projects.length, 'projects', locale) : null,
-      group.goals.length > 0 ? formatPlural(group.goals.length, 'goals', locale) : null,
-    ].filter(Boolean).join(' · ')
-
-    return (
-      <section key={group.id} className="road-folder-section" style={{ '--folder-color': group.color } as React.CSSProperties}>
-        <div className="road-folder-header" data-selected={props.selectedKey === folderNodeId}>
-          <button
-            type="button"
-            className="road-folder-toggle"
-            aria-expanded={isOpen}
-            onClick={() => {
-              select(target)
-              expand(folderNodeId)
-            }}
-          >
-            <span className="road-folder-bar" style={{ background: group.color }} aria-hidden="true" />
-            <span className="road-folder-chevron" aria-hidden="true">
-              <DsIcon name={isOpen ? 'chevronDown' : 'chevronRight'} size={18} />
-            </span>
-            <span className="road-folder-title-wrap">
-              <strong className="road-folder-title">{group.title}</strong>
-              {countLabel && <span className="ds-t-meta ds-num">{countLabel}</span>}
-            </span>
-            {group.score !== null && (
-              <span
-                className="road-score-pill ds-num"
-                style={{ background: scoreColor(group.score), color: scoreInkColor(group.score) }}
-              >
-                {group.score}/10
-              </span>
-            )}
-          </button>
-          <div className="road-folder-actions">
-            <DsIconButton aria-label={`${t('roadmap.addProject')} · ${group.title}`} onClick={() => onAddProject(group)}>
-              <DsIcon name="plus" size={18} />
-            </DsIconButton>
-            <DsIconButton aria-label={`${t('projects.mission.details')} · ${group.title}`} onClick={() => showDetails(target)}>
-              <DsIcon name="more" size={18} />
-            </DsIconButton>
-          </div>
-        </div>
-
-        {group.tenDescription.trim() && (
-          <button
-            type="button"
-            className="road-folder-vision"
-            onClick={() => showDetails({ kind: 'vision', id: group.id })}
-          >
-            <span className="road-mm-vision-badge ds-num">10/10</span>
-            <span>{group.tenDescription.trim()}</span>
-          </button>
-        )}
-
-        {isOpen && group.hasContent && (
-          <ul className="road-list road-folder-body">
-            {group.goals.map(goal => renderNode(goal, group.color))}
-            {group.projects.map(project => renderNode(project, group.color))}
-          </ul>
-        )}
-        {isOpen && !group.hasContent && (
-          <div className="road-folder-empty">
-            <span className="ds-t-meta">{t('roadmap.emptyFiltered')}</span>
-            <button type="button" className="ds-empty-action-text" onClick={() => onAddProject(group)}>
-              <DsIcon name="plus" size={15} />
-              <span>{t('roadmap.addProject')}</span>
-            </button>
-          </div>
-        )}
-      </section>
-    )
-  }
-
-  return (
-    <div className="road-list-view">
-      {activeFolders.map(group => renderFolder(group))}
-      {emptyFolders.length > 0 && (
-        <details className="road-empty-folders">
-          <summary className="ds-t-meta ds-disclosure-summary">
-            <span className="ds-disclosure-chevron" aria-hidden="true">
-              <DsIcon name="chevronRight" size={14} />
-            </span>
-            <span>{t('roadmap.emptySectors', { count: emptyFolders.length })}</span>
-          </summary>
-          <div className="road-empty-folders-list">
-            {emptyFolders.map(group => (
-              <div key={group.id} className="road-empty-folder-row">
-                <span className="data-dot" style={{ background: group.color }} />
-                <button type="button" className="road-empty-folder-name" onClick={() => showDetails({ kind: 'folder', id: group.id })}>
-                  <span>{group.title}</span>
-                  {group.tenDescription.trim() && <small>{group.tenDescription.trim()}</small>}
-                </button>
-                {group.score !== null && (
-                  <span
-                    className="road-score-pill ds-num"
-                    style={{ background: scoreColor(group.score), color: scoreInkColor(group.score) }}
-                  >
-                    {group.score}
-                  </span>
-                )}
-                <DsIconButton aria-label={`${t('roadmap.addProject')} · ${group.title}`} onClick={() => onAddProject(group)}>
-                  <DsIcon name="plus" size={16} />
-                </DsIconButton>
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
-    </div>
-  )
-}
-
-type TimelineRange = 42 | 91 | 182
-
 export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
   const locale = useLocale()
   const grid = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const labelsRef = useRef<HTMLDivElement>(null)
   const marker = useId().replaceAll(':', '')
   const [paths, setPaths] = useState<string[]>([])
-  const [offset, setOffset] = useState(0)
-  const [spanDays, setSpanDays] = useState<TimelineRange>(42)
+  const [view, setView] = useState({ offset: 0, spanDays: TIMELINE_DEFAULT_SPAN_DAYS })
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const pinchRef = useRef<{
+    startDist: number
+    startSpan: number
+    startOffset: number
+    anchorRatio: number
+  } | null>(null)
+  const touchPanRef = useRef<{
+    startX: number
+    startY: number
+    lastX: number
+    locked: 'none' | 'x' | 'y'
+  } | null>(null)
 
-  const leadDays = Math.round(spanDays * 0.25)
-  const start = Temporal.PlainDate.from(props.today).add({ days: offset - leadDays })
-  const dayNumber = (date: string) => start.until(date).days
-  const at = (day: number) => `${(day * 100) / spanDays}%`
-  const todayDay = dayNumber(props.today)
-  const tickStep = spanDays === 42 ? 7 : spanDays === 91 ? 14 : 28
-  const tickCount = Math.ceil(spanDays / tickStep)
+  const origin = Temporal.PlainDate.from(props.today)
+  const windowStart = view.offset - view.spanDays * 0.25
+  const startDate = origin.add({ days: Math.floor(windowStart) })
+  const endDate = origin.add({ days: Math.ceil(windowStart + view.spanDays) })
+  const todayYear = origin.year
+  const showYear = startDate.year !== todayYear || endDate.year !== todayYear
+  const windowRangeLabel = showYear
+    ? `${formatDateIntl(startDate, { day: 'numeric', month: 'short', year: 'numeric' }, locale)} – ${formatDateIntl(endDate, { day: 'numeric', month: 'short', year: 'numeric' }, locale)}`
+    : `${roadmapDate(startDate.toString(), locale, true)} – ${roadmapDate(endDate.toString(), locale, true)}`
+  const dayPos = (date: string) => origin.until(date).days - windowStart
+  const at = (posDays: number) => `${(posDays * 100) / view.spanDays}%`
+  const todayPos = -windowStart
   const visibleFolders = props.folderFilter ? props.model.folders : props.model.folders.filter(group => group.hasContent)
+  const ticks = useMemo(
+    () => computeTimelineTicks(props.today, windowStart, view.spanDays, locale),
+    [props.today, windowStart, view.spanDays, locale],
+  )
+  const bounds = useMemo(
+    () => computeTimelineScrollBounds(visibleFolders, props.today, view.spanDays, view.offset),
+    [visibleFolders, props.today, view.spanDays, view.offset],
+  )
+  const totalSpan = Math.max(view.spanDays, bounds.maxOffset - bounds.minOffset + view.spanDays)
+  const thumbPx = Math.round(Math.max(40, Math.min(120, (view.spanDays / totalSpan) * 260)))
+  const stepDays = Math.max(7, Math.round(view.spanDays * 0.5))
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+
+    const anchorRatioForClientX = (clientX: number) => {
+      const rect = labelsRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return 0.5
+      if (clientX < rect.left) return 0.25
+      return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault()
+        const factor = Math.exp(event.deltaY * 0.0028)
+        const anchorRatio = anchorRatioForClientX(event.clientX)
+        setView(prev => {
+          const nextSpan = clampTimelineSpan(prev.spanDays * factor)
+          return {
+            spanDays: nextSpan,
+            offset: zoomTimelineOffset(prev.offset, prev.spanDays, nextSpan, anchorRatio),
+          }
+        })
+        return
+      }
+      if (el.scrollWidth > el.clientWidth + 1) return
+      const isShiftWheel = event.shiftKey && event.deltaY !== 0
+      const isHorizontalWheel = Math.abs(event.deltaX) > Math.abs(event.deltaY) * 1.2
+      if (!isShiftWheel && !isHorizontalWheel) return
+      event.preventDefault()
+      const deltaPx = isHorizontalWheel ? event.deltaX : event.deltaY
+      const trackWidth = labelsRef.current?.clientWidth || Math.max(320, el.clientWidth)
+      setView(prev => ({ ...prev, offset: prev.offset + deltaPx * (prev.spanDays / trackWidth) }))
+    }
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length === 2) {
+        touchPanRef.current = null
+        const a = event.touches[0]!
+        const b = event.touches[1]!
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+        if (dist > 10) {
+          pinchRef.current = {
+            startDist: dist,
+            startSpan: viewRef.current.spanDays,
+            startOffset: viewRef.current.offset,
+            anchorRatio: anchorRatioForClientX((a.clientX + b.clientX) / 2),
+          }
+        }
+      } else if (event.touches.length === 1 && el.scrollWidth <= el.clientWidth + 1) {
+        const touch = event.touches[0]!
+        touchPanRef.current = {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          lastX: touch.clientX,
+          locked: 'none',
+        }
+      }
+    }
+
+    const onTouchMove = (event: TouchEvent) => {
+      const pinch = pinchRef.current
+      if (pinch && event.touches.length === 2) {
+        const a = event.touches[0]!
+        const b = event.touches[1]!
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+        if (dist <= 10) return
+        event.preventDefault()
+        const nextSpan = clampTimelineSpan(pinch.startSpan * (pinch.startDist / dist))
+        const nextOffset = zoomTimelineOffset(pinch.startOffset, pinch.startSpan, nextSpan, pinch.anchorRatio)
+        setView({ offset: nextOffset, spanDays: nextSpan })
+        return
+      }
+      const pan = touchPanRef.current
+      if (!pan || event.touches.length !== 1) return
+      const touch = event.touches[0]!
+      const totalDx = touch.clientX - pan.startX
+      const totalDy = touch.clientY - pan.startY
+      if (pan.locked === 'none') {
+        if (Math.hypot(totalDx, totalDy) < 6) return
+        pan.locked = Math.abs(totalDx) >= Math.abs(totalDy) ? 'x' : 'y'
+      }
+      if (pan.locked === 'x') {
+        event.preventDefault()
+        const stepDx = touch.clientX - pan.lastX
+        pan.lastX = touch.clientX
+        const trackWidth = labelsRef.current?.clientWidth || Math.max(320, el.clientWidth)
+        setView(prev => ({ ...prev, offset: prev.offset - stepDx * (prev.spanDays / trackWidth) }))
+      }
+    }
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinchRef.current = null
+      if (event.touches.length === 0) touchPanRef.current = null
+    }
+
+    el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: false })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchEnd)
+    }
+  }, [])
 
   const jumpToDate = (iso: string) => {
-    const delta = Temporal.PlainDate.from(props.today).until(iso).days
-    setOffset(delta - Math.round(spanDays * 0.25))
+    setView(prev => ({ ...prev, offset: origin.until(iso).days - prev.spanDays * 0.25 }))
   }
 
   // Projects are unique on the timeline, so draw global cross-folder and intra-folder dependency arrows directly.
@@ -312,7 +240,7 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
     const observer = new ResizeObserver(draw)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [props.graph, props.model, props.expanded, offset, spanDays])
+  }, [props.graph, props.model, props.expanded, view.offset, view.spanDays])
 
   function renderNodeRow(node: RoadmapNode, depth: number, color: string): React.ReactNode {
     const open = props.expanded.has(node.id)
@@ -321,14 +249,14 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
     const conflictGoal = node.project
       ? linkedGoals.find(goal => deadlineGap(goal, node) > 0)
       : undefined
-    const rawStart = node.start ? dayNumber(node.start) : null
-    const rawEnd = node.deadline ? dayNumber(node.deadline) : null
+    const rawStart = node.start ? dayPos(node.start) : null
+    const rawEnd = node.deadline ? dayPos(node.deadline) : null
     const hasDates = rawStart !== null || rawEnd !== null
     const low = rawStart !== null && rawEnd !== null ? Math.min(rawStart, rawEnd) : rawEnd ?? rawStart ?? 0
     const high = rawStart !== null && rawEnd !== null ? Math.max(rawStart, rawEnd) : rawEnd ?? rawStart ?? 0
     const isRange = rawStart !== null && rawEnd !== null && low < high
-    const visible = hasDates && high >= 0 && low <= spanDays
-    const warningStart = conflictGoal?.deadline ? dayNumber(conflictGoal.deadline) : null
+    const visible = hasDates && high >= 0 && low <= view.spanDays
+    const warningStart = conflictGoal?.deadline ? dayPos(conflictGoal.deadline) : null
     const hasChildren = !node.goal && node.children.length > 0
     const target: RoadmapTarget = { kind: 'node', id: node.id }
     const label = [
@@ -425,55 +353,66 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
   return (
     <div className="road-time-view">
       <div className="road-time-nav">
-        <DsSegmented<`${TimelineRange}`>
-          ariaLabel={t('roadmap.rangeLabel')}
-          value={`${spanDays}`}
-          options={[
-            { value: '42', label: t('roadmap.range.weeks') },
-            { value: '91', label: t('roadmap.range.quarter') },
-            { value: '182', label: t('roadmap.range.halfYear') },
-          ]}
-          onChange={value => setSpanDays(Number(value) as TimelineRange)}
-        />
+        <span className="road-time-window-label ds-num">{windowRangeLabel}</span>
         <div className="road-time-steppers">
-          <DsIconButton aria-label={t('roadmap.previous')} onClick={() => setOffset(offset - Math.round(spanDays * 0.5))}>
+          <DsIconButton aria-label={t('roadmap.previous')} onClick={() => setView(prev => ({ ...prev, offset: prev.offset - stepDays }))}>
             <DsIcon name="chevronLeft" />
           </DsIconButton>
-          <DsButton onClick={() => setOffset(0)}>{t('common.today')}</DsButton>
-          <DsIconButton aria-label={t('roadmap.next')} onClick={() => setOffset(offset + Math.round(spanDays * 0.5))}>
+          <DsButton onClick={() => setView(prev => ({ ...prev, offset: 0 }))}>{t('common.today')}</DsButton>
+          <DsIconButton aria-label={t('roadmap.next')} onClick={() => setView(prev => ({ ...prev, offset: prev.offset + stepDays }))}>
             <DsIcon name="chevronRight" />
           </DsIconButton>
         </div>
       </div>
 
-      <div className="road-time-scroll">
+      <div
+        ref={scrollRef}
+        className="road-time-scroll"
+        tabIndex={0}
+        onKeyDown={event => {
+          if ((event.target as Element | null)?.closest('input, textarea, select')) return
+          if (event.key === '+' || event.key === '=') {
+            event.preventDefault()
+            setView(prev => {
+              const nextSpan = clampTimelineSpan(prev.spanDays * 0.8)
+              return { spanDays: nextSpan, offset: zoomTimelineOffset(prev.offset, prev.spanDays, nextSpan, 0.25) }
+            })
+          } else if (event.key === '-') {
+            event.preventDefault()
+            setView(prev => {
+              const nextSpan = clampTimelineSpan(prev.spanDays * 1.25)
+              return { spanDays: nextSpan, offset: zoomTimelineOffset(prev.offset, prev.spanDays, nextSpan, 0.25) }
+            })
+          } else if (event.key === '0') {
+            event.preventDefault()
+            setView({ offset: 0, spanDays: TIMELINE_DEFAULT_SPAN_DAYS })
+          }
+        }}
+      >
         <div className="road-time-grid" ref={grid}>
           <div className="road-time-header">
-            <div className="road-time-labels">
-              {Array.from({ length: tickCount }, (_, i) => {
-                const day = i * tickStep
-                return (
-                  <span key={i} style={{ left: at(day) }}>
-                    {roadmapDate(start.add({ days: day }).toString(), locale, true)}
-                  </span>
-                )
-              })}
-              {todayDay >= 0 && todayDay <= spanDays && (
-                <span className="road-today-badge" style={{ left: at(todayDay) }}>{t('common.today')}</span>
+            <div ref={labelsRef} className="road-time-labels">
+              {ticks.map(tick => tick.showLabel && (
+                <span key={tick.key} style={{ left: `${tick.posPct}%` }}>
+                  {tick.label}
+                </span>
+              ))}
+              {todayPos >= 0 && todayPos <= view.spanDays && (
+                <span className="road-today-badge" style={{ left: at(todayPos) }}>{t('common.today')}</span>
               )}
             </div>
           </div>
 
           <div className="road-time-lines" aria-hidden="true">
-            {Array.from({ length: tickCount }, (_, i) => <span key={i} style={{ left: at(i * tickStep) }} />)}
-            {todayDay >= 0 && todayDay <= spanDays && <span className="road-today" style={{ left: at(todayDay) }} />}
+            {ticks.map(tick => <span key={tick.key} style={{ left: `${tick.posPct}%` }} />)}
+            {todayPos >= 0 && todayPos <= view.spanDays && <span className="road-today" style={{ left: at(todayPos) }} />}
           </div>
 
           {visibleFolders.map(group => {
             const folderNodeId = `folder:${group.id}`
             const isOpen = props.expanded.has(folderNodeId)
             const target: RoadmapTarget = { kind: 'folder', id: group.id }
-            const folderDeadline = group.folder?.deadline ? dayNumber(group.folder.deadline) : null
+            const folderDeadline = group.folder?.deadline ? dayPos(group.folder.deadline) : null
             return (
               <div key={group.id} className="road-time-group">
                 <div className="road-time-row road-time-folder-row" data-selected={props.selectedKey === folderNodeId}>
@@ -508,7 +447,7 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
                     aria-label={group.title}
                     onClick={() => props.showDetails(target)}
                   >
-                    {folderDeadline !== null && folderDeadline >= 0 && folderDeadline <= spanDays && (
+                    {folderDeadline !== null && folderDeadline >= 0 && folderDeadline <= view.spanDays && (
                       <span className="road-time-milestone" style={{ left: at(folderDeadline) }} title={roadmapDate(group.folder!.deadline!, locale)} />
                     )}
                   </button>
@@ -533,6 +472,35 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
               {paths.map((path, i) => <path key={i} d={path} markerEnd={`url(#${marker})`} />)}
             </svg>
           )}
+        </div>
+      </div>
+
+      <div className="road-time-scrubber">
+        <div className="road-time-rail" style={{ '--thumb-w': `${thumbPx}px` } as React.CSSProperties}>
+          <div className="road-time-rail-track" aria-hidden="true">
+            {bounds.markerRatios.map((ratio, index) => (
+              <span
+                key={index}
+                className="road-time-rail-dot"
+                style={{ '--pos': ratio } as React.CSSProperties}
+              />
+            ))}
+            <span
+              className="road-time-rail-today"
+              style={{ '--pos': bounds.todayRatio } as React.CSSProperties}
+            />
+          </div>
+          <input
+            type="range"
+            className="road-time-slider"
+            min={bounds.minOffset}
+            max={bounds.maxOffset}
+            step={1}
+            value={Math.round(view.offset)}
+            aria-label={t('roadmap.timelineScroll', undefined, locale)}
+            aria-valuetext={windowRangeLabel}
+            onChange={event => setView(prev => ({ ...prev, offset: Number(event.target.value) }))}
+          />
         </div>
       </div>
     </div>

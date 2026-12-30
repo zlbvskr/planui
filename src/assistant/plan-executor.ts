@@ -220,7 +220,6 @@ const NULLABLE_STRING_FIELDS = new Set([
   'reassignGoalsToSphereId',
   'energy',
   'stepSize',
-  'seasonTag',
 ])
 
 const DEPENDENCY_LIST_FIELDS = new Set([

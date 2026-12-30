@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Open multi-user registration with strict per-user tenant isolation.
+    // Every authenticated user can only read/write under their own /users/{uid} namespace.
+    // email_verified is intentionally not required because federated Google accounts on
+    // non-Google domains can report email_verified == false in Firebase Auth tokens.
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAllowedTable(tableName) {
+      return tableName in [
+        'spheres',
+        'balanceEntries',
+        'goals',
+        'folders',
+        'projects',
+        'stages',
+        'tasks',
+        'taskPlacements',
+        'shiftTemplates',
+        'shifts',
+        'events',
+        'wishFolders',
+        'wishes',
+        'routines',
+        'routineMarks',
+        'settings',
+        'assistantThreads',
+        'assistantMessages',
+        'assistantMemory'
+      ];
+    }
+
+    function isValidSyncDataMap(dataMap, tableName, recordId) {
+      return dataMap is map
+        && dataMap.keys().size() <= 32
+        && dataMap.keys().hasAll(['id', 'createdAt', 'updatedAt', 'schemaVersion'])
+        && isValidId(dataMap.id)
+        && dataMap.createdAt is string
+        && dataMap.createdAt.size() > 0
+        && dataMap.createdAt.size() <= 64
+        && dataMap.updatedAt is string
+        && dataMap.updatedAt.size() > 0
+        && dataMap.updatedAt.size() <= 64
+        && dataMap.schemaVersion == 1
+        && (
+          tableName == 'settings'
+            ? (
+                recordId == 'singleton'
+                && dataMap.keys().hasAll(['singleton', 'plannerTimeZone'])
+                && dataMap.singleton == 'app'
+                && !('theme' in dataMap.keys())
+              )
+            : (recordId != 'singleton' && dataMap.id == recordId)
+        );
+    }
+
+    function isValidSyncEnvelope(payload, tableName, recordId) {
+      return payload.keys().hasAll(['data', 'deleted', 'clientModifiedAt', 'deviceId', 'serverUpdatedAt'])
+        && payload.keys().hasOnly(['data', 'deleted', 'clientModifiedAt', 'deviceId', 'serverUpdatedAt'])
+        && payload.deleted is bool
+        && payload.clientModifiedAt is int
+        && payload.clientModifiedAt >= 0
+        && payload.clientModifiedAt <= (request.time.toMillis() + 300000)
+        && isValidId(payload.deviceId)
+        && payload.serverUpdatedAt == request.time
+        && (
+          payload.deleted == true
+            ? (payload.data == null && tableName != 'settings' && recordId != 'singleton')
+            : isValidSyncDataMap(payload.data, tableName, recordId)
+        );
+    }
+
+    match /users/{userId}/{tableName}/{recordId} {
+      allow get: if isOwner(userId) && isAllowedTable(tableName) && isValidId(recordId);
+      allow list: if isOwner(userId) && isAllowedTable(tableName);
+      allow create: if isOwner(userId)
+        && isAllowedTable(tableName)
+        && isValidId(recordId)
+        && isValidSyncEnvelope(incoming(), tableName, recordId);
+      allow update: if isOwner(userId)
+        && isAllowedTable(tableName)
+        && isValidId(recordId)
+        && isValidSyncEnvelope(incoming(), tableName, recordId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'data',
+          'deleted',
+          'clientModifiedAt',
+          'deviceId',
+          'serverUpdatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isAllowedTable(tableName) && isValidId(recordId);
+    }
+  }
+}

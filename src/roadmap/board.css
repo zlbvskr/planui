@@ -280,6 +280,98 @@
 }
 .road-board :is(.board-stage-head, .board-task)[data-selected="true"] { background: var(--ds-selection); }
 
+.board-course-title-row,
+.board-course-routine,
+.board-course-level-btn,
+.board-stage-code {
+  display: flex;
+  align-items: center;
+}
+
+.board-course-title-row {
+  gap: 6px;
+  min-width: 0;
+}
+
+.board-course-title-row > .ds-icon {
+  color: var(--folder-ink);
+  flex-shrink: 0;
+}
+
+.board-course-routine {
+  gap: 4px;
+  min-width: 0;
+}
+
+.board-course-levels {
+  display: grid;
+  gap: 4px;
+}
+
+.board-stage.board-course-level::before {
+  display: none;
+}
+
+.board-course-level-btn {
+  width: 100%;
+  min-height: 40px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--ds-r-sm);
+  font-size: 0.84375rem;
+  font-weight: 560;
+  line-height: 1.34;
+  color: var(--ds-text);
+}
+
+.board-course-level-btn[data-selected="true"] {
+  background: var(--ds-selection);
+}
+
+.board-stage-code {
+  flex-shrink: 0;
+  justify-content: center;
+  gap: 3px;
+  min-width: 28px;
+  height: 22px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--folder-ink);
+  background: color-mix(in srgb, var(--folder-color) 16%, var(--ds-bg));
+}
+
+.board-course-level[data-tone="done"] .board-stage-code {
+  color: var(--ds-complete);
+  background: color-mix(in srgb, var(--ds-complete) 16%, var(--ds-bg));
+}
+
+.board-course-level[data-tone="blocked"] .board-stage-code {
+  color: var(--ds-meta);
+  background: var(--ds-surface-3);
+}
+
+.board-course-level[data-tone="blocked"] .board-course-level-title {
+  color: var(--ds-meta);
+}
+
+.board-course-level-title {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.board-course-level-trailing {
+  flex-shrink: 0;
+  color: var(--ds-meta);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .road-board button:hover { background-color: var(--ds-hover); color: var(--ds-text); }
 }

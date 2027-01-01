@@ -6,6 +6,7 @@ import { measureProgress, projectProgressDetail } from '../domain/progress'
 import type { Dataset, Folder, LifeArea, Project, Stage, Task } from '../domain/types'
 import { formatMeasureSummary } from '../domain/measures'
 import { formatGoalValueLabel } from '../goals/goal-labels'
+import { buildLearningPortalModel, type ResolvedLearningLevel, type ResolvedLearningTrack } from '../learning/model'
 import { blockerTitle } from '../projects/projectHelpers'
 import { formatDateIntl, t, getIntlLocale, type Locale } from '../i18n'
 
@@ -16,7 +17,7 @@ export type RoadmapStatusTone = 'done' | 'frozen' | 'archived' | 'blocked' | 'qu
 export const NO_FOLDER = 'unfiled'
 
 export type RoadmapNode = Omit<MissionRef, 'kind'> & {
-  kind: 'goals' | 'projects' | 'stages' | 'tasks'
+  kind: 'goals' | 'projects' | 'stages' | 'tasks' | 'learningTracks' | 'learningLevels'
   state: MissionState
   children: RoadmapNode[]
   start: string | null
@@ -28,6 +29,8 @@ export type RoadmapNode = Omit<MissionRef, 'kind'> & {
   project?: Project
   stage?: Stage
   task?: Task
+  learningTrack?: ResolvedLearningTrack
+  learningLevel?: ResolvedLearningLevel
   scheduled?: string
   folderKey?: string
 }
@@ -41,6 +44,7 @@ export type RoadmapFolderGroup = {
   score: number | null
   tenDescription: string
   projects: RoadmapNode[]
+  learningTracks: RoadmapNode[]
   goals: RoadmapNode[]
   nextTask?: Task
   totalProjects: number
@@ -91,6 +95,23 @@ export function resolveRoadmapStatus(node: RoadmapNode): {
   if (node.goal) {
     if (node.state.state === 'done') return { tone: 'done', label: t('roadmap.done'), blockers: [] }
     return { tone: 'active', label: node.summary ?? t('roadmap.inProgress'), blockers: [] }
+  }
+  if (node.learningTrack) {
+    if (node.state.state === 'done') return { tone: 'done', label: t('roadmap.done'), blockers: [] }
+    return { tone: 'active', label: node.summary ?? t('roadmap.inProgress'), blockers: [] }
+  }
+  if (node.learningLevel) {
+    if (node.learningLevel.state === 'done') return { tone: 'done', label: t('roadmap.done'), blockers: [] }
+    if (node.learningLevel.state === 'locked') {
+      return {
+        tone: 'blocked',
+        label: node.learningLevel.blockedByLevel
+          ? t('learning.board.levelLockedHint', { code: node.learningLevel.blockedByLevel.code || node.learningLevel.blockedByLevel.title })
+          : t('mission.state.locked'),
+        blockers: [],
+      }
+    }
+    return { tone: 'active', label: t('learning.board.continueAction'), blockers: [] }
   }
   if (node.state.state === 'done') {
     return { tone: 'done', label: t('roadmap.done'), blockers: [] }
@@ -233,6 +254,7 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
       score: sphere ? latestBalance.get(sphere.id)?.score ?? null : null,
       tenDescription: sphere?.tenDescription ?? '',
       projects: [],
+      learningTracks: [],
       goals: [],
       totalProjects: 0,
       doneProjects: 0,
@@ -249,6 +271,7 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
     score: null,
     tenDescription: '',
     projects: [],
+    learningTracks: [],
     goals: [],
     totalProjects: 0,
     doneProjects: 0,
@@ -264,13 +287,73 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
     }
   }
 
+  const learningModel = buildLearningPortalModel(data, today, '', filter)
+  const visibleLearningTracks: RoadmapNode[] = []
+  const goalsByTrack = new Map<string, RoadmapNode[]>()
+
+  for (const lGroup of learningModel.allFolders) {
+    for (const resolvedTrack of lGroup.tracks) {
+      const targetGroup = resolvedTrack.track.folderId
+        ? groupById.get(resolvedTrack.track.folderId) ?? unfiledGroup
+        : unfiledGroup
+      const levelNodes: RoadmapNode[] = resolvedTrack.levels.map(resolvedLevel => {
+        const levelNode: RoadmapNode = {
+          kind: 'learningLevels',
+          id: resolvedLevel.level.id,
+          title: resolvedLevel.level.title,
+          learningLevel: resolvedLevel,
+          state: {
+            state: resolvedLevel.state === 'done' ? 'done' : resolvedLevel.state === 'locked' ? 'locked' : 'available',
+            blockedBy: [],
+            unlocks: [],
+          },
+          // Never expose individual learning topics outside the Learning Portal.
+          children: [],
+          start: null,
+          deadline: null,
+          progress: resolvedLevel.progress,
+          summary: null,
+          folderKey: targetGroup.id,
+        }
+        nodes.set(levelNode.id, levelNode)
+        return levelNode
+      })
+      const isTrackDone =
+        resolvedTrack.track.status === 'completed' ||
+        resolvedTrack.track.completedAt !== null ||
+        (resolvedTrack.totalLevels > 0 && resolvedTrack.doneLevels === resolvedTrack.totalLevels)
+      const trackNode: RoadmapNode = {
+        kind: 'learningTracks',
+        id: resolvedTrack.track.id,
+        title: resolvedTrack.track.title,
+        learningTrack: resolvedTrack,
+        state: { state: isTrackDone ? 'done' : 'available', blockedBy: [], unlocks: [] },
+        children: levelNodes,
+        start: null,
+        deadline: null,
+        progress: resolvedTrack.progress,
+        summary: resolvedTrack.totalLevels > 0
+          ? t('learning.board.levelsCount', { done: resolvedTrack.doneLevels, total: resolvedTrack.totalLevels })
+          : null,
+        folderKey: targetGroup.id,
+      }
+      nodes.set(trackNode.id, trackNode)
+      visibleLearningTracks.push(trackNode)
+      targetGroup.learningTracks.push(trackNode)
+    }
+  }
+
   for (const view of views) {
     const { goal } = view
     const done = Boolean(goal.completedAt || goal.archivedAt)
     if (!past(done)) continue
     const ids = new Set(view.linkedProjects.map(project => project.id))
-    // Strict status filtering: goal children never leak projects excluded by the active filter.
-    const children = visibleProjects.filter(node => ids.has(node.id))
+    const linkedTrackIds = new Set(view.linkedTracks.map(track => track.id))
+    // Strict status filtering: goal children never leak items excluded by the active filter.
+    const children = [
+      ...visibleProjects.filter(node => ids.has(node.id)),
+      ...visibleLearningTracks.filter(node => linkedTrackIds.has(node.id)),
+    ]
     const targetGroup =
       (goal.folderId ? groupById.get(goal.folderId) : undefined) ??
       groupBySphereId.get(goal.sphereId) ??
@@ -292,18 +375,24 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
       list.push(goalNode)
       goalsByProject.set(linkedId, list)
     }
+    for (const linkedTrackId of linkedTrackIds) {
+      linkedAll.add(linkedTrackId)
+      const list = goalsByTrack.get(linkedTrackId) ?? []
+      list.push(goalNode)
+      goalsByTrack.set(linkedTrackId, list)
+    }
   }
 
   const allFolders: RoadmapFolderGroup[] = []
   for (const row of sortedFolders) {
     const group = groupById.get(row.id)!
-    group.hasContent = group.projects.length > 0 || group.goals.length > 0
+    group.hasContent = group.projects.length > 0 || group.goals.length > 0 || group.learningTracks.length > 0
     group.nextTask = group.projects.find(p => p.nextTask)?.nextTask ?? group.goals.find(g => g.nextTask)?.nextTask
     const isArchivedSphere = Boolean(group.sphere?.archivedAt)
     if (isArchivedSphere && !group.hasContent) continue
     allFolders.push(group)
   }
-  unfiledGroup.hasContent = unfiledGroup.projects.length > 0 || unfiledGroup.goals.length > 0
+  unfiledGroup.hasContent = unfiledGroup.projects.length > 0 || unfiledGroup.goals.length > 0 || unfiledGroup.learningTracks.length > 0
   unfiledGroup.nextTask = unfiledGroup.projects.find(p => p.nextTask)?.nextTask ?? unfiledGroup.goals.find(g => g.nextTask)?.nextTask
   if (unfiledGroup.hasContent) {
     allFolders.push(unfiledGroup)
@@ -311,6 +400,7 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
 
   const folders = folder ? allFolders.filter(group => group.id === folder) : allFolders
   const scopedProjects = folder ? folders.flatMap(group => group.projects) : visibleProjects
+  const scopedLearningTracks = folder ? folders.flatMap(group => group.learningTracks) : visibleLearningTracks
   const scopedRoots = folder ? folders.flatMap(group => group.goals) : allGoals
   const standalone = scopedProjects.filter(node => !linkedAll.has(node.id))
 
@@ -319,10 +409,12 @@ export function buildRoadmap(data: Dataset, graph: RoadmapGraph, today: string, 
     allFolders,
     roots: scopedRoots,
     projects: scopedProjects,
+    learningTracks: scopedLearningTracks,
     standalone,
     tasks: [] as RoadmapNode[],
     nodes,
     goalsByProject,
+    goalsByTrack,
     averageScore,
     groups: [...scopedRoots, ...standalone],
   }
@@ -339,7 +431,7 @@ export function isProjectPaused(node: RoadmapNode) {
 /** Keep manual order within each group, with available work above paused projects and goal-only folders. */
 export function boardFolders(folders: RoadmapFolderGroup[]) {
   const rank = (folder: RoadmapFolderGroup) => {
-    if (folder.projects.some(project => !isProjectPaused(project))) return 0
+    if (folder.projects.some(project => !isProjectPaused(project)) || folder.learningTracks.length > 0) return 0
     if (folder.projects.length) return 1
     return 2
   }

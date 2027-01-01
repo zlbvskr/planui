@@ -495,3 +495,131 @@ test('The next action skips booked and blocked tasks, and project removal can be
   assert.equal((await roadmap()).roots.length, 0)
   assert.equal((await roadmap('completed')).roots[0]?.id, target.id)
 })
+
+test('Roadmap includes learning courses as stage-only cards, never exposes topics, and summarizes linked goals by level', async t => {
+  const { commands, repository, goal } = await setup(t)
+  const eduFolder = await commands.create('folders', { title: 'Education', color: '#8FA8C8' })
+  const linkedGoal = await commands.create('goals', { ...goal, title: 'Fluent English', folderId: eduFolder.id })
+  const created = await commands.saveLearningCoursePlan({
+    track: {
+      title: 'English B2',
+      folderId: eduFolder.id,
+      goalId: linkedGoal.id,
+      description: '',
+      status: 'active',
+      profile: {
+        goal: 'Fluency',
+        currentLevel: 'A2',
+        preferredFormats: [],
+        avoidNotes: '',
+        weeklyHours: null,
+        methodologySummary: '',
+      },
+    },
+    levels: [
+      {
+        code: 'A1–A2',
+        title: 'Foundation',
+        topics: [
+          { title: 'Secret Topic Alpha' },
+          { title: 'Secret Topic Beta' },
+        ],
+      },
+      {
+        code: 'B1',
+        title: 'Confidence',
+        topics: [
+          { title: 'Secret Topic Gamma' },
+        ],
+      },
+    ],
+  })
+
+  // Also create a folder with ONLY a learning course (no projects or goals) to confirm hasContent = true
+  const courseOnlyFolder = await commands.create('folders', { title: 'Driving', color: '#C4B48A' })
+  const soloCourse = await commands.saveLearningCoursePlan({
+    track: {
+      title: 'Road Rules',
+      folderId: courseOnlyFolder.id,
+      description: '',
+      status: 'active',
+      profile: { goal: '', currentLevel: '', preferredFormats: [], avoidNotes: '', weeklyHours: null, methodologySummary: '' },
+    },
+    levels: [{ code: '1', title: 'Signs', topics: [{ title: 'Secret Sign Topic' }] }],
+  })
+
+  const data = await repository.snapshot()
+  const graph = buildMissionGraph(data, today)
+  const model = buildRoadmap(data, graph, today, '', 'active')
+
+  // Solo course folder is treated as having content
+  const soloGroup = model.allFolders.find(group => group.id === courseOnlyFolder.id)!
+  assert.equal(soloGroup.hasContent, true)
+  assert.equal(soloGroup.learningTracks.length, 1)
+  assert.equal(soloGroup.learningTracks[0]?.id, soloCourse.track.id)
+
+  // Course node contains only learningLevels, zero topics anywhere in the roadmap model
+  const courseNode = model.nodes.get(created.track.id)!
+  assert.equal(courseNode.kind, 'learningTracks')
+  assert.equal(courseNode.children.length, 2)
+  for (const levelNode of courseNode.children) {
+    assert.equal(levelNode.kind, 'learningLevels')
+    assert.equal(levelNode.children.length, 0)
+    assert.equal(levelNode.summary, null)
+  }
+  for (const topic of [...created.topics, ...soloCourse.topics]) {
+    assert.equal(model.nodes.has(topic.id), false)
+  }
+
+  // Linked goal connects to the course and summarizes progress by levels, never topics
+  const goalNode = model.nodes.get(linkedGoal.id)!
+  assert.ok(goalNode.children.some(child => child.id === created.track.id))
+  assert.deepEqual(model.goalsByTrack.get(created.track.id)?.map(node => node.id), [linkedGoal.id])
+  assert.ok(goalNode.summary)
+  assert.match(goalNode.summary, /рівн|level/i)
+  assert.doesNotMatch(goalNode.summary, /тем|topic/i)
+
+  // Mindmap renders course + stages at LOD 0/1/2, NEVER topics even at LOD 2, links goal, stays L->R and overlap-free
+  for (const detailLevel of [0, 1, 2] as const) {
+    const layout = buildRoadmapMindmap(model, graph, {
+      detailLevel,
+      expanded: detailLevel === 2 ? new Set([created.track.id]) : new Set(),
+      collapsed: new Set(),
+      showEmptySectors: false,
+      rootTitle: 'Life Map',
+    })
+    const courseBox = layout.nodes.get(created.track.id)!
+    assert.ok(courseBox)
+    if (detailLevel === 0) {
+      assert.equal(courseBox.isExpanded, false)
+    } else {
+      assert.equal(courseBox.isExpanded, true)
+      assert.equal(courseBox.projectContents?.stages.length, 2)
+      assert.equal(courseBox.projectContents?.directTasks.length, 0)
+      assert.ok(courseBox.projectContents?.stages.every(stage => stage.showTasks === false && stage.tasks.length === 0))
+    }
+    assert.ok(layout.edges.some(edge => edge.kind === 'goal' && edge.from === created.track.id && edge.to === linkedGoal.id))
+
+    for (const edge of layout.edges) {
+      if (edge.kind === 'cross') continue
+      const from = layout.nodes.get(edge.from)!
+      const to = layout.nodes.get(edge.to)!
+      assert.ok(
+        from.x + from.width <= to.x,
+        `Expected L->R edge ${edge.kind} ${edge.from} (${from.x + from.width}) <= ${edge.to} (${to.x}) at LOD ${detailLevel}`,
+      )
+    }
+    for (let i = 0; i < layout.nodeList.length; i++) {
+      const a = layout.nodeList[i]!
+      for (let j = i + 1; j < layout.nodeList.length; j++) {
+        const b = layout.nodeList[j]!
+        const separated =
+          a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y
+        assert.ok(separated, `Overlap between ${a.id} and ${b.id} at LOD ${detailLevel}`)
+      }
+    }
+  }
+})

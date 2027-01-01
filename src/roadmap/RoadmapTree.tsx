@@ -3,6 +3,7 @@ import { Temporal } from '@js-temporal/polyfill'
 import { scoreColor, scoreInkColor } from '../domain/balance'
 import { DsButton, DsIcon, DsIconButton, DsPrimaryButton } from '../ds/components'
 import { formatDateIntl, formatPlural, t, useLocale } from '../i18n'
+import { formatLevelHeading } from '../learning/model'
 import {
   clampTimelineSpan, computeTimelineScrollBounds, computeTimelineTicks, deadlineGap,
   resolveRoadmapStatus, roadmapDate, TIMELINE_DEFAULT_SPAN_DAYS, zoomTimelineOffset,
@@ -21,6 +22,7 @@ export type TreeProps = {
   showDetails: (target: RoadmapTarget) => void
   schedule: (taskId: string) => void
   onAddProject: (group: RoadmapFolderGroup) => void
+  openLearningLevel?: (trackId: string, levelId?: string) => void
 }
 
 export function NextTask({ node, schedule, open }: {
@@ -258,13 +260,21 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
     const visible = hasDates && high >= 0 && low <= view.spanDays
     const warningStart = conflictGoal?.deadline ? dayPos(conflictGoal.deadline) : null
     const hasChildren = !node.goal && node.children.length > 0
+    const displayTitle = node.learningLevel ? formatLevelHeading(node.learningLevel.level) : node.title
     const target: RoadmapTarget = { kind: 'node', id: node.id }
     const label = [
-      node.title,
+      displayTitle,
       node.summary,
       node.deadline ? t('roadmap.due', { date: roadmapDate(node.deadline, locale) }) : t('goals.noDate'),
     ].filter(Boolean).join(' · ')
     const trackColor = node.goal ? 'var(--road-goal)' : color
+    const openRow = () => {
+      if (node.learningLevel && props.openLearningLevel) {
+        props.openLearningLevel(node.learningLevel.level.trackId, node.learningLevel.level.id)
+      } else {
+        props.showDetails(target)
+      }
+    }
 
     return (
       <div key={node.id}>
@@ -283,15 +293,15 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
             onClick={() => {
               props.select(target)
               if (hasChildren) props.expand(node.id)
-              else props.showDetails(target)
+              else openRow()
             }}
           >
             <DsIcon
-              name={hasChildren ? (open ? 'chevronDown' : 'chevronRight') : node.goal ? 'goals' : node.project ? 'projects' : 'clock'}
+              name={hasChildren ? (open ? 'chevronDown' : 'chevronRight') : node.goal ? 'goals' : node.project ? 'projects' : (node.learningTrack || node.learningLevel) ? 'learning' : 'clock'}
               size={15}
             />
             <span>
-              <strong>{node.title}</strong>
+              <strong>{displayTitle}</strong>
               <small>
                 {status.tone === 'frozen' && <DsIcon name="snowflake" size={13} />}
                 {status.tone === 'blocked' && <DsIcon name="lock" size={13} />}
@@ -340,7 +350,7 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
                 type="button"
                 className="road-time-empty-hit"
                 aria-label={label}
-                onClick={() => props.showDetails(target)}
+                onClick={openRow}
               />
             )}
           </div>
@@ -429,7 +439,12 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
                     <DsIcon name={isOpen ? 'chevronDown' : 'chevronRight'} size={15} />
                     <span>
                       <strong>{group.title}</strong>
-                      <small>{formatPlural(group.projects.length, 'projects', locale)}</small>
+                      <small>
+                        {formatPlural(group.projects.length, 'projects', locale)}
+                        {group.learningTracks.length > 0
+                          ? ` · ${t('learning.roadmap.courses', undefined, locale)}: ${group.learningTracks.length}`
+                          : ''}
+                      </small>
                     </span>
                     {group.score !== null && (
                       <span
@@ -456,6 +471,7 @@ export function RoadmapTimeline(props: TreeProps & { graph: RoadmapGraph }) {
                   <>
                     {group.goals.map(goal => renderNodeRow(goal, 1, group.color))}
                     {group.projects.map(project => renderNodeRow(project, 1, group.color))}
+                    {group.learningTracks.map(track => renderNodeRow(track, 1, group.color))}
                   </>
                 )}
               </div>

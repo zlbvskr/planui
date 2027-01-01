@@ -288,18 +288,19 @@ export function buildProfile(dataset: Dataset, today: string): string {
     }
   }
 
-  // 8. Learning portal summary
+  // 8. Learning portal summary (courses and stages/levels only)
   const activeLearningTracks = dataset.learningTracks.filter(t => t.status === 'active')
   if (activeLearningTracks.length > 0) {
-    const dueReviews = dataset.learningTopics.filter(t => t.completedAt && t.nextReviewAt && t.nextReviewAt <= today).length
-    lines.push(`Learning portal (due reviews=${dueReviews}):`)
+    lines.push('Learning portal:')
     for (const track of activeLearningTracks.slice(0, 10)) {
       const levels = dataset.learningLevels.filter(l => l.trackId === track.id).sort((a, b) => a.order - b.order)
+      const doneLevels = levels.filter(l => Boolean(l.completedAt)).length
       const currentLevel = levels.find(l => !l.completedAt) ?? levels[levels.length - 1]
-      const nextTopic = currentLevel
-        ? dataset.learningTopics.filter(t => t.levelId === currentLevel.id && !t.completedAt).sort((a, b) => a.order - b.order)[0]
-        : undefined
-      const meta = [currentLevel?.code ?? currentLevel?.title, nextTopic ? compactText(nextTopic.title, 48) : null].filter(Boolean).join(': ')
+      const levelProgress = levels.length > 0 ? `${doneLevels}/${levels.length} levels` : ''
+      const currentLabel = currentLevel
+        ? (currentLevel.code ? `${currentLevel.code} · ${compactText(currentLevel.title, 40)}` : compactText(currentLevel.title, 48))
+        : ''
+      const meta = [levelProgress, currentLabel].filter(Boolean).join(', ')
       lines.push(`- ${compactText(track.title, 56)}${meta ? ` (${meta})` : ''}`)
     }
   }
@@ -372,6 +373,15 @@ export interface FirstTurnSnapshot {
   routines: Array<{ id: string; title: string; kind: string }>
   wishes: Array<{ id: string; title: string; urgency: string }>
   shiftTemplates: Array<{ id: string; kind?: 'shift' | 'dayMark'; label: string; startTime: string; endTime: string }>
+  learningTracks: Array<{
+    id: string
+    title: string
+    folderId: string | null
+    goalId: string | null
+    routineId: string | null
+    status: string
+    levels: Array<{ id: string; code: string | null; title: string; completed: boolean }>
+  }>
 }
 
 export async function buildFirstTurnSnapshot(
@@ -398,8 +408,8 @@ export async function buildFirstTurnSnapshot(
     balanceEntriesCount,
     routineMarksCount,
     taskPlacementsCount,
-    learningTracksCount,
-    learningLevelsCount,
+    learningTracks,
+    learningLevels,
     learningTopicsCount,
   ] = await Promise.all([
     readTimeline(db, rangeStart, rangeEnd, timeZone),
@@ -418,12 +428,39 @@ export async function buildFirstTurnSnapshot(
     db.entity('balanceEntries').count(),
     db.entity('routineMarks').count(),
     db.entity('taskPlacements').count(),
-    db.entity('learningTracks').count(),
-    db.entity('learningLevels').count(),
+    db.entity('learningTracks').toArray(),
+    db.entity('learningLevels').toArray(),
     db.entity('learningTopics').count(),
   ])
 
   const sortedEvents = [...events].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+  const levelsByTrack = new Map<string, typeof learningLevels>()
+  for (const level of learningLevels) {
+    const group = levelsByTrack.get(level.trackId)
+    if (group) group.push(level)
+    else levelsByTrack.set(level.trackId, [level])
+  }
+  const snapshotLearningTracks = [...learningTracks]
+    .filter(track => track.status !== 'archived')
+    .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .slice(0, 20)
+    .map(track => ({
+      id: track.id,
+      title: compactText(track.title, 70),
+      folderId: track.folderId,
+      goalId: track.goalId ?? null,
+      routineId: track.routineId ?? null,
+      status: track.status,
+      levels: [...(levelsByTrack.get(track.id) ?? [])]
+        .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .slice(0, 15)
+        .map(level => ({
+          id: level.id,
+          code: level.code,
+          title: compactText(level.title, 60),
+          completed: Boolean(level.completedAt),
+        })),
+    }))
 
   return {
     today,
@@ -444,8 +481,8 @@ export async function buildFirstTurnSnapshot(
       routineMarks: routineMarksCount,
       shifts: shiftsCount,
       shiftTemplates: shiftTemplates.length,
-      learningTracks: learningTracksCount,
-      learningLevels: learningLevelsCount,
+      learningTracks: learningTracks.length,
+      learningLevels: learningLevels.length,
       learningTopics: learningTopicsCount,
     },
     timeline7d: timeline.timed.slice(0, 40).map(item => ({
@@ -522,5 +559,6 @@ export async function buildFirstTurnSnapshot(
       startTime: tpl.startTime,
       endTime: tpl.endTime,
     })),
+    learningTracks: snapshotLearningTracks,
   }
 }

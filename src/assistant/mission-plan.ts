@@ -13,6 +13,9 @@ export const missionCreates: Partial<Record<string, TableName>> = {
   createSphere: 'spheres',
   createRoutine: 'routines',
   createShiftTemplate: 'shiftTemplates',
+  createLearningTrack: 'learningTracks',
+  createLearningLevel: 'learningLevels',
+  createLearningTopic: 'learningTopics',
 }
 export const missionEdits: Partial<Record<string, TableName>> = {
   editTask: 'tasks',
@@ -26,6 +29,9 @@ export const missionEdits: Partial<Record<string, TableName>> = {
   editSphere: 'spheres',
   editRoutine: 'routines',
   editShiftTemplate: 'shiftTemplates',
+  editLearningTrack: 'learningTracks',
+  editLearningLevel: 'learningLevels',
+  editLearningTopic: 'learningTopics',
 }
 
 const directIdTables: Partial<Record<string, TableName>> = {
@@ -53,6 +59,13 @@ const directIdTables: Partial<Record<string, TableName>> = {
   deleteShift: 'shifts',
   deleteBalanceEntry: 'balanceEntries',
   deletePlacement: 'taskPlacements',
+  deleteLearningTrack: 'learningTracks',
+  completeLearningLevel: 'learningLevels',
+  deleteLearningLevel: 'learningLevels',
+  completeLearningTopic: 'learningTopics',
+  reopenLearningTopic: 'learningTopics',
+  markLearningTopicReviewed: 'learningTopics',
+  deleteLearningTopic: 'learningTopics',
 }
 
 const references = {
@@ -60,6 +73,7 @@ const references = {
   projectId: 'projects',
   stageId: 'stages',
   folderId: 'folders',
+  goalId: 'goals',
   wishFolderId: 'wishFolders',
   parentFolderId: 'wishFolders',
   budgetGoalId: 'goals',
@@ -71,6 +85,9 @@ const references = {
   blockedByProjectId: 'projects',
   blockedByStageId: 'stages',
   unlocksProjectId: 'projects',
+  trackId: 'learningTracks',
+  levelId: 'learningLevels',
+  topicId: 'learningTopics',
 } as const
 const lists = { dependsOnProjectIds: 'projects', dependsOnStageIds: 'stages', dependsOnTaskIds: 'tasks', linkedProjectIds: 'projects' } as const
 type PlanReference = { id: string; table: TableName; title: string }
@@ -159,8 +176,15 @@ export function describeMissionFields(fields: Record<string, unknown>, lookup: (
       ? fields.stageId.trim()
       : typeof fields.projectId === 'string' && fields.projectId.trim()
         ? fields.projectId.trim()
-        : null
+        : typeof fields.levelId === 'string' && fields.levelId.trim()
+          ? fields.levelId.trim()
+          : typeof fields.trackId === 'string' && fields.trackId.trim()
+            ? fields.trackId.trim()
+            : null
   if (parent) details.push(t('assistant.plan.missionParent', { title: lookup(parent) }, locale))
+  if (typeof fields.code === 'string' && fields.code.trim()) details.push(fields.code.trim())
+  if (typeof fields.goalId === 'string' && fields.goalId.trim()) details.push(`${t('learning.linkedGoal', undefined, locale)} · ${lookup(fields.goalId.trim())}`)
+  if (typeof fields.routineId === 'string' && fields.routineId.trim()) details.push(`${t('learning.linkedRoutine', undefined, locale)} · ${lookup(fields.routineId.trim())}`)
   if (typeof fields.unlocksProjectId === 'string' && fields.unlocksProjectId.trim()) details.push(t('wishes.link.unlocks', undefined, locale) + ' · ' + lookup(fields.unlocksProjectId.trim()))
   if (typeof fields.unlockAt === 'string' && fields.unlockAt.trim()) details.push(`${t('mission.unlockAt', undefined, locale)} · ${fields.unlockAt.trim()}`)
   if (fields.unlockAt === null) details.push(t('assistant.plan.noDate', undefined, locale))

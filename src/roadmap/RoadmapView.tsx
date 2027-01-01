@@ -11,6 +11,7 @@ import {
 } from '../ds/components'
 import { GoalEditor } from '../goals/GoalEditor'
 import { formatPlural, t, useLocale } from '../i18n'
+import { formatLevelHeading } from '../learning/model'
 import { ProjectCreateSheet } from '../projects/ProjectCreateSheet'
 import { ProjectEditSheet } from '../projects/ProjectEditSheet'
 import { blockerTitle } from '../projects/projectHelpers'
@@ -102,6 +103,11 @@ function VisionEditor({
   )
 }
 
+type EditableRoadmapNode = RoadmapNode & { kind: 'goals' | 'projects' | 'stages' | 'tasks' }
+function isEditableRoadmapNode(node: RoadmapNode): node is EditableRoadmapNode {
+  return node.kind === 'goals' || node.kind === 'projects' || node.kind === 'stages' || node.kind === 'tasks'
+}
+
 export function RoadmapView({
   data, graph, today, isActive, hidden, inspectorBusy, openGoalId, onGoalOpened, folderRequest, onFolderOpened,
   onOpenTask, onCloseTask, onOpenProject, onSchedule, onCompleteStage, onOpenLearningTrack, onManage,
@@ -120,7 +126,7 @@ export function RoadmapView({
   const [details, setDetails] = useState(false)
   const [menu, setMenu] = useState<'add' | 'filter' | 'link' | null>(null)
   const dismissMenu = useRef<() => void>(null)
-  const [editing, setEditing] = useState<RoadmapNode | { kind: 'folders'; id: string; title: string } | { newGoalFor?: string } | null>(null)
+  const [editing, setEditing] = useState<EditableRoadmapNode | { kind: 'folders'; id: string; title: string } | { newGoalFor?: string } | null>(null)
   const [creating, setCreating] = useState<{ location: ProjectLocation; goalId?: string }>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -158,7 +164,11 @@ export function RoadmapView({
     ? model.allFolders.find(group => group.id === activeTarget.id)
     : undefined
 
-  const linkedGoals = currentNode?.project ? model.goalsByProject.get(currentNode.id) ?? [] : []
+  const linkedGoals = currentNode?.project
+    ? model.goalsByProject.get(currentNode.id) ?? []
+    : currentNode?.learningTrack
+      ? model.goalsByTrack.get(currentNode.id) ?? []
+      : []
   const worstGoal = currentNode?.project
     ? linkedGoals.find(goal => deadlineGap(goal, currentNode) > 0) ?? linkedGoals[0]
     : undefined
@@ -174,7 +184,7 @@ export function RoadmapView({
   useEffect(() => {
     if (!isActive || !openGoalId) return
     const goal = model.nodes.get(openGoalId) ?? buildRoadmap(data, graph, today, '', 'all').nodes.get(openGoalId)
-    if (goal?.goal) {
+    if (goal?.goal && isEditableRoadmapNode(goal)) {
       setFolder('')
       setFilter(goal.state.state === 'done' ? 'all' : 'active')
       setSelected({ kind: 'node', id: goal.id })
@@ -292,6 +302,11 @@ export function RoadmapView({
     return (active ?? levels[0])?.id
   }, [data.learningLevels, data.learningTopics])
 
+  const openLearningLevel = useCallback((trackId: string, levelId?: string) => {
+    setDetails(false)
+    onOpenLearningTrack?.(trackId, levelId ?? resolveTrackActiveLevelId(trackId))
+  }, [onOpenLearningTrack, resolveTrackActiveLevelId])
+
   const inspectorTitle = activeTarget?.kind === 'root'
     ? t('roadmap.lifeMap')
     : activeTarget?.kind === 'vision' && currentGroup
@@ -322,6 +337,12 @@ export function RoadmapView({
               <span className="ds-t-tertiary">{t('roadmap.projects')}</span>
               <strong className="ds-t-card ds-num">{model.projects.length}</strong>
             </div>
+            {model.learningTracks.length > 0 && (
+              <div className="road-metric-cell">
+                <span className="ds-t-tertiary">{t('learning.roadmap.courses', undefined, locale)}</span>
+                <strong className="ds-t-card ds-num">{model.learningTracks.length}</strong>
+              </div>
+            )}
             <div className="road-metric-cell">
               <span className="ds-t-tertiary">{t('nav.goals')}</span>
               <strong className="ds-t-card ds-num">{model.roots.length}</strong>
@@ -429,6 +450,7 @@ export function RoadmapView({
       {activeTarget.kind === 'node' && currentNode && (
         <>
           {currentNode.stage && <p className="ds-t-meta">{model.nodes.get(currentNode.stage.projectId)?.title}</p>}
+          {currentNode.learningLevel && <p className="ds-t-meta">{model.nodes.get(currentNode.learningLevel.level.trackId)?.title}</p>}
           {currentNode.goal && <p className="ds-t-meta">{currentNode.goal.sphere?.name}</p>}
           {currentStatus && currentStatus.tone !== 'active' && (
             <p className="road-status-badge" data-tone={currentStatus.tone}>
@@ -447,7 +469,7 @@ export function RoadmapView({
               <p className="road-warning"><DsIcon name="alertCircle" size={18} />{t('roadmap.conflict', { days: formatPlural(gap, 'days') })}</p>
               <p>{t('roadmap.goal')} <strong>{roadmapDate(worstGoal.deadline, locale)}</strong></p>
               <p>{t('projects.project')} <strong>{roadmapDate(currentNode.deadline, locale)}</strong></p>
-              <DsPrimaryButton onClick={() => { setDetails(false); setEditing(currentNode) }}>{t('roadmap.deadline')}</DsPrimaryButton>
+              <DsPrimaryButton onClick={() => { if (isEditableRoadmapNode(currentNode)) { setDetails(false); setEditing(currentNode) } }}>{t('roadmap.deadline')}</DsPrimaryButton>
             </div>
           ) : currentNode.deadline && (
             <p className="ds-t-meta">{t('roadmap.due', { date: roadmapDate(currentNode.deadline, locale) })}</p>
@@ -499,10 +521,10 @@ export function RoadmapView({
             </div>
           )}
 
-          {currentNode.goal && currentNode.children.length > 0 && (
+          {currentNode.goal && currentNode.children.some(child => Boolean(child.project)) && (
             <div className="road-dependency">
               <h3 className="ds-t-card">{t('roadmap.linkedProjects')}</h3>
-              {currentNode.children.map(proj => (
+              {currentNode.children.filter(child => Boolean(child.project)).map(proj => (
                 <button key={proj.id} type="button" onClick={() => jumpToNode(proj.id)}>{proj.title}</button>
               ))}
             </div>
@@ -511,19 +533,68 @@ export function RoadmapView({
           {currentNode.goal && currentNode.goal.linkedTracks.length > 0 && onOpenLearningTrack && (
             <div className="road-dependency">
               <h3 className="ds-t-card">{t('learning.roadmap.linkedCourses', undefined, locale)}</h3>
-              {currentNode.goal.linkedTracks.map(track => (
-                <button
-                  key={track.id}
-                  type="button"
-                  onClick={() => {
-                    setDetails(false)
-                    onOpenLearningTrack(track.id, resolveTrackActiveLevelId(track.id))
-                  }}
-                >
-                  {track.title}
-                </button>
-              ))}
+              {currentNode.goal.linkedTracks.map(track => {
+                const trackNode = model.nodes.get(track.id)
+                const levelRows = trackNode?.learningTrack
+                  ? trackNode.children
+                  : []
+                const fallbackLevels = levelRows.length === 0
+                  ? data.learningLevels
+                      .filter(lv => lv.trackId === track.id)
+                      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+                  : []
+                return (
+                  <div key={track.id} className="ds-stack-1">
+                    <button
+                      type="button"
+                      onClick={() => openLearningLevel(track.id)}
+                    >
+                      {track.title}
+                    </button>
+                    {levelRows.map(lvNode => lvNode.learningLevel && (
+                      <button
+                        key={lvNode.id}
+                        type="button"
+                        onClick={() => openLearningLevel(track.id, lvNode.id)}
+                      >
+                        {formatLevelHeading(lvNode.learningLevel.level)}
+                      </button>
+                    ))}
+                    {fallbackLevels.map(lv => (
+                      <button
+                        key={lv.id}
+                        type="button"
+                        onClick={() => openLearningLevel(track.id, lv.id)}
+                      >
+                        {formatLevelHeading(lv)}
+                      </button>
+                    ))}
+                  </div>
+                )
+              })}
             </div>
+          )}
+
+          {currentNode.learningTrack && (
+            <>
+              {currentNode.learningTrack.routine && (
+                <p className="ds-t-meta">{`${t('learning.linkedRoutine', undefined, locale)}: ${currentNode.learningTrack.routine.title}`}</p>
+              )}
+              {currentNode.children.length > 0 && (
+                <div className="road-dependency">
+                  <h3 className="ds-t-card">{t('learning.roadmap.levelsHeading', undefined, locale)}</h3>
+                  {currentNode.children.map(levelNode => levelNode.learningLevel && (
+                    <button
+                      key={levelNode.id}
+                      type="button"
+                      onClick={() => openLearningLevel(currentNode.id, levelNode.id)}
+                    >
+                      {formatLevelHeading(levelNode.learningLevel.level)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
 
           {otherTasks.length > 0 && (
@@ -560,10 +631,22 @@ export function RoadmapView({
                 </DsButton>
               </>
             )}
+            {currentNode.learningTrack && onOpenLearningTrack && (
+              <DsPrimaryButton onClick={() => openLearningLevel(currentNode.id)}>
+                {t('learning.roadmap.openPortal', undefined, locale)}
+              </DsPrimaryButton>
+            )}
+            {currentNode.learningLevel && onOpenLearningTrack && (
+              <DsPrimaryButton onClick={() => openLearningLevel(currentNode.learningLevel!.level.trackId, currentNode.id)}>
+                {t('learning.roadmap.openPortal', undefined, locale)}
+              </DsPrimaryButton>
+            )}
             {currentNode.task && <DsButton onClick={() => openTask(currentNode.id)}>{t('projects.mission.details')}</DsButton>}
-            <DsButton onClick={() => { setDetails(false); setEditing(currentNode) }}>
-              {t(currentNode.goal ? 'roadmap.editGoal' : 'roadmap.edit')}
-            </DsButton>
+            {isEditableRoadmapNode(currentNode) && (
+              <DsButton onClick={() => { setDetails(false); setEditing(currentNode) }}>
+                {t(currentNode.goal ? 'roadmap.editGoal' : 'roadmap.edit')}
+              </DsButton>
+            )}
           </div>
         </>
       )}
@@ -581,6 +664,7 @@ export function RoadmapView({
     showDetails,
     schedule,
     onAddProject: addProjectInGroup,
+    openLearningLevel: onOpenLearningTrack ? openLearningLevel : undefined,
   }
 
   const hasVisibleContent = model.allFolders.length > 0 && (
@@ -639,7 +723,9 @@ export function RoadmapView({
             >
               <span className="data-dot" style={{ background: group.color }} />
               <span>{group.title}</span>
-              {group.projects.length > 0 && <span className="ds-num">{group.projects.length}</span>}
+              {(group.projects.length + group.learningTracks.length) > 0 && (
+                <span className="ds-num">{group.projects.length + group.learningTracks.length}</span>
+              )}
             </DsChip>
           ))}
         </DsChipScroll>
@@ -673,6 +759,7 @@ export function RoadmapView({
           onSelect={select}
           onOpenDetails={showDetails}
           onSchedule={schedule}
+          onOpenLearningTrack={onOpenLearningTrack ? openLearningLevel : undefined}
         />
       ) : (
         <RoadmapTimeline {...treeProps} graph={graph} />

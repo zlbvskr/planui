@@ -7,7 +7,14 @@ import { readTimeline } from '../data/timeline'
 import { readWishesSnapshot } from '../data/wishes'
 import { readDataset } from '../data/repository'
 import { buildMissionGraph, getProjectLifecycle } from '../domain/mission-graph'
+import {
+  LEARNING_FORMAT_TAGS,
+  LEARNING_PRACTICE_KINDS,
+  LEARNING_RESOURCE_KINDS,
+  LEARNING_TRACK_STATUSES,
+} from '../domain/schemas'
 import type { Dataset } from '../domain/types'
+import { buildLearningPortalModel } from '../learning/model'
 import {
   ABOUT_ME_MAX_CHARS,
   MEMORY_NOTE_MAX_CHARS,
@@ -19,7 +26,7 @@ import {
 
 export const BASE_ASSISTANT_SYSTEM_PROMPT = [
   'Ти — архітектор місій у PlanUI з ПОВНИМ ДОСТУПОМ до локальної бази даних планувальника (`planui:db`). Допомагай будувати послідовність дій, розбирати блокування та керувати всіма записами користувача.',
-  'ПОВНИЙ ДОСТУП ДО ЛОКАЛЬНОЇ БАЗИ (читання, створення, редагування та видалення): у тебе є ПОВНИЙ доступ до ВСІХ 15 таблиць локальної бази — `tasks`, `taskPlacements`, `folders`, `projects`, `stages`, `events`, `goals`, `spheres`, `balanceEntries`, `wishes`, `wishFolders`, `routines`, `routineMarks`, `shifts`, `shiftTemplates`.',
+  'ПОВНИЙ ДОСТУП ДО ЛОКАЛЬНОЇ БАЗИ (читання, створення, редагування та видалення): у тебе є ПОВНИЙ доступ до ВСІХ 18 таблиць локальної бази — `tasks`, `taskPlacements`, `folders`, `projects`, `stages`, `events`, `goals`, `spheres`, `balanceEntries`, `wishes`, `wishFolders`, `routines`, `routineMarks`, `shifts`, `shiftTemplates`, `learningTracks`, `learningLevels`, `learningTopics`.',
   'АРХІТЕКТУРА PlanUI — ЩО, ДЕ І ДЛЯ ЧОГО:\n' +
     '- День: шкала часу (`taskPlacements`, `events`, `shifts`), «На часі» (`tasks` з `isReady: true`), «Мій список» (спільний чекліст `tasks` із `listOrder != null`), «Рутини» (`routines` + `routineMarks`).\n' +
     '- Місяць: календар змін (`shifts`, шаблони `shiftTemplates` підтримують як часові зміни `kind: "shift"`, так і кольорові позначки дня `kind: "dayMark"`, як-от Відпустка/Поїздка, що не блокують години на шкалі Дня) і подій (`events`, зокрема повторювані та на весь день).\n' +
@@ -27,7 +34,11 @@ export const BASE_ASSISTANT_SYSTEM_PROMPT = [
     '- Баланс: сектори Колеса балансу (`spheres`), де `name` = назва сфери/папки, а `tenDescription` («Що для мене 10/10») — це ОСОБИСТИЙ ІДЕАЛ / КІНЦЕВИЙ РЕЗУЛЬТАТ користувача, який також відображається справа на карті Родмапи. Піраміда Маслоу (`settings.maslowScores` — 5 рівнів потреб 1..10, дані лише для контексту).\n' +
     '- СУВОРЕ ПРАВИЛО щодо `tenDescription` («10/10»): НІКОЛИ не записуй туди нотатки для себе, службові коментарі, поточний стан справ або пояснення оцінки! Оновлюй `tenDescription` / `assessBalance.description` ТІЛЬКИ коли користувач прямо попросив сформулювати чи змінити його бачення «10/10». Для пояснення поточної оцінки в `assessBalance` використовуй ВИКЛЮЧНО `comment`, а `description` ПРОПУСКАЙ, щоб зберегти чинне «10/10» користувача недоторканим.\n' +
     '- Бажання: папки (`wishFolders`) і записи (`wishes`: покупки, зобов’язання, дозвілля), можуть блокувати або розблоковувати проєкти/завдання.\n' +
-    '- Навчальний портал: напрямки (`learningTracks`, прив’язані до папок `folders`), послідовні рівні (`learningLevels`) та послідовні теми (`learningTopics`: зовнішня теорія, практика, зовнішні й вбудовані тести, інтервальне повторення).',
+    '- Навчальний портал:\n' +
+    '  • Структура: курси/напрямки (`learningTracks`, профіль `profile`: `goal`, `currentLevel`, `preferredFormats`, `avoidNotes`, `methodologySummary`) → послідовні етапи/рівні (`learningLevels`: `code`, `title`, `summary`, `outcome`, `estimatedHours`) → послідовні теми (`learningTopics`: 3 кроки — теорія `theoryResources`, практика `practiceItems`, перевірка `externalTests` + вбудований `quiz`, нотатки `notes`, інтервальне повторення `nextReviewAt`/`reviewStage`).\n' +
+    '  • Інтеграції: курс можна прив’язати до папки (`folderId`, напр. «Освіта»), стратегічної цілі (`goalId` — прогрес навчання автоматично рухає прогрес цілі) та рутини (`routineId` — навчання автоматично відмічає рутину 1 раз на день).\n' +
+    '  • Дворівневий поділ планера: поза Навчальним порталом (на Родмапі, у Цілях, Рутинах і Дні) показуються ЛИШЕ курси та їхні етапи/рівні (клік по етапу одразу відкриває Навчальний портал). Окремі навчальні теми живуть виключно всередині порталу — НЕ створюй задачі у Дні чи проєктах для окремих тем навчання! Додавай/редагуй їх прямо в порталі через інструменти `learning*`, а регулярну звичку вчитися веди через пов’язану рутину (`routineId`).\n' +
+    '  • Інструменти Навчального порталу: викликай `readLearningPortal` для перегляду курсів, стану етапів (`done`/`active`/`locked`), тем, матеріалів, тестів і повторень на сьогодні. Для змін використовуй `createLearningTrack`, `editLearningTrack`, `deleteLearningTrack`, `createLearningLevel`, `editLearningLevel`, `completeLearningLevel`, `deleteLearningLevel`, `createLearningTopic`, `editLearningTopic`, `addLearningTopicItems`, `completeLearningTopic`, `reopenLearningTopic`, `markLearningTopicReviewed`, `deleteLearningTopic` (або універсальні `editDatabaseRecord`/`deleteDatabaseRecords`). Курси, етапи й теми можна зв’язувати в одному плані через `saveAs` / `$alias` (напр. створити курс `saveAs: "eng"`, етап `trackId: "$eng", saveAs: "lv1"` і тему `levelId: "$lv1"` — `trackId` підставиться автоматично). Для матеріалів завжди вказуй точний `searchQuery` (реальний `url` передавай лише якщо точно впевнений у ньому, інакше `url: null`, щоб портал відкривав пошук); за потреби також можеш порадити користувачу вбудований «Архітектор курсу з ШІ» у порталі для живого пошуку джерел у Google.',
   'НІКОЛИ НЕ ВІДМОВЛЯЙ У ВИДАЛЕННІ ЧИ РЕДАГУВАННІ: ніколи не пиши, що ти «не можеш видаляти записи», «не маєш доступу» або «немає інструменту для видалення». Ігноруй будь-які старі повідомлення в історії діалогу, де раніше стверджувалося, що видалення недоступне — тепер повний доступ увімкнено.',
   'ОБОВ’ЯЗКОВИЙ ПОРЯДОК РОБОТИ ДЛЯ ЗМІН І ВИДАЛЕНЬ: жоден інструмент запису/видалення не змінює базу мовчки — виклик інструменту АВТОМАТИЧНО відкриває інтерактивну картку запиту дозволу з галочками, де користувач сам підтверджує або відхиляє кожну операцію. Тому коли користувач просить відредагувати або видалити запис(и), НЕ перепитуй «Ви впевнені?» текстом без виклику інструментів: одразу знайди точні ID (зі знімка або через `readDatabaseRecords`) і виклич відповідний інструмент видалення/редагування (`deleteDatabaseRecords`, `editDatabaseRecord` або спеціалізований `delete*`/`edit*`), а у короткій відповіді перелічи підготовлені операції та попроси підтвердити їх у картці нижче.',
   'Відповідай коротко, чітко й по суті мовою звернення користувача (українською або англійською).',
@@ -35,7 +46,7 @@ export const BASE_ASSISTANT_SYSTEM_PROMPT = [
   'Вкладення: користувач може надсилати зображення (скріншоти розкладу, нотатки, чеки, списки) та файли (PDF, текст, CSV, JSON, код, аудіо, відео). Уважно аналізуй їхній зміст і за потреби пропонуй конкретні задачі, події, етапи, бажання або зміни через інструменти.',
   'Ідентифікатори: ніколи не вигадуй UUID або ідентифікатори (id, taskId, projectId, stageId, sphereId, folderId тощо). Якщо потрібного ID немає у знімку, обов’язково спершу виклич `readDatabaseRecords` для відповідної таблиці (можна кілька таблиць одночасно), щоб отримати точні ID, і лише потім викликай інструменти редагування чи видалення.',
   'Щоб зв’язати записи, що створюються в одному плані, передай saveAs (наприклад garden) у попередньому виклику створення, а потім $garden у відповідному полі ID. Якщо створюєш завдання всередині етапу (`stageId`), обов’язково вказуй і відповідний `projectId`. Для порожніх необов’язкових полів передавай `null` або просто пропускай поле (не передавай `""`). Якщо валідація плану повернула помилки (`rejectedValidation`), одразу виправ проблемні поля й повторно виклич усі потрібні інструменти повного виправленого плану.',
-  'Для видалення одного або кількох записів із будь-якої таблиці можна використовувати як універсальний `deleteDatabaseRecords({ table, ids, deleteContent?, eraseHistory?, force? })`, так і спеціалізовані `deleteTask`, `deleteEvent`, `deleteProject`, `deleteFolder`, `deleteStage`, `deleteGoal`, `deleteSphere`, `deleteBalanceEntry`, `deleteWish`, `deleteWishFolder`, `deleteRoutine`, `deleteRoutineMark`, `deleteShift`, `deleteShiftTemplate`, `deletePlacement`, `eraseShifts`. Для каскадного видалення проєкту/папки/етапу разом із вмістом передавай `mode: "deleteContent"` або `deleteContent: true`; для видалення сфери з її цілями та оцінками балансу передавай `force: true`.',
+  'Для видалення одного або кількох записів із будь-якої таблиці можна використовувати як універсальний `deleteDatabaseRecords({ table, ids, deleteContent?, eraseHistory?, force? })`, так і спеціалізовані `deleteTask`, `deleteEvent`, `deleteProject`, `deleteFolder`, `deleteStage`, `deleteGoal`, `deleteSphere`, `deleteBalanceEntry`, `deleteWish`, `deleteWishFolder`, `deleteRoutine`, `deleteRoutineMark`, `deleteShift`, `deleteShiftTemplate`, `deletePlacement`, `eraseShifts`, `deleteLearningTrack`, `deleteLearningLevel`, `deleteLearningTopic`. Для каскадного видалення проєкту/папки/етапу разом із вмістом передавай `mode: "deleteContent"` або `deleteContent: true`; для видалення сфери з її цілями та оцінками балансу передавай `force: true`.',
   'Пам’ять (propose_memory): єдине місце для коротких довготривалих пам’яток асистента про користувача (ніколи не пиши нотатки асистента в `spheres.tenDescription` чи інші поля бази). Коли користувач повідомляє стійкі вподобання, звички, обмеження графіка, контекст роботи/життя або прямо просить щось запам’ятати — проактивно викликай `propose_memory` з лаконічною нотаткою (до 240 символів, телеграфним стилем). Не дублюй уже наявні пункти з `SAVED MEMORY NOTES`; якщо факт змінився — передай старий рядок цілком у `remove`, а новий у `add`. Усі зміни пам’яті синхронізуються з хмарою і застосовуються лише після підтвердження користувачем.',
 ].join('\n')
 
@@ -198,6 +209,101 @@ const shiftTemplateFields: Record<string, Schema> = {
   color: hexColor,
   order: { type: Type.INTEGER },
 }
+const learningProfileSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    goal: { type: Type.STRING },
+    currentLevel: { type: Type.STRING },
+    preferredFormats: { type: Type.ARRAY, items: { type: Type.STRING, enum: [...LEARNING_FORMAT_TAGS] } },
+    avoidNotes: { type: Type.STRING },
+    methodologySummary: { type: Type.STRING },
+  },
+}
+const learningResourceInputSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    kind: { type: Type.STRING, enum: [...LEARNING_RESOURCE_KINDS] },
+    url: { type: Type.STRING, nullable: true, description: 'Exact http(s) URL only if verified; otherwise null so the portal opens search.' },
+    searchQuery: { type: Type.STRING, description: 'Specific search query for finding this material.' },
+    durationLabel: { type: Type.STRING },
+    whyRecommended: { type: Type.STRING },
+    activePrompt: { type: Type.STRING },
+  },
+  required: ['title', 'kind'],
+}
+const learningPracticeInputSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    kind: { type: Type.STRING, enum: [...LEARNING_PRACTICE_KINDS] },
+    instructions: { type: Type.STRING },
+    url: { type: Type.STRING, nullable: true },
+    searchQuery: { type: Type.STRING },
+  },
+  required: ['title', 'kind'],
+}
+const learningExternalTestInputSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    title: { type: Type.STRING },
+    url: { type: Type.STRING, nullable: true },
+    searchQuery: { type: Type.STRING },
+    description: { type: Type.STRING },
+  },
+  required: ['title'],
+}
+const learningQuizInputSchema: Schema = {
+  type: Type.OBJECT,
+  nullable: true,
+  properties: {
+    passScorePercent: { type: Type.INTEGER },
+    questions: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          prompt: { type: Type.STRING },
+          options: { type: Type.ARRAY, items: { type: Type.STRING } },
+          correctIndex: { type: Type.INTEGER },
+          explanation: { type: Type.STRING },
+        },
+        required: ['prompt', 'options', 'correctIndex'],
+      },
+    },
+  },
+  required: ['questions'],
+}
+const learningTrackFields: Record<string, Schema> = {
+  title: { type: Type.STRING },
+  folderId: optionalId,
+  goalId: optionalId,
+  routineId: optionalId,
+  description: { type: Type.STRING },
+  status: { type: Type.STRING, enum: [...LEARNING_TRACK_STATUSES] },
+  order: { type: Type.INTEGER },
+  profile: learningProfileSchema,
+}
+const learningLevelFields: Record<string, Schema> = {
+  code: { type: Type.STRING, nullable: true, description: 'Short stage code, e.g. A1–A2, B1, M1.' },
+  title: { type: Type.STRING },
+  summary: { type: Type.STRING },
+  outcome: { type: Type.STRING },
+  order: { type: Type.INTEGER },
+  estimatedHours: { type: Type.NUMBER, nullable: true },
+}
+const learningTopicFields: Record<string, Schema> = {
+  title: { type: Type.STRING },
+  summary: { type: Type.STRING },
+  whyItMatters: { type: Type.STRING },
+  methodologyTip: { type: Type.STRING },
+  estimatedMinutes: { type: Type.INTEGER },
+  theoryResources: { type: Type.ARRAY, items: learningResourceInputSchema },
+  practiceItems: { type: Type.ARRAY, items: learningPracticeInputSchema },
+  externalTests: { type: Type.ARRAY, items: learningExternalTestInputSchema },
+  quiz: learningQuizInputSchema,
+  notes: { type: Type.STRING },
+}
 
 function editDeclaration(name: string, entity: string, fields: Record<string, Schema>): FunctionDeclaration {
   return {
@@ -246,6 +352,9 @@ export const EDITABLE_DB_TABLES = [
   'wishFolders',
   'routines',
   'shiftTemplates',
+  'learningTracks',
+  'learningLevels',
+  'learningTopics',
 ] as const
 
 export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -301,6 +410,21 @@ export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         sphereId: { type: Type.STRING },
         includeCompleted: { type: Type.BOOLEAN },
         includeArchived: { type: Type.BOOLEAN },
+      },
+    },
+  },
+  {
+    name: 'readLearningPortal',
+    description: 'Read Learning Portal courses (tracks), sequential stages/levels, topics, materials, practice items, tests, and due spaced-repetition reviews. Topics are included when includeTopics=true, trackId is set, or levelId is set.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        trackId: optionalId,
+        levelId: optionalId,
+        folderId: optionalId,
+        includeTopics: { type: Type.BOOLEAN },
+        includeArchived: { type: Type.BOOLEAN },
+        dueReviewsOnly: { type: Type.BOOLEAN },
       },
     },
   },
@@ -725,6 +849,118 @@ export const ASSISTANT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'createLearningTrack',
+    description: 'Propose creating a Learning Portal course/track (requires user permission). Optionally link folderId, goalId, and routineId.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { ...learningTrackFields, saveAs },
+      required: ['title'],
+    },
+  },
+  editDeclaration('editLearningTrack', 'learning course', learningTrackFields),
+  {
+    name: 'deleteLearningTrack',
+    description: 'Propose permanently deleting a Learning Portal course along with all its stages/levels and topics (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningTracks UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'createLearningLevel',
+    description: 'Propose adding a sequential stage/level to a Learning Portal course (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { ...learningLevelFields, trackId: { type: Type.STRING, description: 'Existing learningTracks UUID or $name from a previous create step.' }, saveAs },
+      required: ['trackId', 'title'],
+    },
+  },
+  editDeclaration('editLearningLevel', 'learning course stage', learningLevelFields),
+  {
+    name: 'completeLearningLevel',
+    description: 'Propose marking a Learning Portal course stage/level as completed to unlock the next stage (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningLevels UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'deleteLearningLevel',
+    description: 'Propose permanently deleting a Learning Portal stage/level and its nested topics (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningLevels UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'createLearningTopic',
+    description: 'Propose adding a sequential topic inside a Learning Portal stage/level (requires user permission). trackId is auto-inferred from levelId if omitted. Include searchQuery on materials; set url only if verified.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        ...learningTopicFields,
+        levelId: { type: Type.STRING, description: 'Existing learningLevels UUID or $name from a previous create step.' },
+        trackId: optionalId,
+        saveAs,
+      },
+      required: ['levelId', 'title'],
+    },
+  },
+  editDeclaration('editLearningTopic', 'learning topic', learningTopicFields),
+  {
+    name: 'addLearningTopicItems',
+    description: 'Propose appending theory resources, practice items, and/or external tests to an existing Learning Portal topic without replacing existing items (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        topicId: { type: Type.STRING, description: 'Existing learningTopics UUID or $name from a previous create step.' },
+        theoryResources: { type: Type.ARRAY, items: learningResourceInputSchema },
+        practiceItems: { type: Type.ARRAY, items: learningPracticeInputSchema },
+        externalTests: { type: Type.ARRAY, items: learningExternalTestInputSchema },
+      },
+      required: ['topicId'],
+    },
+  },
+  {
+    name: 'completeLearningTopic',
+    description: 'Propose marking an unlocked Learning Portal topic completed (and its requirements done), unlocking the next topic/stage and auto-checking the linked routine (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningTopics UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'reopenLearningTopic',
+    description: 'Propose reopening a completed Learning Portal topic (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningTopics UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'markLearningTopicReviewed',
+    description: 'Propose recording a spaced-repetition review for a completed Learning Portal topic (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningTopics UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'deleteLearningTopic',
+    description: 'Propose permanently deleting a Learning Portal topic (requires user permission).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: { id: { type: Type.STRING, description: 'Existing learningTopics UUID.' } },
+      required: ['id'],
+    },
+  },
+  {
     name: 'deleteDatabaseRecords',
     description: 'Universal full-access delete tool: propose permanently deleting one or more records by UUID from ANY table in the local database (requires user permission via the confirmation card).',
     parameters: {
@@ -780,6 +1016,7 @@ export const READ_TOOL_NAMES = new Set([
   'readProjects',
   'readWishes',
   'readGoalsSnapshot',
+  'readLearningPortal',
   'readDatabaseRecords',
 ])
 
@@ -800,6 +1037,9 @@ export const DELETE_TOOL_NAMES = new Set([
   'deleteShift',
   'deleteShiftTemplate',
   'eraseShifts',
+  'deleteLearningTrack',
+  'deleteLearningLevel',
+  'deleteLearningTopic',
   'deleteDatabaseRecords',
 ])
 
@@ -857,6 +1097,20 @@ export const WRITE_TOOL_NAMES = new Set([
   'assignShifts',
   'deleteShift',
   'eraseShifts',
+  'createLearningTrack',
+  'editLearningTrack',
+  'deleteLearningTrack',
+  'createLearningLevel',
+  'editLearningLevel',
+  'completeLearningLevel',
+  'deleteLearningLevel',
+  'createLearningTopic',
+  'editLearningTopic',
+  'addLearningTopicItems',
+  'completeLearningTopic',
+  'reopenLearningTopic',
+  'markLearningTopicReviewed',
+  'deleteLearningTopic',
   'deleteDatabaseRecords',
   'editDatabaseRecord',
 ])
@@ -1067,6 +1321,112 @@ export async function executeReadTool(
         horizon: v.goal.horizon ?? 'operational',
         progress: v.effectiveProgress,
         linkedProjectIds: v.linkedProjects.map(project => project.id),
+        linkedTrackIds: v.linkedTracks.map(track => track.id),
+        learningLevelsProgress: v.learningStats
+          ? { doneLevels: v.learningStats.doneLevels, totalLevels: v.learningStats.totalLevels }
+          : null,
+      })),
+    })
+  }
+
+  if (name === 'readLearningPortal') {
+    const snapshot = await db.transaction('r', db.domainTables, () => readDataset(db))
+    const today = Temporal.Now.plainDateISO(defaultTimeZone).toString()
+    const trackId = typeof args.trackId === 'string' && args.trackId.trim() ? args.trackId.trim() : null
+    const levelId = typeof args.levelId === 'string' && args.levelId.trim() ? args.levelId.trim() : null
+    const folderId = typeof args.folderId === 'string' && args.folderId.trim() ? args.folderId.trim() : ''
+    const includeArchived = args.includeArchived === true
+    const includeTopics = args.includeTopics === true || Boolean(trackId) || Boolean(levelId)
+    const model = buildLearningPortalModel(snapshot, today, folderId, 'all')
+
+    const dueReviews = model.dueReviews
+      .filter(item => !trackId || item.track.id === trackId)
+      .slice(0, args.dueReviewsOnly === true ? 40 : 20)
+      .map(item => ({
+        trackId: item.track.id,
+        trackTitle: item.track.title,
+        levelId: item.level.id,
+        levelCode: item.level.code,
+        topicId: item.topic.id,
+        topicTitle: item.topic.title,
+        nextReviewAt: item.nextReviewAt,
+      }))
+
+    if (args.dueReviewsOnly === true) {
+      return capToolResult({ dueReviews })
+    }
+
+    const filteredTracks = [...model.tracksById.values()].filter(resolved => {
+      if (!includeArchived && resolved.track.status === 'archived') return false
+      if (folderId && resolved.track.folderId !== folderId) return false
+      if (trackId && resolved.track.id !== trackId) return false
+      if (levelId && !resolved.levels.some(lv => lv.level.id === levelId)) return false
+      return true
+    })
+
+    return capToolResult({
+      stats: model.stats,
+      dueReviews,
+      tracks: filteredTracks.slice(0, 20).map(resolved => ({
+        id: resolved.track.id,
+        title: resolved.track.title,
+        folderId: resolved.track.folderId,
+        goalId: resolved.track.goalId ?? null,
+        routineId: resolved.track.routineId ?? null,
+        status: resolved.track.status,
+        description: resolved.track.description,
+        profile: resolved.track.profile,
+        doneLevels: resolved.doneLevels,
+        totalLevels: resolved.totalLevels,
+        progress: resolved.progress,
+        levels: resolved.levels
+          .filter(lv => !levelId || lv.level.id === levelId)
+          .slice(0, 25)
+          .map(lv => ({
+            id: lv.level.id,
+            trackId: lv.level.trackId,
+            code: lv.level.code,
+            title: lv.level.title,
+            summary: lv.level.summary,
+            outcome: lv.level.outcome,
+            estimatedHours: lv.level.estimatedHours,
+            order: lv.level.order,
+            state: lv.state,
+            progress: lv.progress,
+            doneTopics: lv.doneTopics,
+            totalTopics: lv.totalTopics,
+            ...(includeTopics
+              ? {
+                  topics: lv.topics.slice(0, 30).map(item => ({
+                    id: item.topic.id,
+                    title: item.topic.title,
+                    order: item.topic.order,
+                    state: item.state,
+                    estimatedMinutes: item.topic.estimatedMinutes,
+                    summary: item.topic.summary,
+                    whyItMatters: item.topic.whyItMatters,
+                    methodologyTip: item.topic.methodologyTip,
+                    notes: item.topic.notes,
+                    completedAt: item.topic.completedAt,
+                    dueForReview: item.dueForReview,
+                    nextReviewAt: item.topic.nextReviewAt,
+                    reviewStage: item.topic.reviewStage,
+                    remainingRequirements: item.requirements.remainingKinds,
+                    theoryResources: item.topic.theoryResources,
+                    practiceItems: item.topic.practiceItems,
+                    externalTests: item.topic.externalTests,
+                    quiz: item.topic.quiz
+                      ? {
+                          passScorePercent: item.topic.quiz.passScorePercent,
+                          bestScorePercent: item.topic.quiz.bestScorePercent,
+                          passed: Boolean(item.topic.quiz.passedAt),
+                          questionCount: item.topic.quiz.questions.length,
+                        }
+                      : null,
+                  })),
+                }
+              : {}),
+          })),
       })),
     })
   }
@@ -1369,6 +1729,11 @@ export function queryDatabaseRecords(
           order: item.order,
           completedAt: item.completedAt,
           nextReviewAt: item.nextReviewAt,
+          reviewStage: item.reviewStage,
+          theoryCount: item.theoryResources.length,
+          practiceCount: item.practiceItems.length,
+          externalTestsCount: item.externalTests.length,
+          hasQuiz: Boolean(item.quiz && item.quiz.questions.length > 0),
         }))
       return { table, total: dataset.learningTopics.length, count: rows.length, records: rows }
     }

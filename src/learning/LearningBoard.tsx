@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import {
@@ -35,6 +35,7 @@ export function LearningBoard({
   isActive,
   folderFilter,
   statusFilter,
+  selectionRequest,
   onFolderChange,
   onStatusChange,
   onOpenLevel,
@@ -49,6 +50,7 @@ export function LearningBoard({
   isActive: boolean
   folderFilter: string
   statusFilter: LearningFilter
+  selectionRequest?: { kind: 'lockedLevel'; trackId: string; levelId: string; serial: number } | null
   onFolderChange: (folderId: string) => void
   onStatusChange: (filter: LearningFilter) => void
   onOpenLevel: (trackId: string, levelId: string) => void
@@ -68,13 +70,14 @@ export function LearningBoard({
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
   const [creditConfirmLevel, setCreditConfirmLevel] = useState<ResolvedLearningLevel | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const prevSelectionSerialRef = useRef(0)
 
-  const selectedTrack: ResolvedLearningTrack | null = selection
-    ? model.tracksById.get(selection.trackId) ?? null
-    : null
-  const selectedLockedLevel: ResolvedLearningLevel | null = selection?.kind === 'lockedLevel'
-    ? model.levelsById.get(selection.levelId) ?? null
-    : null
+  useEffect(() => {
+    if (!selectionRequest || selectionRequest.serial === prevSelectionSerialRef.current) return
+    prevSelectionSerialRef.current = selectionRequest.serial
+    setSelection({ kind: 'lockedLevel', trackId: selectionRequest.trackId, levelId: selectionRequest.levelId })
+    if (!desktop) setMobileSheetOpen(true)
+  }, [selectionRequest, desktop])
 
   const visibleFolders = folderFilter
     ? model.folders
@@ -84,6 +87,17 @@ export function LearningBoard({
     : model.folders.filter(group => !group.hasContent)
   const folderChips = model.allFolders.filter(group => group.hasContent || group.id === folderFilter)
   const hasVisibleTracks = visibleFolders.some(group => group.tracks.length > 0)
+
+  const firstVisibleTrack = visibleFolders.flatMap(group => group.tracks)[0] ?? null
+  const effectiveSelection: Selection = selection
+    ?? (desktop && firstVisibleTrack ? { kind: 'track', trackId: firstVisibleTrack.track.id } : null)
+
+  const selectedTrack: ResolvedLearningTrack | null = effectiveSelection
+    ? model.tracksById.get(effectiveSelection.trackId) ?? null
+    : null
+  const selectedLockedLevel: ResolvedLearningLevel | null = effectiveSelection?.kind === 'lockedLevel'
+    ? model.levelsById.get(effectiveSelection.levelId) ?? null
+    : null
 
   async function handleCreditLevel(blocker: ResolvedLearningLevel) {
     setError(null)
@@ -253,16 +267,6 @@ export function LearningBoard({
             </div>
           </div>
           <p className="ds-t-meta">{t('learning.board.inspectorHint', undefined, locale)}</p>
-          <div className="learn-inspector-actions">
-            <DsPrimaryButton onClick={() => onOpenAiArchitect(folderFilter || null)}>
-              <DsIcon name="assistant" size={16} />
-              <span>{t('learning.aiArchitect', undefined, locale)}</span>
-            </DsPrimaryButton>
-            <DsButton variant="secondary" onClick={() => onAddManualTrack(folderFilter || null)}>
-              <DsIcon name="plus" size={16} />
-              <span>{t('learning.newTrack', undefined, locale)}</span>
-            </DsButton>
-          </div>
         </>
       )}
     </div>
@@ -294,7 +298,7 @@ export function LearningBoard({
         </header>
       )}
 
-      {folderChips.length > 0 && (
+      {folderChips.length > 1 && (
         <DsChipScroll className="learn-folder-chips" activeKey={folderFilter || 'all'} ariaLabel={t('common.folder', undefined, locale)}>
           <DsChip active={!folderFilter} onClick={() => onFolderChange('')}>
             {t('learning.board.allFolders', undefined, locale)}
@@ -363,7 +367,8 @@ export function LearningBoard({
           }}
         />
       ) : (
-        <div className="learn-board" data-overview={!folderFilter || undefined}>
+        <div className="learn-board">
+          <div className="learn-board-grid" data-single={visibleFolders.length === 1 || undefined}>
           {visibleFolders.map(group => (
             <section
               key={group.id}
@@ -393,7 +398,7 @@ export function LearningBoard({
               <div className="learn-branches">
                 {group.tracks.map(resolvedTrack => {
                   const { track } = resolvedTrack
-                  const selected = selection?.kind === 'track' && selection.trackId === track.id
+                  const selected = effectiveSelection?.kind === 'track' && effectiveSelection.trackId === track.id
                   return (
                     <article
                       key={track.id}
@@ -412,7 +417,8 @@ export function LearningBoard({
                         >
                           <strong>{track.title}</strong>
                           <span className="learn-track-meta">
-                            <span>{`${resolvedTrack.doneLevels}/${resolvedTrack.totalLevels} · ${resolvedTrack.doneTopics}/${resolvedTrack.totalTopics}`}</span>
+                            <span>{t('learning.board.levelsCount', { done: resolvedTrack.doneLevels, total: resolvedTrack.totalLevels }, locale)}</span>
+                            <span>{t('learning.board.topicsCount', { done: resolvedTrack.doneTopics, total: resolvedTrack.totalTopics }, locale)}</span>
                             {resolvedTrack.goal && (
                               <span className="learn-link-pill">
                                 <DsIcon name="goals" size={12} />
@@ -453,14 +459,16 @@ export function LearningBoard({
                       />
 
                       {resolvedTrack.levels.length === 0 ? (
-                        <DsButton variant="secondary" onClick={() => onAddLevel(track.id)}>
-                          <DsIcon name="plus" size={15} />
-                          <span>{t('learning.board.noLevelsYet', undefined, locale)}</span>
-                        </DsButton>
+                        <div className="learn-pillar-actions">
+                          <DsButton variant="secondary" onClick={() => onAddLevel(track.id)}>
+                            <DsIcon name="plus" size={15} />
+                            <span>{t('learning.board.noLevelsYet', undefined, locale)}</span>
+                          </DsButton>
+                        </div>
                       ) : (
                         <ol className="learn-level-spine" aria-label={track.title}>
                           {resolvedTrack.levels.map(levelItem => {
-                            const isLevelSelected = selection?.kind === 'lockedLevel' && selection.levelId === levelItem.level.id
+                            const isLevelSelected = effectiveSelection?.kind === 'lockedLevel' && effectiveSelection.levelId === levelItem.level.id
                             return (
                               <li key={levelItem.level.id} className="learn-level-item">
                                 <button
@@ -473,9 +481,7 @@ export function LearningBoard({
                                   <span className="learn-level-badge">
                                     {levelItem.state === 'done'
                                       ? <DsIcon name="check" size={14} />
-                                      : levelItem.state === 'locked'
-                                        ? <DsIcon name="lock" size={13} />
-                                        : levelItem.level.code || levelItem.index + 1}
+                                      : levelItem.level.code || levelItem.index + 1}
                                   </span>
                                   <span className="learn-level-copy">
                                     <strong>{levelItem.level.title}</strong>
@@ -484,11 +490,20 @@ export function LearningBoard({
                                         ? t('learning.board.levelLockedHint', {
                                             code: levelItem.blockedByLevel?.code || levelItem.blockedByLevel?.title || '',
                                           }, locale)
-                                        : `${levelItem.doneTopics}/${levelItem.totalTopics}`}
+                                        : t('learning.board.topicsCount', { done: levelItem.doneTopics, total: levelItem.totalTopics }, locale)}
                                     </small>
                                   </span>
                                   <span className="learn-level-trailing" aria-hidden="true">
-                                    {levelItem.state !== 'locked' && <DsIcon name="chevronRight" size={15} />}
+                                    {levelItem.state === 'active' ? (
+                                      <>
+                                        <span className="learn-open-pill">{t('learning.board.continueAction', undefined, locale)}</span>
+                                        <DsIcon name="chevronRight" size={15} />
+                                      </>
+                                    ) : levelItem.state === 'locked' ? (
+                                      <DsIcon name="lock" size={14} />
+                                    ) : (
+                                      <DsIcon name="chevronRight" size={15} />
+                                    )}
                                   </span>
                                 </button>
                               </li>
@@ -502,6 +517,7 @@ export function LearningBoard({
               </div>
             </section>
           ))}
+          </div>
 
           {emptyFolders.length > 0 && (
             <details className="learn-empty-folders">

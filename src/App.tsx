@@ -46,6 +46,7 @@ import { UndoToast } from './ui/UndoToast'
 import { BottomDockContext } from './ui/BottomDockContext'
 import { DiagOverlay, readDiagEnabled, toggleDiagEnabled } from './ui/DiagOverlay'
 import { formatDateIntl, formatPlural, setLocale, t, useLocale, type Locale, type TranslationKey } from './i18n'
+import { formatLevelHeading } from './learning/model'
 import { setPreferences, useResolvedTheme } from './settings/preferences'
 import { ensureFirstSeenAt, evaluateBackupReminder } from './backup/backup-reminder'
 import { canShareBackupFile, downloadBackup, shareBackup } from './data/download'
@@ -494,6 +495,11 @@ export function App() {
 
     const monthUpcomingCount = upcoming.length
     const learningActiveCount = learningTracks.filter(track => track.status === 'active').length
+    for (const track of learningTracks) {
+      if (track.status === 'active' && track.folderId) {
+        roadmapCountByFolder.set(track.folderId, (roadmapCountByFolder.get(track.folderId) ?? 0) + 1)
+      }
+    }
     const wishesOpenCount = wishes.filter(w => !w.purchasedAt).length
 
     const countMap: Record<NavTabId, number> = {
@@ -656,27 +662,37 @@ export function App() {
         })),
       ...learningTracks
         .filter(track => track.status !== 'archived')
-        .map<CommandPaletteEntry>(track => {
+        .flatMap<CommandPaletteEntry>(track => {
           const trackLevels = learningLevels
             .filter(level => level.trackId === track.id)
             .sort((a, b) => a.order - b.order)
           const firstOpen = trackLevels.find(level => !level.completedAt) ?? trackLevels[0]
-          return {
-            id: `learning-track:${track.id}`,
-            group: 'learning',
-            title: track.title,
-            meta: firstOpen ? (firstOpen.code ? `${firstOpen.code} · ${firstOpen.title}` : firstOpen.title) : undefined,
-            icon: 'learning',
-            onSelect: () => {
-              openTab('learning', () => {
-                if (firstOpen) {
-                  setLearningLevelJump(prev => ({ trackId: track.id, levelId: firstOpen.id, serial: (prev?.serial ?? 0) + 1 }))
-                } else {
-                  setLearningFolderJump(prev => ({ folderId: track.folderId, serial: (prev?.serial ?? 0) + 1 }))
-                }
-              })
+          return [
+            {
+              id: `learning-track:${track.id}`,
+              group: 'learning',
+              title: track.title,
+              meta: firstOpen ? formatLevelHeading(firstOpen) : undefined,
+              icon: 'learning',
+              onSelect: () => {
+                openTab('learning', () => {
+                  if (firstOpen) {
+                    setLearningLevelJump(prev => ({ trackId: track.id, levelId: firstOpen.id, serial: (prev?.serial ?? 0) + 1 }))
+                  } else {
+                    setLearningFolderJump(prev => ({ folderId: track.folderId, serial: (prev?.serial ?? 0) + 1 }))
+                  }
+                })
+              },
             },
-          }
+            ...trackLevels.map<CommandPaletteEntry>(level => ({
+              id: `learning-level:${level.id}`,
+              group: 'learning',
+              title: formatLevelHeading(level),
+              meta: track.title,
+              icon: 'learning',
+              onSelect: () => openLearningTrack(track.id, level.id),
+            })),
+          ]
         }),
     ]
 
@@ -786,7 +802,6 @@ export function App() {
                   folderJumpRequest={learningFolderJump}
                   levelJumpRequest={learningLevelJump}
                   onHeaderBackChange={handleLearningHeaderBackChange}
-                  onScheduleTask={handleScheduleTask}
                   onOpenGoal={openGoal}
                   onOpenAssistantSettings={openAssistantSettings}
                 />

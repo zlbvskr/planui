@@ -215,7 +215,7 @@ function measureProjectCardHeight(
 
   contents.stages.forEach((stage, index) => {
     if (index > 0) bodyHeight += 8
-    bodyHeight += 10 + estimateLines(stage.node.title, 20, 2) * 17
+    bodyHeight += 10 + estimateLines(stage.node.title, stage.node.learningLevel ? 18 : 20, 2) * 17
     if (stage.showTasks && stage.tasks.length > 0) {
       bodyHeight += 4
       for (const task of stage.tasks) {
@@ -277,9 +277,9 @@ export function buildRoadmapMindmap(
   const filteredFolders = model.allFolders.filter(group => showEmptySectors || group.hasContent)
   const visibleFolders = filteredFolders.length > 0 ? filteredFolders : model.allFolders
 
-  // Map every stage/task to its owning project for dependency projection and inner-card selection.
+  // Map every stage/task/learning level to its owning project/course card for dependency projection and inner-card selection.
   const projectOfEntity = new Map<string, string>()
-  for (const project of model.projects) {
+  for (const project of [...model.projects, ...model.learningTracks]) {
     projectOfEntity.set(project.id, project.id)
     for (const child of project.children) {
       projectOfEntity.set(child.id, project.id)
@@ -294,15 +294,22 @@ export function buildRoadmapMindmap(
   }
 
   function buildProjectCard(project: RoadmapNode): ProjectCard {
+    const isCourse = Boolean(project.learningTrack)
     const paused = isProjectPaused(project)
-    const stages = project.children.filter(child => child.kind === 'stages')
-    const directTasks = project.children.filter(child => child.kind === 'tasks')
+    const stages = project.children.filter(child => child.kind === 'stages' || child.kind === 'learningLevels')
+    const directTasks = isCourse ? [] : project.children.filter(child => child.kind === 'tasks')
     const canExpand = stages.length > 0 || directTasks.length > 0
 
     let isExpanded = false
     let showTasks = false
     if (canExpand && !collapsed.has(project.id)) {
-      if (expanded.has(project.id)) {
+      if (isCourse) {
+        // Courses only ever expand to stages/levels — never individual topics.
+        if (expanded.has(project.id) || detailLevel >= 1) {
+          isExpanded = stages.length > 0
+          showTasks = false
+        }
+      } else if (expanded.has(project.id)) {
         isExpanded = true
         showTasks = true
       } else if (!paused && detailLevel >= 1) {
@@ -352,8 +359,9 @@ export function buildRoadmapMindmap(
     let sectorRight = colSectorX + SECTOR_W
     const visionSources: { id: string; kind: MindmapEdgeKind }[] = []
 
+    const sectorWork = [...group.projects, ...group.learningTracks]
     if (sectorOpen && group.hasContent) {
-      const sectorProjectIds = new Set(group.projects.map(p => p.id))
+      const sectorProjectIds = new Set(sectorWork.map(p => p.id))
       const projDeps: { from: string; to: string }[] = []
       const projDepSet = new Set<string>()
       for (const edge of graph.edges) {
@@ -369,9 +377,9 @@ export function buildRoadmapMindmap(
         }
       }
 
-      const projLayerMap = computeLayers(group.projects.map(p => p.id), projDeps)
+      const projLayerMap = computeLayers(sectorWork.map(p => p.id), projDeps)
       const projLayers: ProjectCard[][] = []
-      for (const project of group.projects) {
+      for (const project of sectorWork) {
         const card = buildProjectCard(project)
         const layer = projLayerMap.get(project.id) ?? 0
         ;(projLayers[layer] ??= []).push(card)
@@ -452,7 +460,7 @@ export function buildRoadmapMindmap(
       sectorRight = Math.max(sectorRight, projectsMaxRight)
 
       if (linkedGoals.length > 0) {
-        const goalX = group.projects.length > 0 ? projectsMaxRight + GOAL_GAP : workStartX
+        const goalX = sectorWork.length > 0 ? projectsMaxRight + GOAL_GAP : workStartX
         let gy = mainBandTop + (mainBandHeight - linkedGoalsHeight) / 2
         for (const goal of linkedGoals) {
           addNode({
@@ -484,7 +492,7 @@ export function buildRoadmapMindmap(
         sectorRight = Math.max(sectorRight, goalX + GOAL_W)
       }
 
-      for (const project of group.projects) {
+      for (const project of sectorWork) {
         if (!hasOutgoingInSector.has(project.id) && !projectsFeedingGoal.has(project.id)) {
           visionSources.push({ id: project.id, kind: 'vision' })
         }
@@ -535,7 +543,7 @@ export function buildRoadmapMindmap(
       height: SECTOR_H,
       sectorId: group.id,
       group,
-      childCount: group.projects.length + group.goals.length,
+      childCount: sectorWork.length + group.goals.length,
       isExpanded: sectorOpen,
       canExpand: group.hasContent,
       detailLevel,

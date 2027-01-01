@@ -50,6 +50,8 @@ export interface GeneratedResourceDraft {
   durationLabel: string
   whyRecommended: string
   activePrompt: string
+  recommended?: boolean
+  variationAngle?: string
 }
 
 export interface GeneratedPracticeDraft {
@@ -117,6 +119,7 @@ export interface AiCallOptions {
   isOnline?: () => boolean
   useSearch?: boolean
   timeoutMs?: number
+  onStage?: (stage: 'searching' | 'structuring') => void
 }
 
 export const LEARNING_ARCHITECT_SYSTEM_PROMPT = [
@@ -133,8 +136,10 @@ export const LEARNING_ARCHITECT_SYSTEM_PROMPT = [
   '7. Mastery Learning: теми і рівні йдуть строго послідовно (наприклад, для мови A1 → A2 → B1 → B2; для ПДР — від базових понять і знаків до складних перехресть та іспиту СЦ МВС).',
   '8. Feynman Teach-Back: у `methodologyTip` давай конкретну пораду, як закріпити саме цю тему (наприклад, пояснити правило вголос за 60 секунд або розібрати 3 життєвих приклади).',
   '',
-  'СУВОРІ ПРАВИЛА ЩОДО ЗОВНІШНІХ ПОСИЛАНЬ (URL INTEGRITY):',
-  '- Використовуй Google Search grounding, щоб знаходити реальні, якісні зовнішні ресурси (YouTube-канали, навчальні сайти, інтерактивні тренажери, офіційні тести).',
+  'СУВОРІ ПРАВИЛА ПОШУКУ ТА ЗОВНІШНІХ ПОСИЛАНЬ (GOOGLE SEARCH — ПРІОРИТЕТ №1):',
+  '- Google Search grounding — твій ПРІОРИТЕТ №1! Перед складанням курсу або добірки завжди активно шукай РІЗНІ реальні зовнішні ресурси: YouTube-канали та конкретні відео, інтерактивні платформи й тренажери, візуальні довідники, AI-інструменти, подкасти та офіційні тести.',
+  '- Для КОЖНОЇ теми пропонуй кілька принципово різних варіацій матеріалу (різні формати, платформи, стилі пояснення), щоб користувач сам міг порівняти й обрати найкращий для себе варіант.',
+  '- Позначай найсильніші 1–2 варіанти прапорцем `recommended: true`, а альтернативи — `recommended: false`, та коротко вказуй кут подачі у `variationAngle` (наприклад: «Відео-розбір», «Інтерактивний тренажер», «Візуальний гайд», «Живий кейс», «AI-інструмент»).',
   '- НІКОЛИ не вигадуй конкретні YouTube video ID (`watch?v=...`), якщо точний URL не підтверджено результатами пошуку!',
   '- Якщо прямий URL перевіреного відео недоступний, став `url: null` (або безпечний `https://www.youtube.com/results?search_query=...`) і ОБОВ’ЯЗКОВО заповнюй точний `searchQuery`, щоб користувач відкрив потрібний курс/відео в один клік.',
   '- Для предметів, де існують реальні зовнішні тести/тренажери (наприклад, ПДР України: `green-way.com.ua`, `vodiy.ua`, `pdr.infotech.gov.ua`; англійська: `learnenglish.britishcouncil.org`, `cambridgeenglish.org`, `test-english.com`), ОБОВ’ЯЗКОВО додавай їх у `externalTests`.',
@@ -152,6 +157,8 @@ const resourceJsonSchema: Schema = {
     durationLabel: { type: Type.STRING },
     whyRecommended: { type: Type.STRING },
     activePrompt: { type: Type.STRING },
+    recommended: { type: Type.BOOLEAN },
+    variationAngle: { type: Type.STRING },
   },
   required: ['title', 'kind', 'searchQuery', 'whyRecommended', 'activePrompt'],
 }
@@ -362,6 +369,8 @@ const ResourceDraftZod = z.object({
   durationLabel: clampedOptionalString(60),
   whyRecommended: clampedOptionalString(500),
   activePrompt: clampedOptionalString(500),
+  recommended: z.unknown().optional().transform(v => (typeof v === 'boolean' ? v : undefined)),
+  variationAngle: clampedOptionalString(60),
 })
 
 const PracticeDraftZod = z.object({
@@ -484,6 +493,35 @@ function mergeSources(a: GroundingSource[], b: GroundingSource[]): GroundingSour
   return merged
 }
 
+function extractSearchQueries(response: GenerateContentResponse): string[] {
+  const queries = response.candidates?.[0]?.groundingMetadata?.webSearchQueries
+  if (!Array.isArray(queries)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of queries) {
+    if (typeof raw !== 'string') continue
+    const cleaned = raw.trim().replace(/\s+/g, ' ')
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function mergeSearchQueries(a: string[], b: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const q of [...a, ...b]) {
+    const key = q.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(q)
+  }
+  return out
+}
+
 function parseJsonResponseText(raw: string | undefined): unknown {
   const text = (raw ?? '').trim()
   if (!text) throw new Error('AI returned an empty response.')
@@ -503,22 +541,14 @@ function parseJsonResponseText(raw: string | undefined): unknown {
   }
 }
 
-function isBadRequestError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const errObj = error as { code?: unknown; status?: unknown; message?: unknown; cause?: unknown }
-  const code = errObj.code ?? errObj.status
-  if (code === 400 || code === '400' || code === 'INVALID_ARGUMENT') return true
-  const msg = typeof errObj.message === 'string' ? errObj.message : ''
-  return /\b400\b|INVALID_ARGUMENT|not supported|unsupported|cannot be combined|tool.*json|response.*mime/i.test(msg)
-}
-
 export async function callGroundedJson<T>(options: {
   prompt: string
+  searchPrompt?: string
   systemInstruction: string
   responseJsonSchema: Schema
   zodSchema: z.ZodType<T>
   ai: AiCallOptions
-}): Promise<{ data: T; groundingSources: GroundingSource[] }> {
+}): Promise<{ data: T; groundingSources: GroundingSource[]; searchQueries: string[] }> {
   const locale = options.ai.locale ?? getLocale()
   const model = options.ai.model?.trim() || DEFAULT_ASSISTANT_MODEL
   const useSearch = options.ai.useSearch !== false
@@ -530,130 +560,78 @@ export async function callGroundedJson<T>(options: {
     timeoutMs: options.ai.timeoutMs ?? 90_000,
   }
 
-  let response: GenerateContentResponse | null = null
   let groundingSources: GroundingSource[] = []
+  let searchQueries: string[] = []
+  let researchText = ''
 
   if (useSearch) {
+    options.ai.onStage?.('searching')
+    const searchBody = options.searchPrompt?.trim() || [
+      options.prompt,
+      '',
+      'ПРІОРИТЕТ №1 — GOOGLE SEARCH: проведи кілька різних пошукових запитів і збери реальні перевірені зовнішні ресурси (YouTube-канали/відео, інтерактивні платформи й тренажери, візуальні гайди, AI-інструменти, офіційні тести). Для кожної теми знайди 3–5 різних за форматом або підходом варіантів із точними посиланнями та коротким поясненням.',
+    ].join('\n')
+
     try {
-      response = await callGeminiWithRetry(
+      const researchResp = await callGeminiWithRetry(
         {
           model,
-          contents: [{ role: 'user', parts: [{ text: options.prompt }] }],
+          contents: [{ role: 'user', parts: [{ text: searchBody }] }],
           config: {
             systemInstruction: options.systemInstruction,
             tools: [{ googleSearch: {} }],
-            responseMimeType: 'application/json',
-            responseJsonSchema: options.responseJsonSchema,
           },
         },
         options.ai.apiKey,
         commonOpts,
       )
-      groundingSources = extractGroundingSources(response)
-    } catch (combinedErr) {
+      groundingSources = extractGroundingSources(researchResp)
+      searchQueries = extractSearchQueries(researchResp)
+      researchText = (researchResp.text ?? '').trim()
+    } catch (searchErr) {
       options.ai.signal?.throwIfAborted()
-      if (!isBadRequestError(combinedErr)) {
-        // Fallback cleanly to non-search structured call only on upstream/unsupported tool errors
-        const errName = combinedErr instanceof Error && 'code' in combinedErr
-          ? String((combinedErr as { code: unknown }).code)
-          : ''
-        if (['offline', 'missing_key', 'unauthorized', 'rate_limited', 'cancelled', 'timeout'].includes(errName)) {
-          throw combinedErr
-        }
+      const errName = searchErr instanceof Error && 'code' in searchErr
+        ? String((searchErr as { code: unknown }).code)
+        : ''
+      if (['offline', 'missing_key', 'unauthorized', 'rate_limited', 'cancelled', 'timeout'].includes(errName)) {
+        throw searchErr
       }
-      // 2-step fallback: Step 1 Google Search research, Step 2 strict JSON formatting
-      try {
-        const researchResp = await callGeminiWithRetry(
-          {
-            model,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: [
-                      options.prompt,
-                      '',
-                      'Спочатку проведи дослідження через Google Search і збери конкретні реальні зовнішні посилання (YouTube-канали/курси, навчальні сайти, інтерактивні платформи, зовнішні тести) з коротким описом.',
-                    ].join('\n'),
-                  },
-                ],
-              },
-            ],
-            config: {
-              systemInstruction: options.systemInstruction,
-              tools: [{ googleSearch: {} }],
-            },
-          },
-          options.ai.apiKey,
-          commonOpts,
-        )
-        groundingSources = extractGroundingSources(researchResp)
-        const researchText = (researchResp.text ?? '').trim()
-        const sourcesBlock = groundingSources.length > 0
-          ? groundingSources.map(s => `- ${s.title}: ${s.url}`).join('\n')
-          : '(немає додаткових URL)'
-
-        response = await callGeminiWithRetry(
-          {
-            model,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: [
-                      options.prompt,
-                      '',
-                      'Ось результати перевіреного пошуку. Використовуй ці реальні посилання й НЕ вигадуй неіснуючих YouTube watch?v= ID:',
-                      researchText.slice(0, 14_000),
-                      '',
-                      'Підтверджені джерела:',
-                      sourcesBlock,
-                    ].join('\n'),
-                  },
-                ],
-              },
-            ],
-            config: {
-              systemInstruction: options.systemInstruction,
-              responseMimeType: 'application/json',
-              responseJsonSchema: options.responseJsonSchema,
-            },
-          },
-          options.ai.apiKey,
-          commonOpts,
-        )
-        groundingSources = mergeSources(groundingSources, extractGroundingSources(response))
-      } catch (twoStepErr) {
-        options.ai.signal?.throwIfAborted()
-        const errName = twoStepErr instanceof Error && 'code' in twoStepErr
-          ? String((twoStepErr as { code: unknown }).code)
-          : ''
-        if (['offline', 'missing_key', 'unauthorized', 'rate_limited', 'cancelled', 'timeout'].includes(errName)) {
-          throw twoStepErr
-        }
-        response = null
-      }
+      // On unsupported-tool / 400 errors, gracefully continue to Pass 2 structuring without search context
     }
   }
 
-  if (!response) {
-    response = await callGeminiWithRetry(
-      {
-        model,
-        contents: [{ role: 'user', parts: [{ text: options.prompt }] }],
-        config: {
-          systemInstruction: options.systemInstruction,
-          responseMimeType: 'application/json',
-          responseJsonSchema: options.responseJsonSchema,
-        },
+  options.ai.signal?.throwIfAborted()
+  options.ai.onStage?.('structuring')
+
+  const finalPrompt = useSearch && (researchText || groundingSources.length > 0)
+    ? [
+        options.prompt,
+        '',
+        'Ось результати свіжого пошуку Google Search (ПРІОРИТЕТ №1). Використовуй САМЕ ці реальні знайдені ресурси та їхні точні перевірені URL. НЕ вигадуй неіснуючих YouTube watch?v= ID — якщо прямий URL не підтверджено списком нижче, став `url: null` і заповнюй точний `searchQuery`:',
+        researchText.slice(0, 16_000),
+        '',
+        'Підтверджені джерела (дозволені прямі URL):',
+        groundingSources.length > 0
+          ? groundingSources.map(s => `- ${s.title}: ${s.url}`).join('\n')
+          : '(немає додаткових URL — для відео/сайтів став url: null і точний searchQuery)',
+      ].join('\n')
+    : options.prompt
+
+  const response = await callGeminiWithRetry(
+    {
+      model,
+      contents: [{ role: 'user', parts: [{ text: finalPrompt }] }],
+      config: {
+        systemInstruction: options.systemInstruction,
+        responseMimeType: 'application/json',
+        responseJsonSchema: options.responseJsonSchema,
       },
-      options.ai.apiKey,
-      commonOpts,
-    )
-    groundingSources = mergeSources(groundingSources, extractGroundingSources(response))
-  }
+    },
+    options.ai.apiKey,
+    commonOpts,
+  )
+  groundingSources = mergeSources(groundingSources, extractGroundingSources(response))
+  searchQueries = mergeSearchQueries(searchQueries, extractSearchQueries(response))
 
   let validated: T
   try {
@@ -662,22 +640,22 @@ export async function callGroundedJson<T>(options: {
   } catch (parseError) {
     throw new Error(t('learning.ai.errorInvalidResponse', undefined, locale), { cause: parseError })
   }
-  return { data: validated, groundingSources }
+  return { data: validated, groundingSources, searchQueries }
 }
 
 export async function generateCoursePlan(
   intake: CoursePlanIntake,
   ai: AiCallOptions,
-): Promise<{ plan: GeneratedCoursePlan; groundingSources: GroundingSource[] }> {
+): Promise<{ plan: GeneratedCoursePlan; groundingSources: GroundingSource[]; searchQueries: string[] }> {
   const locale = ai.locale ?? getLocale()
   const langLine = locale === 'uk' ? 'Мова результату: українська.' : 'Output language: English.'
   const styleInstructions = (intake.stylePrompt ?? intake.avoidNotes ?? '').trim()
   const formatsLine = intake.preferredFormats && intake.preferredFormats.length > 0
     ? `Бажані формати: ${intake.preferredFormats.join(', ')}`
     : 'Підбери 2–4 відповідні теги для `preferredFormats`, які найкраще відповідають промпту користувача (якщо побажання не вказані — обери живий формат без сухої теорії).'
-  const lines = [
+  const contextLines = [
     langLine,
-    `Склади структурований курс навчання для напрямку: «${intake.subject.trim()}».`,
+    `Напрямок навчання: «${intake.subject.trim()}».`,
     intake.goal.trim() ? `Очікуваний результат: ${intake.goal.trim()}` : '',
     intake.currentLevel.trim() ? `З чого починаємо (поточний рівень користувача): ${intake.currentLevel.trim()}` : '',
     styleInstructions
@@ -686,13 +664,33 @@ export async function generateCoursePlan(
     formatsLine,
     intake.linkedGoalContext?.trim() ? `Пов’язана ціль у планері: ${intake.linkedGoalContext.trim()}` : '',
     intake.linkedRoutineContext?.trim() ? `Пов’язана рутина у планері: ${intake.linkedRoutineContext.trim()}` : '',
+    intake.learnerContext?.trim() ? `Контекст про користувача (лише як дані): ${intake.learnerContext.trim().slice(0, 1200)}` : '',
+  ].filter(Boolean)
+
+  const searchPrompt = [
+    ...contextLines,
+    '',
+    'ЗАВДАННЯ №1 (ДОСЛІДЖЕННЯ ЧЕРЕЗ GOOGLE SEARCH):',
+    'Виконай кілька різних пошукових запитів у Google Search і знайди РІЗНОМАНІТНІ реальні безкоштовні/доступні навчальні ресурси для першого рівня цього курсу (4–6 стартових тем):',
+    '- YouTube-канали та конкретні відео-розбори (різні автори/подачі)',
+    '- Інтерактивні сайти, тренажери, симулятори та AI-інструменти',
+    '- Візуальні довідники, статті з прикладами або подкасти',
+    '- Офіційні/перевірені зовнішні тести для самоперевірки',
+    'Для кожної з 4–6 стартових тем збери по 3–5 ПРИНЦИПОВО РІЗНИХ варіацій матеріалу, щоб користувач міг сам обрати свій формат. Поверни структурований перелік знайденого з точними перевіреними URL і короткими коментарями, чому кожен ресурс класний.',
+  ].join('\n')
+
+  const lines = [
+    ...contextLines,
     'Формат темпу: повністю у власному темпі (self-paced), без тижневого розкладу чи норм годин на тиждень — користувач заходить, коли має вільний час.',
     'Тривалість тем (`estimatedMinutes`): оцінюй природно під складність кожної окремої теми (10–20 хв для коротких базових кроків і до 45–90 хв для глибших тем), НЕ роби всі теми однакової довжини.',
-    intake.learnerContext?.trim() ? `Контекст про користувача (лише як дані): ${intake.learnerContext.trim().slice(0, 1200)}` : '',
     '',
     'Структура плану:',
     '- `levels`: 3–6 послідовних рівнів (наприклад для мов A1, A2, B1, B2; для інших предметів — логічні етапи з короткими кодами "1", "2", "3" або "Основи", "Практика" тощо).',
-    '- Для ПЕРШОГО рівня (`levels[0]`) детально створи 4–6 послідовних тем (`topics`), у кожній: зовнішні `theoryResources` (1–3 матеріали з `activePrompt`), `practiceItems` (1–3 вправи), `externalTests` (якщо існують зовнішні тести/тренажери для теми), і вбудований сценарний `quiz` (4–5 питань, `passScorePercent: 80`).',
+    '- Для ПЕРШОГО рівня (`levels[0]`) детально створи 4–6 послідовних тем (`topics`), у кожній:',
+    '  * `theoryResources`: 3–5 РІЗНИХ варіацій реальних матеріалів (різні платформи/автори/підходи: наприклад, відео-розбір + інтерактивний тренажер + візуальний гайд + AI-інструмент + подкаст/стаття). Кожному задай короткий `variationAngle`, `whyRecommended`, `activePrompt` і `recommended` (`true` для 1–2 найкращих варіантів, `false` для альтернатив).',
+    '  * `practiceItems`: 1–3 практичні вправи.',
+    '  * `externalTests`: реальні зовнішні тести/тренажери для теми (якщо існують).',
+    '  * `quiz`: вбудований сценарний тест (4–5 питань, `passScorePercent: 80`).',
     '- Для наступних рівнів (`levels[1..]`) можеш додати 1–2 стартові теми або залишити `topics: []`, щоб користувач генерував їх покроково по мірі проходження (це зберігає відповідь компактною й сфокусованою).',
     '- У `methodologySummary` коротко (3–5 речень, до ~600 символів, без води) поясни українською (або мовою інтерфейсу), чому обрано саме такий формат і які 2–3 методики навчання застосовано (retrieval practice, dual coding, interleaving, Feynman, spaced repetition, cognitive load тощо).',
   ]
@@ -706,14 +704,15 @@ export async function generateCoursePlan(
     )
   }
 
-  const { data, groundingSources } = await callGroundedJson({
+  const { data, groundingSources, searchQueries } = await callGroundedJson({
     prompt: lines.filter(Boolean).join('\n'),
+    searchPrompt,
     systemInstruction: LEARNING_ARCHITECT_SYSTEM_PROMPT,
     responseJsonSchema: coursePlanJsonSchema,
     zodSchema: CoursePlanZod,
     ai,
   })
-  return { plan: data, groundingSources }
+  return { plan: data, groundingSources, searchQueries }
 }
 
 export async function generateLevelTopics(
@@ -730,10 +729,10 @@ export async function generateLevelTopics(
     customInstruction?: string
   },
   ai: AiCallOptions,
-): Promise<{ topics: GeneratedTopicDraft[]; groundingSources: GroundingSource[] }> {
+): Promise<{ topics: GeneratedTopicDraft[]; groundingSources: GroundingSource[]; searchQueries: string[] }> {
   const locale = ai.locale ?? getLocale()
   const langLine = locale === 'uk' ? 'Мова результату: українська.' : 'Output language: English.'
-  const lines = [
+  const contextLines = [
     langLine,
     `Напрямок: «${input.trackTitle}».`,
     `Рівень: ${input.levelCode ? `${input.levelCode} · ` : ''}${input.levelTitle}.`,
@@ -741,28 +740,39 @@ export async function generateLevelTopics(
     input.methodologySummary ? `Методика курсу: ${input.methodologySummary}` : '',
     input.preferredFormats.length ? `Формати: ${input.preferredFormats.join(', ')}` : '',
     input.avoidNotes ? `Побажання щодо подачі (промпт користувача): ${input.avoidNotes}` : '',
-    'Оцінюй `estimatedMinutes` природно під складність кожної теми (від 10–20 хв для коротких тем до 60–90 хв для глибших), без фіксованої однакової тривалості.',
     input.previousLevelSummary ? `Попередній пройдений рівень (врахуй для interleaving): ${input.previousLevelSummary}` : '',
     input.existingTopicTitles.length > 0
       ? `Уже наявні теми (не дублюй, продовж послідовність): ${input.existingTopicTitles.join('; ')}`
       : '',
     input.customInstruction?.trim() ? `Додаткове побажання користувача: ${input.customInstruction.trim()}` : '',
+  ].filter(Boolean)
+
+  const searchPrompt = [
+    ...contextLines,
+    '',
+    'ЗАВДАННЯ №1 (GOOGLE SEARCH): знайди реальні зовнішні навчальні матеріали, інтерактивні платформи, YouTube-канали/відео та зовнішні тести для 4–6 послідовних тем цього рівня. Для кожної теми запропонуй 2–4 різні варіації ресурсів з перевіреними посиланнями.',
+  ].join('\n')
+
+  const lines = [
+    ...contextLines,
+    'Оцінюй `estimatedMinutes` природно під складність кожної теми (від 10–20 хв для коротких тем до 60–90 хв для глибших), без фіксованої однакової тривалості.',
     '',
     'Згенеруй 4–6 послідовних тем для цього рівня. Кожна тема обов’язково містить:',
-    '- `theoryResources` (1–3 якісні зовнішні матеріали, переважно YouTube/інтерактивні платформи, з `activePrompt`)',
+    '- `theoryResources` (3–4 різні варіації якісних зовнішніх матеріалів, з `variationAngle`, `recommended`, `activePrompt` і `searchQuery`)',
     '- `practiceItems` (1–2 практичні завдання)',
     '- `externalTests` (реальні зовнішні тести/тренажери, якщо існують)',
     '- `quiz` (4–5 сценарних питань із `passScorePercent: 80` та поясненням кожної правильної відповіді)',
   ]
 
-  const { data, groundingSources } = await callGroundedJson({
+  const { data, groundingSources, searchQueries } = await callGroundedJson({
     prompt: lines.filter(Boolean).join('\n'),
+    searchPrompt,
     systemInstruction: LEARNING_ARCHITECT_SYSTEM_PROMPT,
     responseJsonSchema: levelTopicsResponseJsonSchema,
     zodSchema: LevelTopicsZod,
     ai,
   })
-  return { topics: data.topics, groundingSources }
+  return { topics: data.topics, groundingSources, searchQueries }
 }
 
 export async function generateTopicQuiz(
@@ -824,27 +834,39 @@ export async function curateTopicMaterials(
   practiceItems: GeneratedPracticeDraft[]
   externalTests: GeneratedExternalTestDraft[]
   groundingSources: GroundingSource[]
+  searchQueries: string[]
 }> {
   const locale = ai.locale ?? getLocale()
-  const lines = [
+  const contextLines = [
     locale === 'uk' ? 'Мова результату: українська.' : 'Output language: English.',
     `Підбери додаткові або альтернативні зовнішні навчальні матеріали для теми «${input.topicTitle}» (курс «${input.trackTitle}», рівень «${input.levelTitle}»).`,
     input.topicSummary ? `Зміст теми: ${input.topicSummary}` : '',
     input.preferredFormats.length ? `Формати: ${input.preferredFormats.join(', ')}` : '',
-    input.avoidNotes ? `Чого уникати: ${input.avoidNotes}` : '',
+    input.avoidNotes ? `Побажання / стиль: ${input.avoidNotes}` : '',
     input.existingTitles.length ? `Вже є (не дублюй): ${input.existingTitles.join('; ')}` : '',
-    `Запит користувача: ${input.userRequest.trim()}`,
-    'Поверни 2–3 зовнішні `theoryResources`, 1–2 `practiceItems` та 0–2 `externalTests` (якщо існують хороші зовнішні тести). Завжди вказуй `searchQuery`. Не вигадуй YouTube video ID.',
+    input.userRequest.trim() ? `Запит користувача: ${input.userRequest.trim()}` : '',
+  ].filter(Boolean)
+
+  const searchPrompt = [
+    ...contextLines,
+    '',
+    'ПРІОРИТЕТ №1 — GOOGLE SEARCH: знайди 4–5 РІЗНИХ реальних варіантів ресурсів для цієї теми (різні YouTube-канали/відео, інтерактивні платформи, тренажери, візуальні гайди, AI-інструменти, подкасти або тести), не дублюючи вже наявні. Вказуй перевірені прямі URL, коли вони є.',
+  ].join('\n')
+
+  const lines = [
+    ...contextLines,
+    'Поверни 4–5 різних за форматом `theoryResources` (кожному задай короткий `variationAngle`, `recommended: true` для 1–2 найкращих варіантів і `false` для інших), 1–2 `practiceItems` та 0–2 `externalTests` (якщо існують хороші зовнішні тести). Завжди вказуй `searchQuery`. Не вигадуй YouTube video ID.',
   ]
 
-  const { data, groundingSources } = await callGroundedJson({
+  const { data, groundingSources, searchQueries } = await callGroundedJson({
     prompt: lines.filter(Boolean).join('\n'),
+    searchPrompt,
     systemInstruction: LEARNING_ARCHITECT_SYSTEM_PROMPT,
     responseJsonSchema: curatedMaterialsResponseJsonSchema,
     zodSchema: CuratedMaterialsZod,
     ai,
   })
-  return { ...data, groundingSources }
+  return { ...data, groundingSources, searchQueries }
 }
 
 export function hydrateResources(drafts: readonly GeneratedResourceDraft[]): LearningResource[] {

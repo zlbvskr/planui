@@ -6,6 +6,7 @@ import type { Dataset, Folder, Project, ProjectLifecycle, Stage, StageExecutionM
 import { DsButton, DsCard, DsChip, DsChipScroll, DsCollapsible, DsEmptyState, DsIcon, DsIconButton, DsRow, DsSegmented } from '../ds/components'
 import { DsBackRow } from '../ds/DsBackRow'
 import { formatNumericDate, t, useLocale } from '../i18n'
+import { buildLearningPortalModel, formatLevelHeading } from '../learning/model'
 import { StageModeControl } from './MissionFields'
 import { MissionMap } from './MissionMap'
 import {
@@ -369,6 +370,7 @@ export function ProjectsFolderLevel({
   onNavigate,
   onOpenEditor,
   onSwipeDeleteProject,
+  onOpenLearningTrack,
   onCreate,
 }: {
   snapshot: Dataset
@@ -392,6 +394,7 @@ export function ProjectsFolderLevel({
   onNavigate: (loc: ProjectLocation) => void
   onOpenEditor: (editor: ProjectEditorTarget) => void
   onSwipeDeleteProject: (project: Project) => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
   onCreate?: () => void
 }) {
   const locale = useLocale()
@@ -402,6 +405,10 @@ export function ProjectsFolderLevel({
     })
   const offerQueue = filter === 'active' && folderProjects.some(p => getProjectLifecycle(p) === 'queued')
   const visibleFolderProjects = folderProjects.filter(p => isProjectVisibleInFilter(p, filter))
+  const learningFilter = filter === 'completed' ? 'completed' : filter === 'all' ? 'all' : 'active'
+  const folderTracks = onOpenLearningTrack
+    ? buildLearningPortalModel(snapshot, todayIso, activeFolder.id, learningFilter).folders[0]?.tracks ?? []
+    : []
 
   return (
     <>
@@ -456,7 +463,7 @@ export function ProjectsFolderLevel({
       ) : (
         <>
           <LifecycleFilterBar filter={filter} counts={lifecycleCounts} onSelect={onSelectFilter} />
-          {visibleFolderProjects.length > 0 ? (
+          {visibleFolderProjects.length > 0 && (
             <ProjectStatusSections
               projects={folderProjects}
               graph={graph}
@@ -473,7 +480,47 @@ export function ProjectsFolderLevel({
                 projectDragProps,
               }}
             />
-          ) : (
+          )}
+          {folderTracks.length > 0 && onOpenLearningTrack && (
+            <div className="proj-section">
+              <h3 className="ds-t-meta">{t('learning.roadmap.linkedCourses', undefined, locale)}</h3>
+              <div className="proj-card-list">
+                {folderTracks.map(resolvedTrack => (
+                  <DsCard key={resolvedTrack.track.id}>
+                    <div className="ds-stack-2">
+                      <button
+                        type="button"
+                        className="learn-link-btn"
+                        onClick={() => onOpenLearningTrack(resolvedTrack.track.id, resolvedTrack.activeLevel?.level.id)}
+                      >
+                        <DsIcon name="learning" size={16} />
+                        <strong>{resolvedTrack.track.title}</strong>
+                        {resolvedTrack.totalLevels > 0 && (
+                          <span className="ds-t-meta ds-num">
+                            {t('learning.board.levelsCount', { done: resolvedTrack.doneLevels, total: resolvedTrack.totalLevels }, locale)}
+                          </span>
+                        )}
+                      </button>
+                      {resolvedTrack.levels.length > 0 && (
+                        <ul className="ds-row-list">
+                          {resolvedTrack.levels.map(lv => (
+                            <DsRow
+                              key={lv.level.id}
+                              title={formatLevelHeading(lv.level)}
+                              done={lv.state === 'done'}
+                              trailingAction={<DsIcon name={lv.state === 'locked' ? 'lock' : 'chevronRight'} size={15} />}
+                              onTap={() => onOpenLearningTrack(resolvedTrack.track.id, lv.level.id)}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </DsCard>
+                ))}
+              </div>
+            </div>
+          )}
+          {visibleFolderProjects.length === 0 && folderTracks.length === 0 && (
             <DsEmptyState
               icon="projects"
               message={

@@ -1572,14 +1572,22 @@ export class PlannerCommands {
       return { ...outcome, routineAutoMarked, correctCount, totalQuestions: quiz.questions.length, scorePercent, passed, results }
     })
   }
-  completeLearningTopicManually(topicId: string) {
+  completeLearningTopicManually(topicId: string, options?: { force?: boolean }) {
     return this.write(async () => {
       const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
       const req = evaluateTopicRequirements(topic)
-      if (req.hasAnyRequirement) {
+      if (req.hasAnyRequirement && !options?.force) {
         throw new StorageError('validation', t('learning.manualCompleteOnlyEmpty'))
       }
       if (topic.completedAt) return { ...(await this.syncTopicAndLevelCompletion(topicId, today, true)), routineAutoMarked: null }
+      if (req.hasAnyRequirement && options?.force) {
+        await this.patch('learningTopics', topicId, {
+          theoryResources: topic.theoryResources.map(item => ({ ...item, completed: true })),
+          practiceItems: topic.practiceItems.map(item => ({ ...item, completed: true })),
+          externalTests: topic.externalTests.map(item => ({ ...item, passed: true })),
+          ...(topic.quiz && !topic.quiz.passedAt ? { quiz: { ...topic.quiz, passedAt: now() } } : {}),
+        })
+      }
       await this.patch('learningTopics', topicId, {
         completedAt: now(),
         reviewStage: 0,

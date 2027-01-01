@@ -424,6 +424,46 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--node-accent) 55%, transparent);
 }
 
+.road-mm-course-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.road-mm-course-head > .ds-icon {
+  color: color-mix(in srgb, var(--node-accent) 75%, var(--ds-text));
+  flex-shrink: 0;
+}
+
+.road-mm-stage-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 18px;
+  padding-inline: 5px;
+  margin-top: 1px;
+  border-radius: 5px;
+  font-size: 0.64rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--node-accent) 18%, var(--ds-surface-2));
+  color: color-mix(in srgb, var(--node-accent) 75%, var(--ds-text));
+}
+
+.road-mm-stage[data-tone="done"] .road-mm-stage-code {
+  background: color-mix(in srgb, var(--ds-complete) 18%, var(--ds-surface-2));
+  color: var(--ds-complete);
+}
+
+.road-mm-stage[data-tone="blocked"] .road-mm-stage-code {
+  background: var(--ds-surface-3);
+  color: var(--ds-meta);
+}
+
 .road-mm-stage-badge {
   width: 18px;
   height: 18px;

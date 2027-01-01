@@ -36,7 +36,6 @@ export function LearningView({
   folderJumpRequest,
   levelJumpRequest,
   onHeaderBackChange,
-  onScheduleTask,
   onOpenGoal,
   onOpenAssistantSettings,
 }: {
@@ -46,7 +45,6 @@ export function LearningView({
   folderJumpRequest?: { folderId: string | null; serial: number }
   levelJumpRequest?: { trackId: string; levelId: string; serial: number }
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
-  onScheduleTask?: (taskId: string) => void
   onOpenGoal?: (goalId: string) => void
   onOpenAssistantSettings: () => void
 }) {
@@ -61,6 +59,7 @@ export function LearningView({
   const [aiSheet, setAiSheet] = useState<{ open: boolean; folderId?: string | null }>({ open: false })
   const [trackEditor, setTrackEditor] = useState<{ open: boolean; trackId?: string; folderId?: string | null }>({ open: false })
   const [levelEditor, setLevelEditor] = useState<{ open: boolean; trackId?: string }>({ open: false })
+  const [boardSelectionRequest, setBoardSelectionRequest] = useState<{ kind: 'lockedLevel'; trackId: string; levelId: string; serial: number } | null>(null)
   const [mobileMenu, setMobileMenu] = useState<'filter' | 'add' | null>(null)
 
   const swipeRef = useRef<HTMLElement>(null)
@@ -113,10 +112,31 @@ export function LearningView({
   }, [folderJumpRequest, goBackToBoard])
 
   useEffect(() => {
-    if (!levelJumpRequest || levelJumpRequest.serial === prevLevelJumpRef.current) return
+    if (!model || !levelJumpRequest || levelJumpRequest.serial === prevLevelJumpRef.current) return
     prevLevelJumpRef.current = levelJumpRequest.serial
-    openLevel(levelJumpRequest.trackId, levelJumpRequest.levelId)
-  }, [levelJumpRequest, openLevel])
+    const targetTrack = model.tracksById.get(levelJumpRequest.trackId)
+    const targetLevel = model.levelsById.get(levelJumpRequest.levelId)
+    if (folderFilter && targetTrack && targetTrack.folderKey !== folderFilter) {
+      setFolderFilter('')
+    }
+    if (targetTrack && statusFilter === 'active') {
+      const allDone = targetTrack.totalLevels > 0 && targetTrack.doneLevels === targetTrack.totalLevels
+      if (targetTrack.track.status === 'completed' || targetTrack.track.completedAt !== null || allDone) {
+        setStatusFilter('all')
+      }
+    }
+    if (targetLevel?.state === 'locked') {
+      goBackToBoard()
+      setBoardSelectionRequest(prev => ({
+        kind: 'lockedLevel',
+        trackId: levelJumpRequest.trackId,
+        levelId: levelJumpRequest.levelId,
+        serial: (prev?.serial ?? 0) + 1,
+      }))
+    } else {
+      openLevel(levelJumpRequest.trackId, levelJumpRequest.levelId)
+    }
+  }, [model, levelJumpRequest, folderFilter, statusFilter, goBackToBoard, openLevel])
 
   useEffect(() => {
     if (!onHeaderBackChange) return
@@ -168,13 +188,13 @@ export function LearningView({
     <section ref={swipeRef} className="learning-view" aria-label={t('nav.learning', undefined, locale)}>
       {showLevelPage ? (
         <LearningLevelPage
+          isActive={isActive}
           resolvedTrack={activeTrack}
           resolvedLevel={activeLevel}
           nextUnlockedLevel={nextUnlockedLevel}
           initialTopicId={focusTopicId}
           onOpenLevel={nextLevelId => openLevel(activeTrack.track.id, nextLevelId)}
           onBackToBoard={goBackToBoard}
-          onScheduleTask={onScheduleTask}
           onOpenGoal={onOpenGoal}
           onOpenAssistantSettings={onOpenAssistantSettings}
         />
@@ -184,6 +204,7 @@ export function LearningView({
           isActive={isActive}
           folderFilter={folderFilter}
           statusFilter={statusFilter}
+          selectionRequest={boardSelectionRequest}
           onFolderChange={setFolderFilter}
           onStatusChange={setStatusFilter}
           onOpenLevel={(trackId, levelId) => openLevel(trackId, levelId)}

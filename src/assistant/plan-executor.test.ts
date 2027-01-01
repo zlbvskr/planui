@@ -1,12 +1,14 @@
+import 'fake-indexeddb/auto'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import type { GenerateContentResponse } from '@google/genai'
 import { appendMessage, applyMemoryProposal } from '../data/assistant'
 import type { AssistantMemoryRow } from '../data/assistant-schema'
-import type { PlannerCommands } from '../data/commands'
-import type { PlannerDatabase } from '../data/database'
+import { PlannerCommands } from '../data/commands'
+import { PlannerDatabase } from '../data/database'
 import { StorageError } from '../data/errors'
+import { readDataset } from '../data/repository'
 import { TaskSchema } from '../domain/schemas'
 import type { Dataset, TableName } from '../domain/types'
 import { getLocale, setLocale } from '../i18n'
@@ -19,7 +21,15 @@ import {
   formatPlanExecutionError,
   validatePendingPlanForDataset,
 } from './plan-executor'
-import { DELETE_TOOL_NAMES, queryDatabaseRecords, WRITE_TOOL_NAMES } from './tools'
+import {
+  BASE_ASSISTANT_SYSTEM_PROMPT,
+  DELETE_TOOL_NAMES,
+  EDITABLE_DB_TABLES,
+  READ_TOOL_NAMES,
+  WRITE_TOOL_NAMES,
+  executeReadTool,
+  queryDatabaseRecords,
+} from './tools'
 
 const NOW = '2026-12-08T10:00:00.000000000Z'
 
@@ -1040,6 +1050,258 @@ test('createShiftTemplate accepts dayMark templates without explicit times', asy
   assert.equal(created[0]?.input.startTime, '00:00')
   assert.equal(created[0]?.input.endTime, '23:59')
   assert.equal(created[0]?.input.endDayOffset, 0)
+})
+
+test('assistant system prompt and tool registries include full Learning Portal support', () => {
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /18 таблиць/)
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /learningTracks/)
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /learningLevels/)
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /learningTopics/)
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /readLearningPortal/)
+  assert.match(BASE_ASSISTANT_SYSTEM_PROMPT, /НЕ створюй задачі у Дні/)
+
+  assert.equal(READ_TOOL_NAMES.has('readLearningPortal'), true)
+  for (const name of ['deleteLearningTrack', 'deleteLearningLevel', 'deleteLearningTopic']) {
+    assert.equal(DELETE_TOOL_NAMES.has(name), true)
+    assert.equal(WRITE_TOOL_NAMES.has(name), true)
+  }
+  for (const table of ['learningTracks', 'learningLevels', 'learningTopics'] as const) {
+    assert.equal((EDITABLE_DB_TABLES as readonly string[]).includes(table), true)
+  }
+})
+
+test('assistant creates, reads, edits, appends items, completes, undoes, and cascades deletes for Learning Portal', async t => {
+  const db = new PlannerDatabase('assistant-learning-' + crypto.randomUUID())
+  t.after(() => db.delete())
+  const commands = new PlannerCommands(db)
+  await commands.initialize('Europe/Kyiv')
+
+  const spheres = await db.entity('spheres').toArray()
+  const folders = await db.entity('folders').toArray()
+  const folder = folders[0]!
+  const sphere = spheres.find(s => s.id === folder.sphereId) ?? spheres[0]!
+  const goal = await commands.create('goals', {
+    title: 'Впевнена англійська',
+    sphereId: sphere.id,
+    folderId: null,
+    projectId: null,
+    folderActiveOnly: false,
+    finance: null,
+    measure: null,
+    startDate: '2026-12-01',
+    deadline: null,
+    completedAt: null,
+    archivedAt: null,
+    order: 0,
+  })
+  const routine = await commands.create('routines', {
+    title: 'Англійська практика',
+    kind: 'daily',
+    weeklyTarget: null,
+  })
+
+  // 1. Multi-step $alias course creation with auto-inferred trackId on topic
+  const initialDs = await readDataset(db)
+  const createPlan = buildPendingPlanFromDataset(
+    initialDs,
+    [
+      {
+        name: 'createLearningTrack',
+        args: {
+          saveAs: 'eng',
+          title: 'English B2',
+          folderId: folder.id,
+          goalId: goal.id,
+          routineId: routine.id,
+          profile: {
+            goal: 'Work fluency',
+            currentLevel: 'A2',
+            preferredFormats: ['video', 'practiceFirst'],
+            methodologySummary: 'Short active recall sessions',
+          },
+        },
+      },
+      {
+        name: 'createLearningLevel',
+        args: {
+          saveAs: 'lv1',
+          trackId: '$eng',
+          code: 'A1–A2',
+          title: 'Foundation',
+          outcome: 'Speak clearly about daily topics',
+        },
+      },
+      {
+        name: 'createLearningTopic',
+        args: {
+          levelId: '$lv1',
+          title: 'Present Simple vs Continuous',
+          estimatedMinutes: 25,
+          theoryResources: [{ title: 'Visual guide', kind: 'interactive', searchQuery: 'present simple vs continuous interactive' }],
+          practiceItems: [{ title: '3-sentence contrast', kind: 'recall', instructions: 'Compare routine vs right now' }],
+          quiz: {
+            passScorePercent: 80,
+            questions: [{ prompt: 'Right now I ___ coding.', options: ['am', 'do'], correctIndex: 0 }],
+          },
+        },
+      },
+      {
+        name: 'createLearningLevel',
+        args: {
+          trackId: '$eng',
+          code: 'B1',
+          title: 'Confidence',
+        },
+      },
+    ],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(createPlan.validationErrors, [])
+  assert.equal(createPlan.createCount, 4)
+
+  let undoFn: (() => Promise<void>) | undefined
+  const appliedCreate = await applyPendingPlan({
+    db,
+    commands,
+    plan: createPlan,
+    locale: 'uk',
+    defaultTimeZone: 'Europe/Kyiv',
+    onShowUndo: toast => { undoFn = toast.onUndo },
+  })
+  assert.equal(appliedCreate.ok, true)
+  assert.ok(undoFn)
+
+  const tracks = await db.entity('learningTracks').toArray()
+  const levels = (await db.entity('learningLevels').toArray()).sort((a, b) => a.order - b.order)
+  const topics = await db.entity('learningTopics').toArray()
+  assert.equal(tracks.length, 1)
+  assert.equal(levels.length, 2)
+  assert.equal(topics.length, 1)
+  assert.equal(topics[0]!.trackId, tracks[0]!.id)
+  assert.equal(topics[0]!.levelId, levels[0]!.id)
+
+  // Verify readLearningPortal returns resolved stage states and full topic details when trackId is passed
+  const readRes = await executeReadTool(db, 'readLearningPortal', { trackId: tracks[0]!.id }, 'Europe/Kyiv') as {
+    tracks: Array<{
+      id: string
+      levels: Array<{ id: string; state: string; topics?: Array<{ id: string; title: string; remainingRequirements: string[] }> }>
+    }>
+  }
+  assert.equal(readRes.tracks.length, 1)
+  assert.equal(readRes.tracks[0]!.levels[0]!.state, 'active')
+  assert.equal(readRes.tracks[0]!.levels[1]!.state, 'locked')
+  assert.equal(readRes.tracks[0]!.levels[0]!.topics?.[0]?.title, 'Present Simple vs Continuous')
+
+  // Verify atomic Undo rolls back all 3 learning tables cleanly
+  await undoFn!()
+  assert.equal((await db.entity('learningTracks').toArray()).length, 0)
+  assert.equal((await db.entity('learningLevels').toArray()).length, 0)
+  assert.equal((await db.entity('learningTopics').toArray()).length, 0)
+
+  // Re-apply to test partial profile edit, append items, force complete, and universal delete expansion
+  const reApplied = await applyPendingPlan({
+    db,
+    commands,
+    plan: buildPendingPlanFromDataset(await readDataset(db), createPlan.writes, {}, 'uk', 'Europe/Kyiv'),
+    locale: 'uk',
+    defaultTimeZone: 'Europe/Kyiv',
+  })
+  assert.equal(reApplied.ok, true)
+
+  const track = (await db.entity('learningTracks').toArray())[0]!
+  const levelList = (await db.entity('learningLevels').toArray()).sort((a, b) => a.order - b.order)
+  const topic = (await db.entity('learningTopics').toArray())[0]!
+
+  // 2. Partial profile edit preserves untouched fields, append keeps existing items, force-complete unlocks next level & marks routine
+  const updatePlan = buildPendingPlanFromDataset(
+    await readDataset(db),
+    [
+      {
+        name: 'editDatabaseRecord',
+        args: {
+          table: 'learningTracks',
+          id: track.id,
+          changes: { profile: { currentLevel: 'B1' } },
+        },
+      },
+      {
+        name: 'addLearningTopicItems',
+        args: {
+          topicId: topic.id,
+          theoryResources: [{ title: 'Short YouTube breakdown', kind: 'youtube', searchQuery: 'present simple continuous youtube' }],
+        },
+      },
+      {
+        name: 'completeLearningTopic',
+        args: { id: topic.id },
+      },
+    ],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(updatePlan.validationErrors, [])
+  assert.equal(updatePlan.writes[0]!.name, 'editLearningTrack')
+  assert.match(updatePlan.items[1]!.detail ?? '', /Матеріалів: 1/)
+
+  const appliedUpdate = await applyPendingPlan({
+    db,
+    commands,
+    plan: updatePlan,
+    locale: 'uk',
+    defaultTimeZone: 'Europe/Kyiv',
+  })
+  assert.equal(appliedUpdate.ok, true)
+
+  const trackAfter = (await db.entity('learningTracks').get(track.id))!
+  assert.equal(trackAfter.profile.currentLevel, 'B1')
+  assert.equal(trackAfter.profile.goal, 'Work fluency')
+  assert.equal(trackAfter.profile.methodologySummary, 'Short active recall sessions')
+
+  const topicAfter = (await db.entity('learningTopics').get(topic.id))!
+  assert.equal(topicAfter.theoryResources.length, 2)
+  assert.ok(topicAfter.completedAt)
+  assert.ok(topicAfter.theoryResources.every(item => item.completed))
+  assert.ok(topicAfter.quiz?.passedAt)
+
+  const level1After = (await db.entity('learningLevels').get(levelList[0]!.id))!
+  assert.ok(level1After.completedAt)
+  assert.equal((await db.entity('routineMarks').toArray()).length, 1)
+
+  // 3. deleteDatabaseRecords expands for learning tables with cascade details
+  const deletePlan = buildPendingPlanFromDataset(
+    await readDataset(db),
+    [
+      { name: 'deleteDatabaseRecords', args: { table: 'learningTracks', ids: [track.id] } },
+      { name: 'deleteDatabaseRecords', args: { table: 'learningLevels', ids: [levelList[0]!.id] } },
+      { name: 'deleteDatabaseRecords', args: { table: 'learningTopics', ids: [topic.id] } },
+    ],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+  assert.deepEqual(deletePlan.validationErrors, [])
+  assert.equal(deletePlan.deleteCount, 3)
+  assert.equal(deletePlan.writes[0]!.name, 'deleteLearningTrack')
+  assert.equal(deletePlan.writes[1]!.name, 'deleteLearningLevel')
+  assert.equal(deletePlan.writes[2]!.name, 'deleteLearningTopic')
+  assert.match(deletePlan.items[0]!.detail ?? '', /рівнів — 2, тем — 1/)
+  assert.match(deletePlan.items[1]!.detail ?? '', /1/)
+
+  const trackDeleteOnly = buildPendingPlanFromDataset(
+    await readDataset(db),
+    [{ name: 'deleteDatabaseRecords', args: { table: 'learningTracks', ids: [track.id] } }],
+    {},
+    'uk',
+    'Europe/Kyiv',
+  )
+  const deletedRes = await applyPendingPlan({ db, commands, plan: trackDeleteOnly, locale: 'uk', defaultTimeZone: 'Europe/Kyiv' })
+  assert.equal(deletedRes.ok, true)
+  assert.equal((await db.entity('learningTracks').toArray()).length, 0)
+  assert.equal((await db.entity('learningLevels').toArray()).length, 0)
+  assert.equal((await db.entity('learningTopics').toArray()).length, 0)
 })
 
 

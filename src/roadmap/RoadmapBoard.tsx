@@ -3,6 +3,7 @@ import { DsIcon, DsIconButton, DsProgress } from '../ds/components'
 import { InlineContentsButton } from '../ds/InlineContentsButton'
 import { formatPlural, t, useLocale } from '../i18n'
 import { blockerTitle } from '../projects/projectHelpers'
+import { formatLevelHeading } from '../learning/model'
 import {
   deadlineGap, isProjectPaused, resolveRoadmapStatus, roadmapDate,
   type RoadmapNode,
@@ -10,7 +11,7 @@ import {
 import type { TreeProps } from './RoadmapTree'
 import './board.css'
 
-type Actions = Pick<TreeProps, 'showDetails' | 'schedule' | 'selectedKey'>
+type Actions = Pick<TreeProps, 'showDetails' | 'schedule' | 'selectedKey' | 'openLearningLevel'>
 
 function TaskRow({ node, nextId, actions }: {
   node: RoadmapNode
@@ -155,6 +156,109 @@ function BoardProject({ project, goals, actions }: {
   )
 }
 
+function BoardLearningTrack({ track, goals, actions }: {
+  track: RoadmapNode
+  goals: RoadmapNode[]
+  actions: Actions
+}) {
+  const locale = useLocale()
+  const id = useId()
+  const { tone } = resolveRoadmapStatus(track)
+  const [override, setOverride] = useState<boolean>()
+  const expanded = override ?? tone !== 'done'
+  const hasContents = track.children.length > 0
+  const selected = actions.selectedKey === track.id
+  const routine = track.learningTrack?.routine
+
+  return (
+    <article
+      className="board-project board-course"
+      data-tone={tone}
+      data-selected={selected}
+      data-linked={goals.some(goal => goal.id === actions.selectedKey)}
+      aria-label={track.title}
+    >
+      <div className="board-project-head">
+        <button type="button" className="board-project-open" onClick={() => actions.showDetails({ kind: 'node', id: track.id })}>
+          <span className="board-course-title-row">
+            <DsIcon name="learning" size={16} />
+            <strong>{track.title}</strong>
+          </span>
+          <span className="board-project-meta">
+            {track.summary && <span>{track.summary}</span>}
+            {routine && (
+              <span className="board-course-routine">
+                <DsIcon name="repeat" size={12} />
+                {routine.title}
+              </span>
+            )}
+          </span>
+        </button>
+        {hasContents ? (
+          <InlineContentsButton title={track.title} expanded={expanded} controls={id} onToggle={() => setOverride(!expanded)} />
+        ) : (
+          <DsIconButton
+            aria-label={t('common.moreActions', { title: track.title }, locale)}
+            onClick={() => actions.showDetails({ kind: 'node', id: track.id })}
+          >
+            <DsIcon name="more" size={17} />
+          </DsIconButton>
+        )}
+      </div>
+      {track.progress !== null && (
+        <DsProgress
+          value={track.progress * 100}
+          color="var(--folder-color)"
+          label={t('format.progressTitle', { title: track.title }, locale)}
+        />
+      )}
+      {hasContents && (
+        <div id={id} hidden={!expanded} className="board-steps">
+          {expanded && (
+            <ol className="board-course-levels" aria-label={t('learning.roadmap.levelsHeading', undefined, locale)}>
+              {track.children.map(levelNode => {
+                const lv = levelNode.learningLevel
+                if (!lv) return null
+                const { tone: levelTone } = resolveRoadmapStatus(levelNode)
+                const heading = formatLevelHeading(lv.level)
+                return (
+                  <li key={levelNode.id} className="board-stage board-course-level" data-tone={levelTone}>
+                    <button
+                      type="button"
+                      className="board-course-level-btn"
+                      data-selected={actions.selectedKey === levelNode.id}
+                      aria-label={t('learning.roadmap.openStageAria', { title: heading }, locale)}
+                      onClick={() => {
+                        if (actions.openLearningLevel) {
+                          actions.openLearningLevel(lv.level.trackId, lv.level.id)
+                        } else {
+                          actions.showDetails({ kind: 'node', id: levelNode.id })
+                        }
+                      }}
+                    >
+                      <span className="board-stage-code">
+                        {levelTone === 'done' && <DsIcon name="check" size={12} />}
+                        <span>{lv.level.code || (levelTone === 'done' ? '' : String(lv.index + 1))}</span>
+                      </span>
+                      <span className="board-course-level-title">{lv.level.title}</span>
+                      <span className="board-course-level-trailing" aria-hidden="true">
+                        <DsIcon
+                          name={levelTone === 'blocked' ? 'lock' : 'chevronRight'}
+                          size={levelTone === 'blocked' ? 13 : 14}
+                        />
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </div>
+      )}
+    </article>
+  )
+}
+
 export function RoadmapBoard(props: TreeProps & { chooseFolder: (id: string) => void }) {
   const { model, folderFilter, showDetails, expanded, expand, onAddProject, selectedKey, chooseFolder } = props
   const folders = model.folders
@@ -193,10 +297,12 @@ export function RoadmapBoard(props: TreeProps & { chooseFolder: (id: string) => 
                     {goal.progress !== null && <small className="ds-num">{Math.round(goal.progress * 100)}%</small>}
                   </button>
                 ))}
-                {group.projects.length ? (
+                {group.projects.length || group.learningTracks.length ? (
                   <div className="board-projects">
                     {group.projects.map(project =>
                       <BoardProject key={project.id} project={project} actions={props} goals={model.goalsByProject.get(project.id) ?? []} />)}
+                    {group.learningTracks.map(track =>
+                      <BoardLearningTrack key={track.id} track={track} actions={props} goals={model.goalsByTrack.get(track.id) ?? []} />)}
                   </div>
                 ) : !group.goals.length && (
                   <button className="board-empty" type="button" onClick={() => onAddProject(group)}>

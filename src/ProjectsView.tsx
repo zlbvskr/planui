@@ -1057,6 +1057,7 @@ export function ProjectsView({
                 onNavigate={loc => navigateTo(loc)}
                 onOpenEditor={setEditor}
                 onSwipeDeleteProject={handleSwipeDeleteProject}
+                onOpenLearningTrack={onOpenLearningTrack}
                 onCreate={() => setCreateOpen(true)}
               />
             )}

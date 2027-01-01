@@ -10,8 +10,18 @@ import { readDataset } from '../data/repository'
 import { checkGenericInput, taskCreateInput, taskEditInput } from '../domain/command-inputs'
 import { validateDataset } from '../domain/integrity'
 import { detectDependencyCycles, getProjectLifecycle } from '../domain/mission-graph'
-import { DateOnly, schemas, tableNames } from '../domain/schemas'
+import {
+  DateOnly,
+  LEARNING_FORMAT_TAGS,
+  LEARNING_PRACTICE_KINDS,
+  LEARNING_RESOURCE_KINDS,
+  LearningProfileSchema,
+  UUID,
+  schemas,
+  tableNames,
+} from '../domain/schemas'
 import type { Dataset, Entities, Inputs, TableName } from '../domain/types'
+import { formatLevelHeading, sanitizeExternalUrl } from '../learning/model'
 import { formatInstantDateTime, getLocale, t, type Locale, type TranslationKey } from '../i18n'
 import { getTimeFormatPreference } from '../settings/preferences'
 import { deepEqualSyncValue } from '../sync/types'
@@ -133,6 +143,9 @@ const TABLE_TO_DELETE_TOOL: Partial<Record<TableName, string>> = {
   routineMarks: 'deleteRoutineMark',
   shifts: 'deleteShift',
   shiftTemplates: 'deleteShiftTemplate',
+  learningTracks: 'deleteLearningTrack',
+  learningLevels: 'deleteLearningLevel',
+  learningTopics: 'deleteLearningTopic',
 }
 
 const TABLE_TO_EDIT_TOOL: Partial<Record<TableName, string>> = {
@@ -147,6 +160,9 @@ const TABLE_TO_EDIT_TOOL: Partial<Record<TableName, string>> = {
   wishFolders: 'editWishFolder',
   routines: 'editRoutine',
   shiftTemplates: 'editShiftTemplate',
+  learningTracks: 'editLearningTrack',
+  learningLevels: 'editLearningLevel',
+  learningTopics: 'editLearningTopic',
 }
 
 export function expandWriteCalls(writes: readonly ProposedWriteCall[]): ProposedWriteCall[] {
@@ -210,6 +226,9 @@ const NULLABLE_STRING_FIELDS = new Set([
   'projectId',
   'stageId',
   'folderId',
+  'goalId',
+  'routineId',
+  'code',
   'budgetGoalId',
   'wishFolderId',
   'parentFolderId',
@@ -276,8 +295,11 @@ function sanitizeFieldMap(raw: Record<string, unknown>): Record<string, unknown>
     if (NON_NULLABLE_OPTIONAL_FIELDS.has(key) && (value === null || (typeof value === 'string' && value.trim().length === 0))) {
       continue
     }
-    if ((key === 'number' || key === 'weeklyTarget') && value === '') {
+    if ((key === 'number' || key === 'weeklyTarget' || key === 'estimatedHours') && value === '') {
       out[key] = null
+      continue
+    }
+    if (key === 'estimatedMinutes' && (value === '' || value === null || typeof value !== 'number' || !Number.isFinite(value) || value <= 0)) {
       continue
     }
     if (key === 'number' && typeof value === 'number' && (!Number.isInteger(value) || value <= 0)) {
@@ -350,11 +372,172 @@ function sanitizeFieldMap(raw: Record<string, unknown>): Record<string, unknown>
   return out
 }
 
+const VALID_LEARNING_FORMATS = new Set<string>(LEARNING_FORMAT_TAGS)
+const VALID_LEARNING_RESOURCE_KINDS = new Set<string>(LEARNING_RESOURCE_KINDS)
+const VALID_LEARNING_PRACTICE_KINDS = new Set<string>(LEARNING_PRACTICE_KINDS)
+
+function validUuidOrNew(raw: unknown): string {
+  return typeof raw === 'string' && UUID.safeParse(raw).success ? raw : crypto.randomUUID()
+}
+
+function clampString(raw: unknown, max: number): string {
+  return typeof raw === 'string' ? raw.trim().slice(0, max) : ''
+}
+
+function normalizeLearningProfile(raw: unknown, existing?: unknown) {
+  const baseObj = existing && typeof existing === 'object' && !Array.isArray(existing)
+    ? existing as Record<string, unknown>
+    : {}
+  const incoming = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : {}
+  const merged = { ...baseObj, ...incoming }
+  const preferredFormats = Array.isArray(merged.preferredFormats)
+    ? [...new Set(merged.preferredFormats.filter((tag): tag is (typeof LEARNING_FORMAT_TAGS)[number] => typeof tag === 'string' && VALID_LEARNING_FORMATS.has(tag)))].slice(0, 8)
+    : []
+  const weeklyHours = typeof merged.weeklyHours === 'number' && Number.isFinite(merged.weeklyHours) && merged.weeklyHours > 0
+    ? Math.min(100, merged.weeklyHours)
+    : null
+  const sessionMinutes = typeof merged.sessionMinutes === 'number' && Number.isInteger(merged.sessionMinutes) && merged.sessionMinutes >= 10 && merged.sessionMinutes <= 180
+    ? merged.sessionMinutes
+    : merged.sessionMinutes === null
+      ? null
+      : undefined
+  return LearningProfileSchema.parse({
+    goal: clampString(merged.goal, 600),
+    currentLevel: clampString(merged.currentLevel, 300),
+    preferredFormats,
+    avoidNotes: clampString(merged.avoidNotes, 2000),
+    weeklyHours,
+    ...(sessionMinutes !== undefined ? { sessionMinutes } : {}),
+    methodologySummary: clampString(merged.methodologySummary, 4000),
+  })
+}
+
+function normalizeLearningResource(item: unknown) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+  const rec = item as Record<string, unknown>
+  const title = clampString(rec.title, 1000)
+  if (!title) return null
+  const kind = typeof rec.kind === 'string' && VALID_LEARNING_RESOURCE_KINDS.has(rec.kind)
+    ? rec.kind as (typeof LEARNING_RESOURCE_KINDS)[number]
+    : 'site'
+  return {
+    id: validUuidOrNew(rec.id),
+    title,
+    kind,
+    url: sanitizeExternalUrl(typeof rec.url === 'string' ? rec.url : null),
+    searchQuery: clampString(rec.searchQuery, 300),
+    durationLabel: clampString(rec.durationLabel, 60),
+    whyRecommended: clampString(rec.whyRecommended, 500),
+    activePrompt: clampString(rec.activePrompt, 500),
+    completed: Boolean(rec.completed),
+  }
+}
+
+function normalizeLearningPractice(item: unknown) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+  const rec = item as Record<string, unknown>
+  const title = clampString(rec.title, 1000)
+  if (!title) return null
+  const kind = typeof rec.kind === 'string' && VALID_LEARNING_PRACTICE_KINDS.has(rec.kind)
+    ? rec.kind as (typeof LEARNING_PRACTICE_KINDS)[number]
+    : 'exercise'
+  return {
+    id: validUuidOrNew(rec.id),
+    title,
+    kind,
+    instructions: clampString(rec.instructions, 1200),
+    url: sanitizeExternalUrl(typeof rec.url === 'string' ? rec.url : null),
+    searchQuery: clampString(rec.searchQuery, 300),
+    completed: Boolean(rec.completed),
+  }
+}
+
+function normalizeLearningExternalTest(item: unknown) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+  const rec = item as Record<string, unknown>
+  const title = clampString(rec.title, 1000)
+  if (!title) return null
+  return {
+    id: validUuidOrNew(rec.id),
+    title,
+    url: sanitizeExternalUrl(typeof rec.url === 'string' ? rec.url : null),
+    searchQuery: clampString(rec.searchQuery, 300),
+    description: clampString(rec.description, 500),
+    passed: Boolean(rec.passed),
+    scoreNote: clampString(rec.scoreNote, 120),
+  }
+}
+
+function normalizeLearningQuiz(raw: unknown) {
+  if (raw === null) return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as Record<string, unknown>
+  if (!Array.isArray(rec.questions)) return null
+  const questions = rec.questions
+    .map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return null
+      const q = item as Record<string, unknown>
+      const prompt = clampString(q.prompt, 1000)
+      if (!prompt || !Array.isArray(q.options)) return null
+      const options = q.options
+        .map(opt => clampString(opt, 400))
+        .filter(Boolean)
+        .slice(0, 6)
+      if (options.length < 2) return null
+      const correctIndex = typeof q.correctIndex === 'number' && Number.isInteger(q.correctIndex)
+        ? q.correctIndex
+        : -1
+      if (correctIndex < 0 || correctIndex >= options.length) return null
+      return {
+        id: validUuidOrNew(q.id),
+        prompt,
+        options,
+        correctIndex,
+        explanation: clampString(q.explanation, 1000),
+      }
+    })
+    .filter((q): q is NonNullable<typeof q> => q !== null)
+    .slice(0, 20)
+  if (questions.length === 0) return null
+  const passScorePercent = typeof rec.passScorePercent === 'number' && Number.isInteger(rec.passScorePercent)
+    ? Math.max(50, Math.min(100, rec.passScorePercent))
+    : 80
+  return {
+    passScorePercent,
+    questions,
+    bestScorePercent: typeof rec.bestScorePercent === 'number' ? rec.bestScorePercent : null,
+    lastScorePercent: typeof rec.lastScorePercent === 'number' ? rec.lastScorePercent : null,
+    attemptsCount: typeof rec.attemptsCount === 'number' && Number.isInteger(rec.attemptsCount) && rec.attemptsCount >= 0 ? rec.attemptsCount : 0,
+    passedAt: typeof rec.passedAt === 'string' ? rec.passedAt : null,
+  }
+}
+
+function normalizeLearningTopicContentArrays(target: Record<string, unknown>) {
+  if (Array.isArray(target.theoryResources)) {
+    target.theoryResources = target.theoryResources.map(normalizeLearningResource).filter(Boolean)
+  }
+  if (Array.isArray(target.practiceItems)) {
+    target.practiceItems = target.practiceItems.map(normalizeLearningPractice).filter(Boolean)
+  }
+  if (Array.isArray(target.externalTests)) {
+    target.externalTests = target.externalTests.map(normalizeLearningExternalTest).filter(Boolean)
+  }
+  if ('quiz' in target && target.quiz !== undefined) {
+    target.quiz = normalizeLearningQuiz(target.quiz)
+  }
+  if (typeof target.notes === 'string') {
+    target.notes = target.notes.slice(0, 8000)
+  }
+}
+
 function normalizeCreateInput(
   callName: string,
   rawArgs: Record<string, unknown>,
   defaultTimeZone: string,
   stageProjectById?: ReadonlyMap<string, string>,
+  levelTrackById?: ReadonlyMap<string, string>,
 ): Record<string, unknown> {
   const args = sanitizeFieldMap(rawArgs)
   if (callName === 'createTask') {
@@ -416,12 +599,37 @@ function normalizeCreateInput(
       args.saved = normalizeWishMoneyField(args.saved, typeof args.currency === 'string' ? args.currency : baseCurrency)
     }
   }
+  if (callName === 'createLearningTrack') {
+    args.profile = normalizeLearningProfile(args.profile)
+    if (!asString(args.status)) args.status = 'active'
+    if (args.folderId === undefined) args.folderId = null
+    if (args.goalId === undefined) args.goalId = null
+    if (args.routineId === undefined) args.routineId = null
+  }
+  if (callName === 'createLearningLevel') {
+    if (typeof args.code === 'string') {
+      const trimmed = args.code.trim()
+      args.code = trimmed || null
+    }
+  }
+  if (callName === 'createLearningTopic') {
+    const levelId = asString(args.levelId)
+    if (levelId && !asString(args.trackId)) {
+      const inferredTrackId = levelTrackById?.get(levelId)
+      if (inferredTrackId) args.trackId = inferredTrackId
+    }
+    if (typeof args.estimatedMinutes === 'number' && Number.isFinite(args.estimatedMinutes)) {
+      args.estimatedMinutes = Math.max(1, Math.min(10080, Math.round(args.estimatedMinutes)))
+    }
+    normalizeLearningTopicContentArrays(args)
+  }
   return args
 }
 
 function normalizeEditChanges(
   editTable: TableName,
   rawChanges: Record<string, unknown>,
+  existing?: Record<string, unknown>,
 ): Record<string, unknown> {
   const changes = sanitizeFieldMap(rawChanges)
   if (editTable === 'wishes') {
@@ -440,6 +648,15 @@ function normalizeEditChanges(
     if (!asString(changes.startTime)) changes.startTime = '00:00'
     if (!asString(changes.endTime)) changes.endTime = '23:59'
     if (changes.endDayOffset !== 0 && changes.endDayOffset !== 1) changes.endDayOffset = 0
+  }
+  if (editTable === 'learningTracks' && 'profile' in changes && changes.profile && typeof changes.profile === 'object') {
+    changes.profile = normalizeLearningProfile(changes.profile, existing?.profile)
+  }
+  if (editTable === 'learningTopics') {
+    if (typeof changes.estimatedMinutes === 'number' && Number.isFinite(changes.estimatedMinutes)) {
+      changes.estimatedMinutes = Math.max(1, Math.min(10080, Math.round(changes.estimatedMinutes)))
+    }
+    normalizeLearningTopicContentArrays(changes)
   }
   return changes
 }
@@ -612,6 +829,7 @@ export function validatePendingPlanForDataset(
   const aliases: PlanReferences = new Map()
   const archivedSphereIds = new Set(data.spheres.filter(s => s.archivedAt).map(s => s.id))
   const stageProjectById = new Map<string, string>(data.stages.map(s => [s.id, s.projectId]))
+  const levelTrackById = new Map<string, string>(data.learningLevels.map(l => [l.id, l.trackId]))
   const goalFolders = new Set<string>(data.goals.map(g => g.folderId).filter((id): id is string => Boolean(id)))
 
   const sim: Dataset = {
@@ -655,7 +873,7 @@ export function validatePendingPlanForDataset(
       const editTable = missionEdits[call.name]
 
       if (createTable) {
-        const normalized = normalizeCreateInput(call.name, call.args, defaultTimeZone, stageProjectById)
+        const normalized = normalizeCreateInput(call.name, call.args, defaultTimeZone, stageProjectById, levelTrackById)
         if (createTable === 'spheres') {
           const name = asString(normalized.name)
           if (!name) {
@@ -701,6 +919,14 @@ export function validatePendingPlanForDataset(
         }
         if (createTable === 'stages' && !asString(normalized.projectId)) {
           errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'projectId' }, locale)), stepCtx, locale))
+          continue
+        }
+        if (createTable === 'learningLevels' && !asString(normalized.trackId)) {
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'trackId' }, locale)), stepCtx, locale))
+          continue
+        }
+        if (createTable === 'learningTopics' && !asString(normalized.levelId)) {
+          errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'levelId' }, locale)), stepCtx, locale))
           continue
         }
         if (createTable === 'goals') {
@@ -766,6 +992,16 @@ export function validatePendingPlanForDataset(
           const stageRow = parsed as unknown as Entities['stages']
           stageProjectById.set(syntheticId, stageRow.projectId)
         }
+        if (createTable === 'learningLevels') {
+          const levelRow = parsed as unknown as Entities['learningLevels']
+          levelTrackById.set(syntheticId, levelRow.trackId)
+        }
+        if (createTable === 'learningTopics') {
+          const topicRow = parsed as unknown as Entities['learningTopics']
+          if (levelTrackById.get(topicRow.levelId) !== topicRow.trackId) {
+            throw new Error(t('learning.levelTopicMismatch', undefined, locale))
+          }
+        }
         if (createTable === 'goals') {
           const goalRow = parsed as unknown as Entities['goals']
           if (goalRow.folderId) goalFolders.add(goalRow.folderId)
@@ -791,12 +1027,12 @@ export function validatePendingPlanForDataset(
           errors.push(formatPlanExecutionError(new Error(t('assistant.planInvalidMissingField', { action: call.name, field: 'changes' }, locale)), stepCtx, locale))
           continue
         }
-        const changes = normalizeEditChanges(editTable, rawChanges)
+        const existing = recordsByTable.get(editTable)?.get(id)
+        const changes = normalizeEditChanges(editTable, rawChanges, existing)
         if (editTable === 'tasks') taskEditInput.parse(changes)
         else checkGenericInput(editTable, changes)
         validateMissionReferences(changes, has, locale)
 
-        const existing = recordsByTable.get(editTable)?.get(id)
         if (existing) {
           let mergedChanges = changes
           if (editTable === 'projects') {
@@ -1062,6 +1298,63 @@ export function validatePendingPlanForDataset(
         }
         break
       }
+      case 'deleteLearningTrack': {
+        const id = asString(args.id)
+        if (!id || !has('learningTracks', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
+      case 'completeLearningLevel':
+      case 'deleteLearningLevel': {
+        const id = asString(args.id)
+        if (!id || !has('learningLevels', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
+      case 'completeLearningTopic':
+      case 'reopenLearningTopic':
+      case 'markLearningTopicReviewed':
+      case 'deleteLearningTopic': {
+        const id = asString(args.id)
+        if (!id || !has('learningTopics', id)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+        }
+        break
+      }
+      case 'addLearningTopicItems': {
+        const topicId = asString(args.topicId)
+        if (!topicId || !has('learningTopics', topicId)) {
+          errors.push(t('assistant.planInvalidNotFound', { action: call.name }, locale))
+          break
+        }
+        const theory = Array.isArray(args.theoryResources) ? args.theoryResources.map(normalizeLearningResource).filter(Boolean) : []
+        const practice = Array.isArray(args.practiceItems) ? args.practiceItems.map(normalizeLearningPractice).filter(Boolean) : []
+        const tests = Array.isArray(args.externalTests) ? args.externalTests.map(normalizeLearningExternalTest).filter(Boolean) : []
+        if (theory.length === 0 && practice.length === 0 && tests.length === 0) {
+          errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'theoryResources/practiceItems/externalTests' }, locale))
+          break
+        }
+        const existing = recordsByTable.get('learningTopics')?.get(topicId)
+        if (existing) {
+          try {
+            const parsed = schemas.learningTopics.parse({
+              ...existing,
+              theoryResources: [...(existing.theoryResources as unknown[]), ...theory],
+              practiceItems: [...(existing.practiceItems as unknown[]), ...practice],
+              externalTests: [...(existing.externalTests as unknown[]), ...tests],
+              updatedAt: syntheticNow,
+            }) as Record<string, unknown>
+            recordsByTable.get('learningTopics')!.set(topicId, parsed)
+            const idx = sim.learningTopics.findIndex(item => item.id === topicId)
+            if (idx >= 0) sim.learningTopics[idx] = parsed as unknown as Entities['learningTopics']
+          } catch (error) {
+            errors.push(formatPlanExecutionError(error, stepCtx, locale))
+          }
+        }
+        break
+      }
       case 'deleteDatabaseRecords': {
         errors.push(t('assistant.planInvalidMissingField', { action: call.name, field: 'table/ids' }, locale))
         break
@@ -1123,6 +1416,9 @@ export function buildPendingPlanFromDataset(
     routineMarks,
     shiftTemplates,
     shifts,
+    learningTracks,
+    learningLevels,
+    learningTopics,
   } = data
 
   const titles = new Map<string, string>([
@@ -1137,6 +1433,9 @@ export function buildPendingPlanFromDataset(
     ...routines.map(item => [item.id, item.title] as const),
     ...spheres.map(item => [item.id, item.name] as const),
     ...shiftTemplates.map(item => [item.id, item.label] as const),
+    ...learningTracks.map(item => [item.id, item.title] as const),
+    ...learningLevels.map(item => [item.id, formatLevelHeading(item)] as const),
+    ...learningTopics.map(item => [item.id, item.title] as const),
   ])
   const titleFor = (id: string) => titles.get(id) ?? id
   const taskMap = new Map(tasks.map(item => [item.id, item]))
@@ -1509,6 +1808,111 @@ export function buildPendingPlanFromDataset(
         })
         break
       }
+      case 'deleteLearningTrack': {
+        const id = asString(args.id) ?? ''
+        const levelsCount = learningLevels.filter(l => l.trackId === id).length
+        const topicsCount = learningTopics.filter(topic => topic.trackId === id).length
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'learningTracks',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteLearningTrack', { title: titleFor(id || '…') }, locale),
+          ...(levelsCount > 0 || topicsCount > 0
+            ? { detail: t('assistant.plan.deleteLearningTrackCascadeNote', { levels: levelsCount, topics: topicsCount }, locale) }
+            : {}),
+        })
+        break
+      }
+      case 'completeLearningLevel': {
+        const id = asString(args.id) ?? ''
+        items.push({
+          key,
+          kind: 'edit',
+          entityTable: 'learningLevels',
+          writeIndex: idx,
+          label: t('assistant.plan.completeLearningLevel', { title: titleFor(id || '…') }, locale),
+        })
+        break
+      }
+      case 'deleteLearningLevel': {
+        const id = asString(args.id) ?? ''
+        const topicsCount = learningTopics.filter(topic => topic.levelId === id).length
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'learningLevels',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteLearningLevel', { title: titleFor(id || '…') }, locale),
+          ...(topicsCount > 0
+            ? { detail: t('assistant.plan.deleteLearningLevelCascadeNote', { topics: topicsCount }, locale) }
+            : {}),
+        })
+        break
+      }
+      case 'addLearningTopicItems': {
+        const topicId = asString(args.topicId) ?? ''
+        const theoryCount = Array.isArray(args.theoryResources) ? args.theoryResources.length : 0
+        const practiceCount = Array.isArray(args.practiceItems) ? args.practiceItems.length : 0
+        const testsCount = Array.isArray(args.externalTests) ? args.externalTests.length : 0
+        items.push({
+          key,
+          kind: 'edit',
+          entityTable: 'learningTopics',
+          writeIndex: idx,
+          label: t('assistant.plan.addLearningTopicItems', { title: titleFor(topicId || '…') }, locale),
+          detail: t('assistant.plan.learningItemsSummary', {
+            theory: theoryCount,
+            practice: practiceCount,
+            tests: testsCount,
+          }, locale),
+        })
+        break
+      }
+      case 'completeLearningTopic': {
+        const id = asString(args.id) ?? ''
+        items.push({
+          key,
+          kind: 'edit',
+          entityTable: 'learningTopics',
+          writeIndex: idx,
+          label: t('assistant.plan.completeLearningTopic', { title: titleFor(id || '…') }, locale),
+        })
+        break
+      }
+      case 'reopenLearningTopic': {
+        const id = asString(args.id) ?? ''
+        items.push({
+          key,
+          kind: 'edit',
+          entityTable: 'learningTopics',
+          writeIndex: idx,
+          label: t('assistant.plan.reopenLearningTopic', { title: titleFor(id || '…') }, locale),
+        })
+        break
+      }
+      case 'markLearningTopicReviewed': {
+        const id = asString(args.id) ?? ''
+        items.push({
+          key,
+          kind: 'edit',
+          entityTable: 'learningTopics',
+          writeIndex: idx,
+          label: t('assistant.plan.markLearningTopicReviewed', { title: titleFor(id || '…') }, locale),
+        })
+        break
+      }
+      case 'deleteLearningTopic': {
+        const id = asString(args.id) ?? ''
+        items.push({
+          key,
+          kind: 'delete',
+          entityTable: 'learningTopics',
+          writeIndex: idx,
+          label: t('assistant.plan.deleteLearningTopic', { title: titleFor(id || '…') }, locale),
+        })
+        break
+      }
       default:
         items.push({ key, kind: 'edit', writeIndex: idx, label: call.name })
     }
@@ -1633,6 +2037,7 @@ async function executeWriteCall(
   call: ProposedWriteCall,
   defaultTimeZone: string,
   stageProjectById: Map<string, string>,
+  levelTrackById: Map<string, string>,
 ): Promise<string | undefined> {
   const args = call.args
   switch (call.name) {
@@ -1844,6 +2249,98 @@ async function executeWriteCall(
     case 'eraseShifts':
       await commands.eraseShifts(asStringArray(args.dates) ?? [])
       break
+    case 'createLearningTrack': {
+      const normalized = normalizeCreateInput('createLearningTrack', args, defaultTimeZone, stageProjectById, levelTrackById)
+      if (normalized.order === undefined) {
+        const existingTracks = await commands.db.entity('learningTracks').toArray()
+        normalized.order = existingTracks.reduce((max, item) => Math.max(max, item.order), -1) + 1
+      }
+      return (await commands.create('learningTracks', normalized as Inputs['learningTracks'])).id
+    }
+    case 'editLearningTrack': {
+      const existing = await commands.db.entity('learningTracks').get(String(args.id))
+      await commands.edit(
+        'learningTracks',
+        String(args.id),
+        normalizeEditChanges('learningTracks', extractEditChanges(args) ?? {}, existing as unknown as Record<string, unknown>) as Partial<Inputs['learningTracks']>,
+      )
+      break
+    }
+    case 'deleteLearningTrack':
+      await commands.deleteLearningTrack(String(args.id))
+      break
+    case 'createLearningLevel': {
+      const normalized = normalizeCreateInput('createLearningLevel', args, defaultTimeZone, stageProjectById, levelTrackById)
+      if (normalized.order === undefined) {
+        const existingLevels = await commands.db.entity('learningLevels').where('trackId').equals(String(normalized.trackId)).toArray()
+        normalized.order = existingLevels.reduce((max, item) => Math.max(max, item.order), -1) + 1
+      }
+      const created = await commands.create('learningLevels', normalized as Inputs['learningLevels'])
+      levelTrackById.set(created.id, created.trackId)
+      return created.id
+    }
+    case 'editLearningLevel':
+      await commands.edit(
+        'learningLevels',
+        String(args.id),
+        normalizeEditChanges('learningLevels', extractEditChanges(args) ?? {}) as Partial<Inputs['learningLevels']>,
+      )
+      break
+    case 'completeLearningLevel':
+      await commands.completeLearningLevelOverride(String(args.id))
+      break
+    case 'deleteLearningLevel':
+      await commands.deleteLearningLevel(String(args.id))
+      break
+    case 'createLearningTopic': {
+      const normalized = normalizeCreateInput('createLearningTopic', args, defaultTimeZone, stageProjectById, levelTrackById)
+      const created = await commands.appendLearningLevelTopics(String(normalized.levelId), [
+        normalized as Parameters<PlannerCommands['appendLearningLevelTopics']>[1][number],
+      ])
+      const topic = created[0]
+      if (topic && typeof normalized.notes === 'string' && normalized.notes.trim()) {
+        await commands.updateLearningTopicNotes(topic.id, normalized.notes)
+      }
+      return topic?.id
+    }
+    case 'editLearningTopic':
+      await commands.updateLearningTopicContent(
+        String(args.id),
+        normalizeEditChanges('learningTopics', extractEditChanges(args) ?? {}) as Partial<Inputs['learningTopics']>,
+      )
+      break
+    case 'addLearningTopicItems': {
+      const topicId = String(args.topicId)
+      const existing = await commands.db.entity('learningTopics').get(topicId)
+      if (!existing) throw new Error(t('assistant.planInvalidNotFound', { action: call.name }, getLocale()))
+      const newTheory = Array.isArray(args.theoryResources) ? args.theoryResources.map(normalizeLearningResource).filter(Boolean) : []
+      const newPractice = Array.isArray(args.practiceItems) ? args.practiceItems.map(normalizeLearningPractice).filter(Boolean) : []
+      const newTests = Array.isArray(args.externalTests) ? args.externalTests.map(normalizeLearningExternalTest).filter(Boolean) : []
+      const patch: Partial<Inputs['learningTopics']> = {}
+      if (newTheory.length > 0) {
+        patch.theoryResources = [...existing.theoryResources, ...newTheory] as Inputs['learningTopics']['theoryResources']
+      }
+      if (newPractice.length > 0) {
+        patch.practiceItems = [...existing.practiceItems, ...newPractice] as Inputs['learningTopics']['practiceItems']
+      }
+      if (newTests.length > 0) {
+        patch.externalTests = [...existing.externalTests, ...newTests] as Inputs['learningTopics']['externalTests']
+      }
+      await commands.updateLearningTopicContent(topicId, patch)
+      break
+    }
+    case 'completeLearningTopic':
+      await commands.completeLearningTopicManually(String(args.id), { force: true })
+      break
+    case 'reopenLearningTopic':
+      await commands.reopenLearningTopic(String(args.id))
+      break
+    case 'markLearningTopicReviewed':
+      await commands.markLearningTopicReviewed(String(args.id))
+      break
+    case 'deleteLearningTopic':
+      await commands.deleteLearningTopic(String(args.id))
+      break
     default:
       throw new Error(`Unsupported write tool: ${call.name}`)
   }
@@ -1891,13 +2388,14 @@ export async function applyPendingPlan(options: {
         throw new StorageError('conflict', t('assistant.planStale', undefined, locale))
       }
       const stageProjectById = new Map((before?.stages ?? []).map(s => [s.id, s.projectId]))
+      const levelTrackById = new Map((before?.learningLevels ?? []).map(l => [l.id, l.trackId]))
       const aliases: PlanReferences = new Map()
       for (let idx = 0; idx < writes.length; idx += 1) {
         const proposed = writes[idx]!
         activeStep = { index: idx, label: stepLabelForCall(proposed) }
         const alias = readPlanAlias(proposed, aliases, locale)
         const call = resolvePlanReferences(proposed, aliases, locale)
-        const id = await executeWriteCall(commands, call, defaultTimeZone, stageProjectById)
+        const id = await executeWriteCall(commands, call, defaultTimeZone, stageProjectById, levelTrackById)
         const table = missionCreates[call.name]
         if (alias && id && table) {
           aliases.set(alias, { id, table, title: aliasLabelForCreate(call.name, call.args) })

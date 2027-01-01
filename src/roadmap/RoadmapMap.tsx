@@ -63,6 +63,7 @@ export function RoadmapMap({
   onSelect,
   onOpenDetails,
   onSchedule,
+  onOpenLearningTrack,
 }: {
   model: RoadmapModel
   graph: RoadmapGraph
@@ -72,6 +73,7 @@ export function RoadmapMap({
   onSelect: (target: RoadmapTarget) => void
   onOpenDetails: (target: RoadmapTarget) => void
   onSchedule: (taskId: string) => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
 }) {
   const locale = useLocale()
   const markerId = useId().replaceAll(':', '')
@@ -531,6 +533,7 @@ export function RoadmapMap({
 
   const emptyCount = model.allFolders.filter(group => !group.hasContent).length
   const totalActiveProjects = model.projects.length
+  const totalCourses = model.learningTracks.length
   const totalGoals = model.roots.length
 
   const selectedMeta = selectedInnerNode
@@ -541,11 +544,17 @@ export function RoadmapMap({
         : selectedBox.kind === 'vision' && selectedBox.group?.score != null
           ? `${selectedBox.group.score}/10`
           : selectedBox.kind === 'folder' && selectedBox.group
-            ? formatPlural(selectedBox.group.projects.length, 'projects', locale)
+            ? [
+                formatPlural(selectedBox.group.projects.length, 'projects', locale),
+                selectedBox.group.learningTracks.length > 0
+                  ? `${t('learning.roadmap.courses', undefined, locale)}: ${selectedBox.group.learningTracks.length}`
+                  : null,
+              ].filter(Boolean).join(' · ')
             : undefined
       : undefined
 
   const selectionNextTask = (selectedInnerNode ?? selectedBox?.node)?.nextTask
+  const selectionCourseTrack = (selectedInnerNode ?? selectedBox?.node)?.learningTrack
 
   function renderTaskRow(task: RoadmapNode, nextTaskId: string | undefined) {
     const taskStatus = resolveRoadmapStatus(task)
@@ -708,7 +717,14 @@ export function RoadmapMap({
                         onClick={handleClick}
                         onDoubleClick={handleDoubleClick}
                       >
-                        <span className="road-mm-title">{box.title}</span>
+                        {projectNode.learningTrack ? (
+                          <span className="road-mm-course-head">
+                            <DsIcon name="learning" size={14} />
+                            <span className="road-mm-title">{box.title}</span>
+                          </span>
+                        ) : (
+                          <span className="road-mm-title">{box.title}</span>
+                        )}
                         <span className="road-mm-meta-row">
                           <span className="road-mm-status" data-tone={status?.tone}>
                             {status?.tone === 'done' && <DsIcon name="check" size={13} />}
@@ -759,6 +775,36 @@ export function RoadmapMap({
                               const stageNode = cardStage.node
                               const stageStatus = resolveRoadmapStatus(stageNode)
                               const stageSelected = selectedId === stageNode.id
+                              const learningLv = stageNode.learningLevel
+                              if (learningLv) {
+                                return (
+                                  <li key={stageNode.id} className="road-mm-stage" data-tone={stageStatus.tone}>
+                                    <button
+                                      type="button"
+                                      className="road-mm-stage-row"
+                                      aria-pressed={stageSelected}
+                                      aria-label={t('learning.roadmap.openStageAria', { title: learningLv.level.code ? `${learningLv.level.code} · ${learningLv.level.title}` : learningLv.level.title }, locale)}
+                                      title={stageNode.title}
+                                      onClick={() => {
+                                        if (onOpenLearningTrack) {
+                                          onOpenLearningTrack(learningLv.level.trackId, learningLv.level.id)
+                                        } else {
+                                          onSelect({ kind: 'node', id: stageNode.id })
+                                        }
+                                      }}
+                                    >
+                                      <span className="road-mm-stage-code" aria-hidden="true">
+                                        {stageStatus.tone === 'done' && <DsIcon name="check" size={10} />}
+                                        <span>{learningLv.level.code || (stageStatus.tone === 'done' ? '' : String(learningLv.index + 1))}</span>
+                                      </span>
+                                      <span className="road-mm-stage-title">{stageNode.title}</span>
+                                      <span className="road-mm-stage-meta" aria-hidden="true">
+                                        <DsIcon name={stageStatus.tone === 'blocked' ? 'lock' : 'chevronRight'} size={12} />
+                                      </span>
+                                    </button>
+                                  </li>
+                                )
+                              }
                               const stageDoneCount = stageNode.children.filter(c => c.state.state === 'done').length
                               const stageCount = stageNode.stage?.progressMode === 'measure' && stageNode.summary
                                 ? stageNode.summary
@@ -843,6 +889,7 @@ export function RoadmapMap({
                         )}
                         <span className="road-mm-meta ds-num">
                           {formatPlural(totalActiveProjects, 'projects', locale)}
+                          {totalCourses > 0 ? ` · ${t('learning.roadmap.courses', undefined, locale)}: ${totalCourses}` : ''}
                           {totalGoals > 0 ? ` · ${formatPlural(totalGoals, 'goals', locale)}` : ''}
                         </span>
                       </span>
@@ -864,6 +911,9 @@ export function RoadmapMap({
                       </span>
                       <span className="road-mm-meta ds-num">
                         {formatPlural(box.group.projects.length, 'projects', locale)}
+                        {box.group.learningTracks.length > 0
+                          ? ` · ${t('learning.roadmap.courses', undefined, locale)}: ${box.group.learningTracks.length}`
+                          : ''}
                         {box.group.goals.length > 0 ? ` · ${formatPlural(box.group.goals.length, 'goals', locale)}` : ''}
                       </span>
                     </>
@@ -983,6 +1033,13 @@ export function RoadmapMap({
             {selectedMeta && <span className="ds-t-meta">{selectedMeta}</span>}
           </div>
           <div className="road-map-selection-actions">
+            {selectionCourseTrack && onOpenLearningTrack && (
+              <DsPrimaryButton
+                onClick={() => onOpenLearningTrack(selectionCourseTrack.track.id, selectionCourseTrack.activeLevel?.level.id)}
+              >
+                {t('learning.roadmap.openPortal', undefined, locale)}
+              </DsPrimaryButton>
+            )}
             {selectionNextTask && (
               <DsPrimaryButton onClick={() => onSchedule(selectionNextTask.id)}>
                 {t('schedule.plan')}

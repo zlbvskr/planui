@@ -2,15 +2,14 @@ import { useEffect, useState } from 'react'
 import { commands } from '../data/client'
 import { attempt } from '../data/errors'
 import {
-  LEARNING_FORMAT_TAGS,
   LEARNING_PRACTICE_KINDS,
   LEARNING_RESOURCE_KINDS,
   LEARNING_TRACK_STATUSES,
 } from '../domain/schemas'
 import type {
   Folder,
+  Goal,
   LearningExternalTest,
-  LearningFormatTag,
   LearningLevel,
   LearningPracticeItem,
   LearningPracticeKind,
@@ -19,11 +18,11 @@ import type {
   LearningTopic,
   LearningTrack,
   LearningTrackStatus,
+  Routine,
 } from '../domain/types'
 import {
   DsBottomSheet,
   DsButton,
-  DsChip,
   DsField,
   DsPrimaryButton,
   DsSelect,
@@ -37,6 +36,8 @@ export function TrackEditorSheet({
   open,
   track,
   folders,
+  goals,
+  routines,
   initialFolderId,
   onClose,
   onSaved,
@@ -45,6 +46,8 @@ export function TrackEditorSheet({
   open: boolean
   track?: LearningTrack
   folders: readonly Folder[]
+  goals: readonly Goal[]
+  routines: readonly Routine[]
   initialFolderId?: string | null
   onClose: () => void
   onSaved?: (track: LearningTrack) => void
@@ -54,10 +57,12 @@ export function TrackEditorSheet({
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [folderId, setFolderId] = useState<string>('')
+  const [goalId, setGoalId] = useState<string>('')
+  const [routineId, setRoutineId] = useState<string>('')
   const [status, setStatus] = useState<LearningTrackStatus>('active')
-  const [formats, setFormats] = useState<LearningFormatTag[]>(['noDryTheory', 'video'])
+  const [currentLevel, setCurrentLevel] = useState('')
   const [goal, setGoal] = useState('')
-  const [avoidNotes, setAvoidNotes] = useState('')
+  const [stylePrompt, setStylePrompt] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -67,17 +72,17 @@ export function TrackEditorSheet({
     setTitle(track?.title ?? '')
     setDescription(track?.description ?? '')
     setFolderId(track?.folderId ?? initialFolderId ?? '')
+    setGoalId(track?.goalId ?? '')
+    setRoutineId(track?.routineId ?? '')
     setStatus(track?.status ?? 'active')
-    setFormats(track?.profile.preferredFormats ?? ['noDryTheory', 'video'])
+    setCurrentLevel(track?.profile.currentLevel ?? '')
     setGoal(track?.profile.goal ?? '')
-    setAvoidNotes(track?.profile.avoidNotes ?? '')
+    setStylePrompt(track?.profile.avoidNotes ?? '')
     setError(null)
     setConfirmDelete(false)
   }, [open, track, initialFolderId])
 
-  function toggleFormat(tag: LearningFormatTag) {
-    setFormats(prev => prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag])
-  }
+  const selectableGoals = goals.filter(item => !item.archivedAt && (!item.completedAt || item.id === track?.goalId))
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault()
@@ -88,11 +93,12 @@ export function TrackEditorSheet({
     setBusy(true)
     setError(null)
     const profile = {
-      goal: goal.trim(),
-      currentLevel: track?.profile.currentLevel ?? '',
-      preferredFormats: formats,
-      avoidNotes: avoidNotes.trim(),
+      goal: goal.trim().slice(0, 600),
+      currentLevel: currentLevel.trim().slice(0, 300),
+      preferredFormats: track?.profile.preferredFormats ?? [],
+      avoidNotes: stylePrompt.trim().slice(0, 2000),
       weeklyHours: track?.profile.weeklyHours ?? null,
+      sessionMinutes: track?.profile.sessionMinutes ?? null,
       methodologySummary: track?.profile.methodologySummary ?? '',
     }
     const res = track
@@ -100,6 +106,8 @@ export function TrackEditorSheet({
           title: title.trim(),
           description: description.trim(),
           folderId: folderId || null,
+          goalId: goalId || null,
+          routineId: routineId || null,
           status,
           profile,
         }))
@@ -107,6 +115,8 @@ export function TrackEditorSheet({
           title: title.trim(),
           description: description.trim(),
           folderId: folderId || null,
+          goalId: goalId || null,
+          routineId: routineId || null,
           status,
           order: 0,
           profile,
@@ -163,6 +173,27 @@ export function TrackEditorSheet({
           onChange={setFolderId}
         />
         <DsSelect
+          label={t('learning.ai.goalLinkLabel', undefined, locale)}
+          value={goalId}
+          options={[
+            { value: '', label: t('learning.ai.noLink', undefined, locale) },
+            ...selectableGoals.map(item => ({ value: item.id, label: item.title })),
+          ]}
+          onChange={setGoalId}
+        />
+        <DsSelect
+          label={t('learning.ai.routineLinkLabel', undefined, locale)}
+          value={routineId}
+          options={[
+            { value: '', label: t('learning.ai.noLink', undefined, locale) },
+            ...routines.map(item => ({
+              value: item.id,
+              label: `${item.title} · ${t(item.kind === 'daily' ? 'routines.daily' : 'routines.weekly', undefined, locale)}`,
+            })),
+          ]}
+          onChange={setRoutineId}
+        />
+        <DsSelect
           label={t('learning.editor.status', undefined, locale)}
           value={status}
           options={LEARNING_TRACK_STATUSES.map(item => ({
@@ -178,25 +209,25 @@ export function TrackEditorSheet({
           onChange={event => setDescription(event.target.value)}
         />
         <DsField
+          label={t('learning.ai.currentLevelLabel', undefined, locale)}
+          placeholder={t('learning.ai.currentLevelPlaceholder', undefined, locale)}
+          value={currentLevel}
+          maxLength={300}
+          onChange={event => setCurrentLevel(event.target.value)}
+        />
+        <DsField
           label={t('learning.ai.goalLabel', undefined, locale)}
           value={goal}
+          maxLength={600}
           onChange={event => setGoal(event.target.value)}
         />
-        <div className="ds-stack-1">
-          <span className="ds-t-meta">{t('learning.ai.formatsLabel', undefined, locale)}</span>
-          <div className="learn-format-row">
-            {LEARNING_FORMAT_TAGS.map(tag => (
-              <DsChip key={tag} active={formats.includes(tag)} onClick={() => toggleFormat(tag)}>
-                {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
-              </DsChip>
-            ))}
-          </div>
-        </div>
         <DsTextArea
-          label={t('learning.ai.avoidLabel', undefined, locale)}
-          value={avoidNotes}
-          rows={2}
-          onChange={event => setAvoidNotes(event.target.value)}
+          label={t('learning.ai.stylePromptLabel', undefined, locale)}
+          placeholder={t('learning.ai.stylePromptPlaceholder', undefined, locale)}
+          value={stylePrompt}
+          rows={3}
+          maxLength={2000}
+          onChange={event => setStylePrompt(event.target.value)}
         />
         {error && <p className="ds-field-error" role="alert">{error}</p>}
         <DsPrimaryButton type="submit" disabled={busy}>
@@ -343,7 +374,7 @@ export function LevelEditorSheet({
           onChange={event => setOutcome(event.target.value)}
         />
         <DsField
-          label={t('learning.ai.weeklyHoursLabel', undefined, locale)}
+          label={t('learning.editor.estimatedHours', undefined, locale)}
           type="number"
           min={0}
           step="0.5"

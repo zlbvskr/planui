@@ -3,12 +3,10 @@ import { getAboutMe, listMemoryNotes } from '../data/assistant'
 import { commands, database } from '../data/client'
 import { attempt } from '../data/errors'
 import { useAssistantSettings } from '../assistant/settings'
-import { LEARNING_FORMAT_TAGS } from '../domain/schemas'
-import type { Folder, LearningFormatTag } from '../domain/types'
+import type { Folder, Goal, Routine } from '../domain/types'
 import {
   DsBottomSheet,
   DsButton,
-  DsChip,
   DsField,
   DsIcon,
   DsPrimaryButton,
@@ -17,11 +15,18 @@ import {
 } from '../ds/components'
 import { t, useLocale, type TranslationKey } from '../i18n'
 import { showUndoToast } from '../ui/undo-toast'
-import { generateCoursePlan, type GeneratedCoursePlan, type GroundingSource } from './ai'
+import {
+  formatLearningAiError,
+  generateCoursePlan,
+  type GeneratedCoursePlan,
+  type GroundingSource,
+} from './ai'
 
 export function LearningAiArchitectSheet({
   open,
   folders,
+  goals,
+  routines,
   initialFolderId,
   onClose,
   onCreated,
@@ -29,6 +34,8 @@ export function LearningAiArchitectSheet({
 }: {
   open: boolean
   folders: readonly Folder[]
+  goals: readonly Goal[]
+  routines: readonly Routine[]
   initialFolderId?: string | null
   onClose: () => void
   onCreated: (trackId: string, firstLevelId?: string) => void
@@ -40,12 +47,12 @@ export function LearningAiArchitectSheet({
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false))
 
   const [folderId, setFolderId] = useState('')
+  const [linkedGoalId, setLinkedGoalId] = useState('')
+  const [linkedRoutineId, setLinkedRoutineId] = useState('')
   const [subject, setSubject] = useState('')
   const [goal, setGoal] = useState('')
   const [currentLevel, setCurrentLevel] = useState('')
-  const [formats, setFormats] = useState<LearningFormatTag[]>(['noDryTheory', 'video', 'interactive', 'practiceFirst'])
-  const [avoidNotes, setAvoidNotes] = useState('')
-  const [weeklyHours, setWeeklyHours] = useState('4')
+  const [stylePrompt, setStylePrompt] = useState('')
 
   const [draft, setDraft] = useState<GeneratedCoursePlan | null>(null)
   const [sources, setSources] = useState<GroundingSource[]>([])
@@ -75,8 +82,24 @@ export function LearningAiArchitectSheet({
     setError(null)
   }, [open, initialFolderId])
 
-  function toggleFormat(tag: LearningFormatTag) {
-    setFormats(prev => prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag])
+  const selectedFolder = folders.find(folder => folder.id === folderId)
+  const activeGoals = goals
+    .filter(item => !item.archivedAt && !item.completedAt)
+    .sort((a, b) => {
+      const aMatch = (folderId && a.folderId === folderId) || (selectedFolder?.sphereId && a.sphereId === selectedFolder.sphereId) ? 0 : 1
+      const bMatch = (folderId && b.folderId === folderId) || (selectedFolder?.sphereId && b.sphereId === selectedFolder.sphereId) ? 0 : 1
+      return aMatch - bMatch || a.order - b.order || a.title.localeCompare(b.title)
+    })
+
+  function handleSelectGoal(nextGoalId: string) {
+    setLinkedGoalId(nextGoalId)
+    if (!nextGoalId) return
+    const picked = goals.find(item => item.id === nextGoalId)
+    if (!picked) return
+    const matchingFolder = (picked.folderId ? folders.find(folder => folder.id === picked.folderId) : undefined)
+      ?? folders.find(folder => folder.sphereId === picked.sphereId)
+    if (matchingFolder) setFolderId(matchingFolder.id)
+    if (!subject.trim()) setSubject(picked.title)
   }
 
   async function runGeneration(refinementInstruction?: string) {
@@ -102,15 +125,21 @@ export function LearningAiArchitectSheet({
         memoryNotes.length ? `Нотатки: ${memoryNotes.slice(0, 12).map(n => n.text).join('; ')}` : '',
       ].filter(Boolean).join('\n')
 
-      const hoursNum = Number(weeklyHours)
+      const pickedGoal = linkedGoalId ? goals.find(item => item.id === linkedGoalId) : undefined
+      const pickedRoutine = linkedRoutineId ? routines.find(item => item.id === linkedRoutineId) : undefined
+
       const res = await generateCoursePlan(
         {
           subject: subject.trim(),
           goal: goal.trim(),
           currentLevel: currentLevel.trim(),
-          preferredFormats: formats,
-          avoidNotes: avoidNotes.trim(),
-          weeklyHours: Number.isFinite(hoursNum) && hoursNum > 0 ? hoursNum : null,
+          stylePrompt: stylePrompt.trim(),
+          linkedGoalContext: pickedGoal
+            ? `${pickedGoal.title}${pickedGoal.deadline ? ` (дедлайн: ${pickedGoal.deadline})` : ''}`
+            : undefined,
+          linkedRoutineContext: pickedRoutine
+            ? `${pickedRoutine.title} (${pickedRoutine.kind === 'daily' ? 'щодня' : `${pickedRoutine.weeklyTarget ?? 1}×/тиждень`})`
+            : undefined,
           learnerContext,
           ...(draft && refinementInstruction
             ? { previousDraft: draft, refinementInstruction }
@@ -128,7 +157,7 @@ export function LearningAiArchitectSheet({
       if (refinementInstruction) setRefinement('')
     } catch (err) {
       if (controller.signal.aborted) return
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatLearningAiError(err, locale))
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null
@@ -141,19 +170,20 @@ export function LearningAiArchitectSheet({
     if (!draft || saving) return
     setSaving(true)
     setError(null)
-    const hoursNum = Number(weeklyHours)
     const res = await attempt(() => commands.saveLearningCoursePlan({
       track: {
         title: draft.title,
         folderId: folderId || null,
+        goalId: linkedGoalId || null,
+        routineId: linkedRoutineId || null,
         description: draft.description,
         status: 'active',
         profile: {
-          goal: goal.trim(),
-          currentLevel: currentLevel.trim(),
-          preferredFormats: draft.preferredFormats.length > 0 ? draft.preferredFormats : formats,
-          avoidNotes: avoidNotes.trim(),
-          weeklyHours: Number.isFinite(hoursNum) && hoursNum > 0 ? hoursNum : null,
+          goal: goal.trim().slice(0, 600),
+          currentLevel: currentLevel.trim().slice(0, 300),
+          preferredFormats: draft.preferredFormats,
+          avoidNotes: stylePrompt.trim().slice(0, 2000),
+          weeklyHours: null,
           methodologySummary: draft.methodologySummary,
         },
       },
@@ -170,7 +200,9 @@ export function LearningAiArchitectSheet({
     setSubject('')
     setGoal('')
     setCurrentLevel('')
-    setAvoidNotes('')
+    setStylePrompt('')
+    setLinkedGoalId('')
+    setLinkedRoutineId('')
     onCreated(res.value.track.id, res.value.levels[0]?.id)
     onClose()
   }
@@ -209,13 +241,15 @@ export function LearningAiArchitectSheet({
                 <p>{draft.methodologySummary}</p>
               </div>
             )}
-            <div className="learn-format-row">
-              {(draft.preferredFormats.length > 0 ? draft.preferredFormats : formats).map(tag => (
-                <span key={tag} className="learn-tag" data-accent="true">
-                  {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
-                </span>
-              ))}
-            </div>
+            {draft.preferredFormats.length > 0 && (
+              <div className="learn-format-row">
+                {draft.preferredFormats.map(tag => (
+                  <span key={tag} className="learn-tag" data-accent="true">
+                    {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
+                  </span>
+                ))}
+              </div>
+            )}
 
             {sources.length > 0 && (
               <details className="learn-ai-sources">
@@ -310,64 +344,79 @@ export function LearningAiArchitectSheet({
               void runGeneration()
             }}
           >
-            <DsSelect
-              label={t('learning.ai.folderLabel', undefined, locale)}
-              value={folderId}
-              options={[
-                { value: '', label: t('common.noFolder', undefined, locale) },
-                ...folders.map(folder => ({ value: folder.id, label: folder.title })),
-              ]}
-              onChange={setFolderId}
-            />
             <DsField
               label={t('learning.ai.subjectLabel', undefined, locale)}
               placeholder={t('learning.ai.subjectPlaceholder', undefined, locale)}
               value={subject}
               required
+              maxLength={200}
               disabled={generating}
               onChange={event => setSubject(event.target.value)}
-            />
-            <DsField
-              label={t('learning.ai.goalLabel', undefined, locale)}
-              placeholder={t('learning.ai.goalPlaceholder', undefined, locale)}
-              value={goal}
-              disabled={generating}
-              onChange={event => setGoal(event.target.value)}
             />
             <DsField
               label={t('learning.ai.currentLevelLabel', undefined, locale)}
               placeholder={t('learning.ai.currentLevelPlaceholder', undefined, locale)}
               value={currentLevel}
+              maxLength={300}
               disabled={generating}
               onChange={event => setCurrentLevel(event.target.value)}
             />
-            <div className="ds-stack-1">
-              <span className="ds-t-meta">{t('learning.ai.formatsLabel', undefined, locale)}</span>
-              <div className="learn-format-row">
-                {LEARNING_FORMAT_TAGS.map(tag => (
-                  <DsChip key={tag} active={formats.includes(tag)} onClick={() => toggleFormat(tag)}>
-                    {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
-                  </DsChip>
-                ))}
-              </div>
-            </div>
-            <DsTextArea
-              label={t('learning.ai.avoidLabel', undefined, locale)}
-              placeholder={t('learning.ai.avoidPlaceholder', undefined, locale)}
-              value={avoidNotes}
-              rows={3}
-              disabled={generating}
-              onChange={event => setAvoidNotes(event.target.value)}
-            />
             <DsField
-              label={t('learning.ai.weeklyHoursLabel', undefined, locale)}
-              type="number"
-              min={1}
-              max={60}
-              value={weeklyHours}
+              label={t('learning.ai.goalLabel', undefined, locale)}
+              placeholder={t('learning.ai.goalPlaceholder', undefined, locale)}
+              value={goal}
+              maxLength={600}
               disabled={generating}
-              onChange={event => setWeeklyHours(event.target.value)}
+              onChange={event => setGoal(event.target.value)}
             />
+            <DsTextArea
+              label={t('learning.ai.stylePromptLabel', undefined, locale)}
+              placeholder={t('learning.ai.stylePromptPlaceholder', undefined, locale)}
+              value={stylePrompt}
+              rows={3}
+              maxLength={2000}
+              disabled={generating}
+              onChange={event => setStylePrompt(event.target.value)}
+            />
+            <div className="learn-ai-links-box">
+              <div className="ds-stack-1">
+                <strong className="ds-t-meta">{t('learning.ai.plannerLinksTitle', undefined, locale)}</strong>
+                <span className="ds-t-tertiary">{t('learning.ai.plannerLinksHint', undefined, locale)}</span>
+              </div>
+              <DsSelect
+                label={t('learning.ai.folderLabel', undefined, locale)}
+                value={folderId}
+                disabled={generating}
+                options={[
+                  { value: '', label: t('common.noFolder', undefined, locale) },
+                  ...folders.map(folder => ({ value: folder.id, label: folder.title })),
+                ]}
+                onChange={setFolderId}
+              />
+              <DsSelect
+                label={t('learning.ai.goalLinkLabel', undefined, locale)}
+                value={linkedGoalId}
+                disabled={generating}
+                options={[
+                  { value: '', label: t('learning.ai.noLink', undefined, locale) },
+                  ...activeGoals.map(item => ({ value: item.id, label: item.title })),
+                ]}
+                onChange={handleSelectGoal}
+              />
+              <DsSelect
+                label={t('learning.ai.routineLinkLabel', undefined, locale)}
+                value={linkedRoutineId}
+                disabled={generating}
+                options={[
+                  { value: '', label: t('learning.ai.noLink', undefined, locale) },
+                  ...routines.map(item => ({
+                    value: item.id,
+                    label: `${item.title} · ${t(item.kind === 'daily' ? 'routines.daily' : 'routines.weekly', undefined, locale)}`,
+                  })),
+                ]}
+                onChange={setLinkedRoutineId}
+              />
+            </div>
             {error && <p className="ds-field-error" role="alert">{error}</p>}
             {generating ? (
               <div className="ds-stack-2">

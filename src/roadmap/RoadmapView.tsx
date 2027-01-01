@@ -43,6 +43,7 @@ type RoadmapProps = {
   onOpenProject: (id: string) => void
   onSchedule: (id: string) => void
   onCompleteStage: (stage: Stage) => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
   onManage: () => void
 }
 
@@ -103,7 +104,7 @@ function VisionEditor({
 
 export function RoadmapView({
   data, graph, today, isActive, hidden, inspectorBusy, openGoalId, onGoalOpened, folderRequest, onFolderOpened,
-  onOpenTask, onCloseTask, onOpenProject, onSchedule, onCompleteStage, onManage,
+  onOpenTask, onCloseTask, onOpenProject, onSchedule, onCompleteStage, onOpenLearningTrack, onManage,
 }: RoadmapProps) {
   const locale = useLocale()
   const currency = useCurrency()
@@ -278,6 +279,19 @@ export function RoadmapView({
     }
   }
 
+  const resolveTrackActiveLevelId = useCallback((trackId: string): string | undefined => {
+    const levels = data.learningLevels
+      .filter(level => level.trackId === trackId)
+      .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    if (levels.length === 0) return undefined
+    const active = levels.find(level => {
+      if (level.completedAt) return false
+      const topics = data.learningTopics.filter(topic => topic.levelId === level.id)
+      return topics.length === 0 || topics.some(topic => !topic.completedAt)
+    })
+    return (active ?? levels[0])?.id
+  }, [data.learningLevels, data.learningTopics])
+
   const inspectorTitle = activeTarget?.kind === 'root'
     ? t('roadmap.lifeMap')
     : activeTarget?.kind === 'vision' && currentGroup
@@ -365,6 +379,30 @@ export function RoadmapView({
               ))}
             </div>
           )}
+
+          {currentGroup.folder && onOpenLearningTrack && (() => {
+            const folderTracks = data.learningTracks.filter(
+              track => track.status !== 'archived' && track.folderId === currentGroup.folder!.id,
+            )
+            if (folderTracks.length === 0) return null
+            return (
+              <div className="road-dependency">
+                <h3 className="ds-t-card">{t('learning.roadmap.linkedCourses', undefined, locale)}</h3>
+                {folderTracks.map(track => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => {
+                      setDetails(false)
+                      onOpenLearningTrack(track.id, resolveTrackActiveLevelId(track.id))
+                    }}
+                  >
+                    {track.title}
+                  </button>
+                ))}
+              </div>
+            )
+          })()}
 
           <div className="road-inspector-actions">
             <DsButton onClick={() => addProjectInGroup(currentGroup)}>{t('roadmap.addProject')}</DsButton>
@@ -466,6 +504,24 @@ export function RoadmapView({
               <h3 className="ds-t-card">{t('roadmap.linkedProjects')}</h3>
               {currentNode.children.map(proj => (
                 <button key={proj.id} type="button" onClick={() => jumpToNode(proj.id)}>{proj.title}</button>
+              ))}
+            </div>
+          )}
+
+          {currentNode.goal && currentNode.goal.linkedTracks.length > 0 && onOpenLearningTrack && (
+            <div className="road-dependency">
+              <h3 className="ds-t-card">{t('learning.roadmap.linkedCourses', undefined, locale)}</h3>
+              {currentNode.goal.linkedTracks.map(track => (
+                <button
+                  key={track.id}
+                  type="button"
+                  onClick={() => {
+                    setDetails(false)
+                    onOpenLearningTrack(track.id, resolveTrackActiveLevelId(track.id))
+                  }}
+                >
+                  {track.title}
+                </button>
               ))}
             </div>
           )}

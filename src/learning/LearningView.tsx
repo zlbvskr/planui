@@ -37,6 +37,7 @@ export function LearningView({
   levelJumpRequest,
   onHeaderBackChange,
   onScheduleTask,
+  onOpenGoal,
   onOpenAssistantSettings,
 }: {
   isActive?: boolean
@@ -46,6 +47,7 @@ export function LearningView({
   levelJumpRequest?: { trackId: string; levelId: string; serial: number }
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
   onScheduleTask?: (taskId: string) => void
+  onOpenGoal?: (goalId: string) => void
   onOpenAssistantSettings: () => void
 }) {
   const locale = useLocale()
@@ -173,6 +175,7 @@ export function LearningView({
           onOpenLevel={nextLevelId => openLevel(activeTrack.track.id, nextLevelId)}
           onBackToBoard={goBackToBoard}
           onScheduleTask={onScheduleTask}
+          onOpenGoal={onOpenGoal}
           onOpenAssistantSettings={onOpenAssistantSettings}
         />
       ) : (
@@ -189,6 +192,7 @@ export function LearningView({
           onEditTrack={trackId => setTrackEditor({ open: true, trackId })}
           onAddManualTrack={folderId => setTrackEditor({ open: true, folderId })}
           onAddLevel={trackId => setLevelEditor({ open: true, trackId })}
+          onOpenGoal={onOpenGoal}
         />
       )}
 
@@ -253,6 +257,8 @@ export function LearningView({
       <LearningAiArchitectSheet
         open={aiSheet.open}
         folders={data.folders}
+        goals={data.goals}
+        routines={data.routines}
         initialFolderId={aiSheet.folderId}
         onClose={() => setAiSheet({ open: false })}
         onCreated={(trackId, firstLevelId) => {
@@ -265,6 +271,8 @@ export function LearningView({
         open={trackEditor.open}
         track={trackEditor.trackId ? data.learningTracks.find(item => item.id === trackEditor.trackId) : undefined}
         folders={data.folders}
+        goals={data.goals}
+        routines={data.routines}
         initialFolderId={trackEditor.folderId}
         onClose={() => setTrackEditor({ open: false })}
         onDeleted={goBackToBoard}

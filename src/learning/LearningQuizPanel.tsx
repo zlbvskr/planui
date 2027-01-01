@@ -6,7 +6,7 @@ import { DsButton, DsIcon, DsPrimaryButton } from '../ds/components'
 import { t, useLocale } from '../i18n'
 import type { LearningLevel, LearningTopic, LearningTrack } from '../domain/types'
 import { showUndoToast } from '../ui/undo-toast'
-import { generateTopicQuiz, hydrateQuiz } from './ai'
+import { formatLearningAiError, generateTopicQuiz, hydrateQuiz } from './ai'
 
 export function LearningQuizPanel({
   track,
@@ -25,6 +25,7 @@ export function LearningQuizPanel({
     unlockedTopic: LearningTopic | null
     justCompletedLevel: boolean
     unlockedLevel: LearningLevel | null
+    routineAutoMarked?: { id: string; title: string } | null
   }) => void
   onOpenAssistantSettings: () => void
 }) {
@@ -117,7 +118,7 @@ export function LearningQuizPanel({
         showUndoToast({ message: t('common.savedNotice', undefined, locale) })
       }
     } catch (error) {
-      setAiError(error instanceof Error ? error.message : String(error))
+      setAiError(formatLearningAiError(error, locale))
     } finally {
       setGenerating(false)
     }

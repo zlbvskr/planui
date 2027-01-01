@@ -21,12 +21,13 @@ import { shouldAutoFocusOnOpen } from '../ds/useVisualViewport'
 import type { WeekStartPreference } from '../settings/preferences'
 import { showUndoToast } from '../ui/undo-toast'
 
-export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }: {
+export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand, onOpenLearningTrack }: {
   db: PlannerDatabase
   date: string
   weekStart: WeekStartPreference
   compact?: boolean
   onExpand?: () => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
 }) {
   const locale = useLocale()
   const commands = usePlannerCommands(db)
@@ -111,9 +112,10 @@ export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }
               <p className="ds-t-meta">{t('routines.empty', undefined, locale)}</p>
             ) : (
               <div className="day-routines-list">
-                {items.map(({ routine, todayMarks, weekCount }) => {
+                {items.map(({ routine, todayMarks, weekCount, linkedTracks }) => {
                   const latest = todayMarks.at(-1)
                   const isDone = routine.kind === 'daily' ? Boolean(latest) : weekCount >= (routine.weeklyTarget ?? 1)
+                  const primaryTrack = linkedTracks[0]
                   return (
                     <div className="day-routine-row" key={routine.id} data-done={isDone ? 'true' : undefined}>
                       {routine.kind === 'daily' && (
@@ -148,6 +150,18 @@ export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }
                           </span>
                         )}
                       </button>
+                      {primaryTrack && onOpenLearningTrack && (
+                        <button
+                          type="button"
+                          className="day-routine-course-btn"
+                          aria-label={t('learning.openLinkedCourse', { title: primaryTrack.title }, locale)}
+                          title={primaryTrack.title}
+                          onClick={() => onOpenLearningTrack(primaryTrack.trackId, primaryTrack.activeLevelId)}
+                        >
+                          <DsIcon name="learning" size={14} />
+                          <span>{primaryTrack.activeLevelCode || t('nav.learning', undefined, locale)}</span>
+                        </button>
+                      )}
                       {routine.kind === 'weekly' && (
                         <div className="day-routine-actions">
                           <button

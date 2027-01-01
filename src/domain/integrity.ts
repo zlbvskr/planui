@@ -103,6 +103,8 @@ export function validateDataset(input: unknown, legacy = false): Dataset {
   const learningLevelsById = new Map(data.learningLevels.map(level => [level.id, level]))
   for (const track of data.learningTracks) {
     requireRef('folders', track.folderId)
+    if (track.goalId) requireRef('goals', track.goalId)
+    if (track.routineId) requireRef('routines', track.routineId)
   }
   for (const level of data.learningLevels) {
     requireRef('learningTracks', level.trackId)

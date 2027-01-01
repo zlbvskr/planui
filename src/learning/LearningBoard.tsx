@@ -43,6 +43,7 @@ export function LearningBoard({
   onEditTrack,
   onAddManualTrack,
   onAddLevel,
+  onOpenGoal,
 }: {
   model: LearningPortalModel
   isActive: boolean
@@ -56,6 +57,7 @@ export function LearningBoard({
   onEditTrack: (trackId: string) => void
   onAddManualTrack: (folderId?: string | null) => void
   onAddLevel: (trackId: string) => void
+  onOpenGoal?: (goalId: string) => void
 }) {
   const locale = useLocale()
   const layout = useLayoutMode()
@@ -101,7 +103,12 @@ export function LearningBoard({
   async function handleQuickReview(topicId: string) {
     const res = await attempt(() => commands.markLearningTopicReviewed(topicId))
     if (!res.ok) setError(res.error.message)
-    else showUndoToast({ message: t('learning.board.reviewDoneToast', undefined, locale) })
+    else {
+      const msg = res.value.routineAutoMarked
+        ? `${t('learning.board.reviewDoneToast', undefined, locale)} · ${t('learning.routineAutoMarkedToast', { title: res.value.routineAutoMarked.title }, locale)}`
+        : t('learning.board.reviewDoneToast', undefined, locale)
+      showUndoToast({ message: msg })
+    }
   }
 
   function handleLevelClick(resolvedTrack: ResolvedLearningTrack, resolvedLevel: ResolvedLearningLevel) {
@@ -168,6 +175,37 @@ export function LearningBoard({
             <div className="learn-callout">
               <strong>{t('learning.board.goalHeading', undefined, locale)}</strong>
               <p>{selectedTrack.track.profile.goal}</p>
+            </div>
+          )}
+          {selectedTrack.goal && (
+            <div className="learn-callout">
+              <strong>{t('learning.linkedGoal', undefined, locale)}</strong>
+              {onOpenGoal ? (
+                <button
+                  type="button"
+                  className="learn-link-btn"
+                  onClick={() => {
+                    setMobileSheetOpen(false)
+                    onOpenGoal(selectedTrack.goal!.id)
+                  }}
+                >
+                  <DsIcon name="goals" size={14} />
+                  <span>{selectedTrack.goal.title}</span>
+                  <DsIcon name="chevronRight" size={14} />
+                </button>
+              ) : (
+                <p>{selectedTrack.goal.title}</p>
+              )}
+            </div>
+          )}
+          {selectedTrack.routine && (
+            <div className="learn-callout">
+              <strong>{t('learning.linkedRoutine', undefined, locale)}</strong>
+              <p>
+                {selectedTrack.routine.title}
+                {' · '}
+                {t(selectedTrack.routineMarkedToday ? 'learning.routineDoneToday' : 'learning.routineNotDoneToday', undefined, locale)}
+              </p>
             </div>
           )}
           {selectedTrack.track.profile.methodologySummary && (
@@ -375,8 +413,17 @@ export function LearningBoard({
                           <strong>{track.title}</strong>
                           <span className="learn-track-meta">
                             <span>{`${resolvedTrack.doneLevels}/${resolvedTrack.totalLevels} · ${resolvedTrack.doneTopics}/${resolvedTrack.totalTopics}`}</span>
-                            {track.profile.weeklyHours != null && (
-                              <span>{t('learning.board.weeklyHoursLabel', { hours: track.profile.weeklyHours }, locale)}</span>
+                            {resolvedTrack.goal && (
+                              <span className="learn-link-pill">
+                                <DsIcon name="goals" size={12} />
+                                <span>{resolvedTrack.goal.title}</span>
+                              </span>
+                            )}
+                            {resolvedTrack.routine && (
+                              <span className="learn-link-pill" data-done={resolvedTrack.routineMarkedToday || undefined}>
+                                <DsIcon name={resolvedTrack.routineMarkedToday ? 'check' : 'repeat'} size={12} />
+                                <span>{resolvedTrack.routine.title}</span>
+                              </span>
                             )}
                           </span>
                         </button>

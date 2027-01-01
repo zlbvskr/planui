@@ -63,6 +63,7 @@ export function ProjectsView({
   folderJumpRequest,
   openGoalId,
   onGoalOpened,
+  onOpenLearningTrack,
 }: {
   onHeaderBackChange?: (back: HeaderBackAction | null) => void
   isActive?: boolean
@@ -72,6 +73,7 @@ export function ProjectsView({
   folderJumpRequest?: { folderId: string | null; projectId?: string | null; taskId?: string | null; serial: number }
   openGoalId?: string
   onGoalOpened?: () => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
 } = {}) {
   const locale = useLocale()
   const isDesktopLayout = useIsDesktopLayout()
@@ -953,6 +955,7 @@ export function ProjectsView({
             onGoalOpened={onGoalOpened}
             folderRequest={folderRequest}
             onFolderOpened={onFolderOpened}
+            onOpenLearningTrack={onOpenLearningTrack}
             onOpenTask={setTaskDetailsId}
             onCloseTask={() => setTaskDetailsId(null)}
             onOpenProject={id => {

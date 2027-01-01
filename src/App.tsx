@@ -189,6 +189,20 @@ export function App() {
     openTab('day', () => setScheduleTaskRequest(previous => ({ id, serial: (previous?.serial ?? 0) + 1 })))
   }, [openTab])
 
+  const openGoal = useCallback((goalId: string) => {
+    openTab('roadmap', () => setSearchTarget({ kind: 'goal', id: goalId }))
+  }, [openTab])
+
+  const openLearningTrack = useCallback((trackId: string, levelId?: string) => {
+    openTab('learning', () => {
+      if (levelId) {
+        setLearningLevelJump(prev => ({ trackId, levelId, serial: (prev?.serial ?? 0) + 1 }))
+      } else {
+        setLearningFolderJump(prev => ({ folderId: null, serial: (prev?.serial ?? 0) + 1 }))
+      }
+    })
+  }, [openTab])
+
   useEffect(() => {
     if (typeof window === 'undefined') return
     applyRoute(routeRef.current)
@@ -735,6 +749,7 @@ export function App() {
                 openTaskRequest={openTaskRequest}
                 openEventRequest={openEventRequest}
                 onEventOpened={() => setOpenEventRequest(undefined)}
+                onOpenLearningTrack={openLearningTrack}
               />
             </div>
           )}
@@ -753,6 +768,7 @@ export function App() {
                 folderJumpRequest={folderJumpRequest}
                 openGoalId={searchTarget?.kind === 'goal' ? searchTarget.id : undefined}
                 onGoalOpened={clearSearchTarget}
+                onOpenLearningTrack={openLearningTrack}
               />
             </div>
           )}
@@ -771,6 +787,7 @@ export function App() {
                   levelJumpRequest={learningLevelJump}
                   onHeaderBackChange={handleLearningHeaderBackChange}
                   onScheduleTask={handleScheduleTask}
+                  onOpenGoal={openGoal}
                   onOpenAssistantSettings={openAssistantSettings}
                 />
               </Suspense>

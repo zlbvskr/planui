@@ -181,16 +181,19 @@ export const SafeHttpUrl = z.string().trim().max(2000).refine(
 )
 export const LearningProfileSchema = z.strictObject({
   goal: z.string().trim().max(600).default(''),
-  currentLevel: z.string().trim().max(200).default(''),
+  currentLevel: z.string().trim().max(300).default(''),
   preferredFormats: z.array(z.enum(LEARNING_FORMAT_TAGS)).max(8).default([]),
-  avoidNotes: z.string().trim().max(600).default(''),
+  avoidNotes: z.string().trim().max(2000).default(''),
   weeklyHours: z.number().finite().positive().max(100).nullable().default(null),
-  methodologySummary: z.string().trim().max(1200).default(''),
+  sessionMinutes: z.number().int().min(10).max(180).nullable().optional(),
+  methodologySummary: z.string().trim().max(4000).default(''),
 })
 export const LearningTrackSchema = z.strictObject({
   ...base,
   title: Title,
   folderId: nullableId,
+  goalId: UUID.nullable().optional(),
+  routineId: UUID.nullable().optional(),
   description: z.string().trim().max(2000).default(''),
   status: z.enum(LEARNING_TRACK_STATUSES).default('active'),
   order: z.number().int().default(0),

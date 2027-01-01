@@ -986,6 +986,71 @@
 }
 
 /* AI Course Architect Preview */
+.learn-ai-links-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--ds-r-control);
+  border: 1px solid var(--ds-line);
+  background: var(--ds-surface-0);
+}
+
+.learn-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--ds-r-chip);
+  background: var(--ds-surface-2);
+  border: 1px solid var(--ds-line);
+  color: var(--ds-meta);
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+
+.learn-link-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14rem;
+}
+
+.learn-link-pill[data-done="true"] {
+  background: color-mix(in srgb, var(--ds-complete) 16%, var(--ds-card));
+  border-color: color-mix(in srgb, var(--ds-complete) 38%, var(--ds-line));
+  color: var(--ds-complete);
+}
+
+.learn-link-pill-btn {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.learn-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-card);
+  color: var(--ds-text);
+  font: 500 0.84375rem/1.3 var(--ds-font);
+  text-align: start;
+  cursor: pointer;
+}
+
+.learn-link-btn span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .learn-ai-preview {
   display: grid;
   gap: 12px;

@@ -552,6 +552,26 @@ export function repairDataset(input: unknown, options?: RepairOptions): RepairRe
         detail: t('integrity.missingRef', { table: 'folders' }),
       })
     }
+    if (track.goalId && !goalIds.has(track.goalId)) {
+      track.goalId = null
+      log.push({
+        table: 'learningTracks',
+        id: track.id,
+        code: 'integrity.missingRef',
+        action: 'detached',
+        detail: t('integrity.missingRef', { table: 'goals' }),
+      })
+    }
+    if (track.routineId && !routineIds.has(track.routineId)) {
+      track.routineId = null
+      log.push({
+        table: 'learningTracks',
+        id: track.id,
+        code: 'integrity.missingRef',
+        action: 'detached',
+        detail: t('integrity.missingRef', { table: 'routines' }),
+      })
+    }
   }
 
   for (const goal of data.goals) {

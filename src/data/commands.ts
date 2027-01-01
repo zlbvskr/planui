@@ -1058,6 +1058,12 @@ export class PlannerCommands {
         records.detachedLinks = []
         await this.detachBudgetGoal(id, records.detachedLinks)
         await this.detachDeletedMissions({ goals: new Set([id]) }, records.detachedLinks)
+        const goalTracks = await this.db.entity('learningTracks').filter(track => track.goalId === id).toArray()
+        for (const track of goalTracks) {
+          const detached = { goalId: null }
+          await this.patch('learningTracks', track.id, detached)
+          records.detachedLinks.push({ table: 'learningTracks', id: track.id, previous: { goalId: id }, detached })
+        }
       }
       if (table === 'wishFolders') {
         const wishes = await this.db.entity('wishes').where('wishFolderId').equals(id).toArray()
@@ -1150,13 +1156,33 @@ export class PlannerCommands {
       const marks = this.db.entity('routineMarks').where('routineId').equals(id)
       const routineMarks = await marks.toArray()
       await marks.delete()
+      const tracks = await this.db.entity('learningTracks').filter(track => track.routineId === id).toArray()
+      const detachedLinks: DetachedLinks[] = []
+      for (const track of tracks) {
+        const detached = { routineId: null }
+        await this.patch('learningTracks', track.id, detached)
+        detachedLinks.push({ table: 'learningTracks', id: track.id, previous: { routineId: id }, detached })
+      }
       await this.db.entity('routines').delete(id)
-      return { routines: [routine], routineMarks }
+      return { routines: [routine], routineMarks, ...(detachedLinks.length ? { detachedLinks } : {}) }
     })
   }
   private async learningToday(): Promise<string> {
     const settings = (await this.db.entity('settings').toArray())[0]
     return localDate(now(), settings?.plannerTimeZone ?? deviceTimeZone())
+  }
+  private async maybeAutoMarkLinkedRoutine(
+    trackId: string,
+    today: string,
+  ): Promise<{ id: string; title: string } | null> {
+    const track = await this.db.entity('learningTracks').get(trackId)
+    if (!track?.routineId) return null
+    const routine = await this.db.entity('routines').get(track.routineId)
+    if (!routine) return null
+    const existing = await this.db.entity('routineMarks').where('[routineId+date]').equals([routine.id, today]).first()
+    if (existing) return null
+    await this.insert('routineMarks', { routineId: routine.id, date: today })
+    return { id: routine.id, title: routine.title }
   }
   private normalizeTopicInput(
     topicInput: {
@@ -1341,6 +1367,8 @@ export class PlannerCommands {
       const order = draft.track.order ?? (existingTracks.reduce((max, item) => Math.max(max, item.order), -1) + 1)
       const track = await this.insert('learningTracks', {
         ...draft.track,
+        goalId: draft.track.goalId ?? null,
+        routineId: draft.track.routineId ?? null,
         order,
         completedAt: null,
       })
@@ -1468,35 +1496,47 @@ export class PlannerCommands {
     return this.write(async () => {
       const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
       const wasCompleted = Boolean(topic.completedAt)
+      const target = topic.theoryResources.find(item => item.id === resourceId)
+      const markedDone = Boolean(target && !target.completed)
       const nextResources = topic.theoryResources.map(item =>
         item.id === resourceId ? { ...item, completed: !item.completed } : item,
       )
       await this.patch('learningTopics', topicId, { theoryResources: nextResources })
-      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const outcome = await this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const routineAutoMarked = markedDone ? await this.maybeAutoMarkLinkedRoutine(topic.trackId, today) : null
+      return { ...outcome, routineAutoMarked }
     })
   }
   toggleLearningPractice(topicId: string, practiceId: string) {
     return this.write(async () => {
       const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
       const wasCompleted = Boolean(topic.completedAt)
+      const target = topic.practiceItems.find(item => item.id === practiceId)
+      const markedDone = Boolean(target && !target.completed)
       const nextPractice = topic.practiceItems.map(item =>
         item.id === practiceId ? { ...item, completed: !item.completed } : item,
       )
       await this.patch('learningTopics', topicId, { practiceItems: nextPractice })
-      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const outcome = await this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const routineAutoMarked = markedDone ? await this.maybeAutoMarkLinkedRoutine(topic.trackId, today) : null
+      return { ...outcome, routineAutoMarked }
     })
   }
   setLearningExternalTestResult(topicId: string, testId: string, passed: boolean, scoreNote?: string) {
     return this.write(async () => {
       const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
       const wasCompleted = Boolean(topic.completedAt)
+      const target = topic.externalTests.find(item => item.id === testId)
+      const markedPassed = Boolean(target && !target.passed && passed)
       const nextTests = topic.externalTests.map(item =>
         item.id === testId
           ? { ...item, passed, ...(scoreNote !== undefined ? { scoreNote: scoreNote.trim() } : {}) }
           : item,
       )
       await this.patch('learningTopics', topicId, { externalTests: nextTests })
-      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const outcome = await this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      const routineAutoMarked = markedPassed ? await this.maybeAutoMarkLinkedRoutine(topic.trackId, today) : null
+      return { ...outcome, routineAutoMarked }
     })
   }
   submitLearningQuizAttempt(topicId: string, selectedIndices: readonly number[]) {
@@ -1528,7 +1568,8 @@ export class PlannerCommands {
       }
       await this.patch('learningTopics', topicId, { quiz: nextQuiz })
       const outcome = await this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
-      return { ...outcome, correctCount, totalQuestions: quiz.questions.length, scorePercent, passed, results }
+      const routineAutoMarked = await this.maybeAutoMarkLinkedRoutine(topic.trackId, today)
+      return { ...outcome, routineAutoMarked, correctCount, totalQuestions: quiz.questions.length, scorePercent, passed, results }
     })
   }
   completeLearningTopicManually(topicId: string) {
@@ -1538,13 +1579,15 @@ export class PlannerCommands {
       if (req.hasAnyRequirement) {
         throw new StorageError('validation', t('learning.manualCompleteOnlyEmpty'))
       }
-      if (topic.completedAt) return this.syncTopicAndLevelCompletion(topicId, today, true)
+      if (topic.completedAt) return { ...(await this.syncTopicAndLevelCompletion(topicId, today, true)), routineAutoMarked: null }
       await this.patch('learningTopics', topicId, {
         completedAt: now(),
         reviewStage: 0,
         nextReviewAt: computeNextReviewDate(today, 0),
       })
-      return this.syncTopicAndLevelCompletion(topicId, today, false)
+      const outcome = await this.syncTopicAndLevelCompletion(topicId, today, false)
+      const routineAutoMarked = await this.maybeAutoMarkLinkedRoutine(topic.trackId, today)
+      return { ...outcome, routineAutoMarked }
     })
   }
   reopenLearningTopic(topicId: string) {
@@ -1594,11 +1637,13 @@ export class PlannerCommands {
       const topic = await this.required('learningTopics', topicId)
       const today = await this.learningToday()
       const nextStage = Math.min(10, topic.reviewStage + 1)
-      return this.patch('learningTopics', topicId, {
+      const updated = await this.patch('learningTopics', topicId, {
         reviewStage: nextStage,
         lastReviewedAt: now(),
         nextReviewAt: computeNextReviewDate(today, nextStage),
       })
+      const routineAutoMarked = await this.maybeAutoMarkLinkedRoutine(topic.trackId, today)
+      return { topic: updated, routineAutoMarked }
     })
   }
   reorderLearningLevels(trackId: string, orderedIds: readonly string[]) {

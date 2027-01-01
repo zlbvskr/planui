@@ -22,6 +22,7 @@ import { t, useLocale, type TranslationKey } from '../i18n'
 import { showUndoToast } from '../ui/undo-toast'
 import {
   curateTopicMaterials,
+  formatLearningAiError,
   generateLevelTopics,
   hydrateExternalTests,
   hydratePractice,
@@ -85,6 +86,7 @@ function ExternalTestRow({
     unlockedTopic: LearningTopic | null
     justCompletedLevel: boolean
     unlockedLevel: LearningLevel | null
+    routineAutoMarked?: { id: string; title: string } | null
   }) => void
 }) {
   const locale = useLocale()
@@ -161,6 +163,7 @@ export function LearningLevelPage({
   onOpenLevel,
   onBackToBoard,
   onScheduleTask,
+  onOpenGoal,
   onOpenAssistantSettings,
 }: {
   resolvedTrack: ResolvedLearningTrack
@@ -170,6 +173,7 @@ export function LearningLevelPage({
   onOpenLevel: (levelId: string) => void
   onBackToBoard: () => void
   onScheduleTask?: (taskId: string) => void
+  onOpenGoal?: (goalId: string) => void
   onOpenAssistantSettings: () => void
 }) {
   const locale = useLocale()
@@ -222,15 +226,19 @@ export function LearningLevelPage({
     unlockedTopic: LearningTopic | null
     justCompletedLevel: boolean
     unlockedLevel: LearningLevel | null
+    routineAutoMarked?: { id: string; title: string } | null
   }) {
+    const messages: string[] = []
     if (outcome.justCompletedLevel && outcome.unlockedLevel) {
-      showUndoToast({
-        message: t('learning.level.nextLevelUnlocked', { title: formatLevelHeading(outcome.unlockedLevel) }, locale),
-      })
+      messages.push(t('learning.level.nextLevelUnlocked', { title: formatLevelHeading(outcome.unlockedLevel) }, locale))
     } else if (outcome.justCompletedTopic && outcome.unlockedTopic) {
-      showUndoToast({
-        message: t('learning.level.nextTopicUnlocked', { title: outcome.unlockedTopic.title }, locale),
-      })
+      messages.push(t('learning.level.nextTopicUnlocked', { title: outcome.unlockedTopic.title }, locale))
+    }
+    if (outcome.routineAutoMarked) {
+      messages.push(t('learning.routineAutoMarkedToast', { title: outcome.routineAutoMarked.title }, locale))
+    }
+    if (messages.length > 0) {
+      showUndoToast({ message: messages.join(' · ') })
     }
   }
 
@@ -265,7 +273,7 @@ export function LearningLevelPage({
         setSelectedTopicId(saveRes.value[0].id)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatLearningAiError(err, locale))
     } finally {
       setGeneratingTopics(false)
     }
@@ -314,7 +322,7 @@ export function LearningLevelPage({
         showUndoToast({ message: t('common.savedNotice', undefined, locale) })
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatLearningAiError(err, locale))
     } finally {
       setCurating(false)
     }
@@ -338,11 +346,14 @@ export function LearningLevelPage({
       setError(res.error.message)
       return
     }
-    showUndoToast({
-      message: res.value.nextReviewAt
-        ? `${t('learning.board.reviewDoneToast', undefined, locale)} · ${t('learning.board.nextReviewIn', { date: res.value.nextReviewAt }, locale)}`
-        : t('learning.board.reviewDoneToast', undefined, locale),
-    })
+    const parts: string[] = [t('learning.board.reviewDoneToast', undefined, locale)]
+    if (res.value.topic.nextReviewAt) {
+      parts.push(t('learning.board.nextReviewIn', { date: res.value.topic.nextReviewAt }, locale))
+    }
+    if (res.value.routineAutoMarked) {
+      parts.push(t('learning.routineAutoMarkedToast', { title: res.value.routineAutoMarked.title }, locale))
+    }
+    showUndoToast({ message: parts.join(' · ') })
   }
 
   const remainingLabels = activeReq
@@ -371,6 +382,32 @@ export function LearningLevelPage({
               <span>{`${resolvedLevel.doneTopics}/${resolvedLevel.totalTopics}`}</span>
               {level.estimatedHours != null && level.estimatedHours > 0 && (
                 <span>{t('learning.level.estimatedHours', { hours: level.estimatedHours }, locale)}</span>
+              )}
+              {resolvedTrack.goal && (
+                onOpenGoal ? (
+                  <button
+                    type="button"
+                    className="learn-link-pill learn-link-pill-btn"
+                    onClick={() => onOpenGoal(resolvedTrack.goal!.id)}
+                  >
+                    <DsIcon name="goals" size={12} />
+                    <span>{resolvedTrack.goal.title}</span>
+                  </button>
+                ) : (
+                  <span className="learn-link-pill">
+                    <DsIcon name="goals" size={12} />
+                    <span>{resolvedTrack.goal.title}</span>
+                  </span>
+                )
+              )}
+              {resolvedTrack.routine && (
+                <span className="learn-link-pill" data-done={resolvedTrack.routineMarkedToday || undefined}>
+                  <DsIcon name={resolvedTrack.routineMarkedToday ? 'check' : 'repeat'} size={12} />
+                  <span>
+                    {resolvedTrack.routine.title}
+                    {resolvedTrack.routineMarkedToday ? ` · ${t('learning.routineDoneToday', undefined, locale)}` : ''}
+                  </span>
+                </span>
               )}
             </div>
           </div>

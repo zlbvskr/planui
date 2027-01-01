@@ -1334,6 +1334,8 @@ export function queryDatabaseRecords(
           id: item.id,
           title: item.title,
           folderId: item.folderId,
+          goalId: item.goalId ?? null,
+          routineId: item.routineId ?? null,
           status: item.status,
           goal: item.profile.goal,
         }))

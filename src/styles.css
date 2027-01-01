@@ -458,6 +458,28 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
   flex-shrink: 0;
 }
 
+.day-routine-course-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  max-width: 7.5rem;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--accent-ink) 28%, var(--ds-line));
+  border-radius: var(--ds-r-chip);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  font: 550 0.75rem/1 var(--ds-font);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.day-routine-course-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .day-routine-step-btn {
   width: 36px;
   height: 36px;
@@ -508,6 +530,9 @@ h3 { font-size: 1.0625rem; line-height: 1.3; font-weight: 600; letter-spacing: -
   .day-routine-step-btn:hover:not(:disabled) {
     background: var(--ds-surface-3);
     border-color: var(--ds-line-strong);
+  }
+  .day-routine-course-btn:hover {
+    border-color: var(--accent-ink);
   }
   .action-queue-item:hover {
     background: var(--ds-surface-2);

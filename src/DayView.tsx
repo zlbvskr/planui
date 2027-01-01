@@ -53,6 +53,7 @@ export function DayView({
   openTaskRequest,
   openEventRequest,
   onEventOpened,
+  onOpenLearningTrack,
 }: {
   timeZone: string
   db?: PlannerDatabase
@@ -69,6 +70,7 @@ export function DayView({
   openTaskRequest?: { taskId: string; serial: number }
   openEventRequest?: { id: string; date: string; instant?: string }
   onEventOpened?: () => void
+  onOpenLearningTrack?: (trackId: string, levelId?: string) => void
 }) {
   const locale = useLocale()
   const isDesktopLayout = useIsDesktopLayout()
@@ -455,6 +457,7 @@ export function DayView({
                 weekStart={preferences?.weekStart ?? weekStart}
                 compact={compactDay}
                 onExpand={() => setCompactDay(false)}
+                onOpenLearningTrack={onOpenLearningTrack}
               />
               {(!compactDay || returnToNow) && <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={openQueueTask} returnToNow={returnToNow} complete={id => void complete(id)} />}
               <ContinuousTimeline
@@ -592,7 +595,12 @@ export function DayView({
                   </p>
                 )}
                 {shifts && !shifts.ok && <p role="alert" className="drag-feedback">{shifts.error.message}</p>}
-                <RoutinesPanel db={db} date={selected.toString()} weekStart={preferences?.weekStart ?? weekStart} />
+                <RoutinesPanel
+                  db={db}
+                  date={selected.toString()}
+                  weekStart={preferences?.weekStart ?? weekStart}
+                  onOpenLearningTrack={onOpenLearningTrack}
+                />
               </div>
               <div className="bento-day-ready-scroll">
                 <ReadyPanel

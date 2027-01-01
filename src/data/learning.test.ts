@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { PlannerDatabase } from './database'
 import { PlannerCommands } from './commands'
 import { readDataset } from './repository'
+import { buildGoalsSnapshot } from './goals'
+import { readRoutines } from './routines'
 import { inspectBackup, migrateBackupData, serializeBackup } from '../backup/json'
 import { repairDataset } from '../sync/repair'
 import { tableNames } from '../domain/schemas'
@@ -199,6 +201,174 @@ test('v5 backup migrates cleanly to v6 and repairDataset removes orphaned learni
     assert.equal(repaired.dataset.learningTracks[0]!.folderId, null)
     assert.equal(repaired.dataset.learningLevels.length, 0)
     void commands
+  } finally {
+    db.close()
+    await db.delete()
+  }
+})
+
+test('goal progress tracks linked learning courses and deleting goal detaches link with undo', async () => {
+  const { db, commands } = await makeTestEnv()
+  try {
+    const folders = await db.entity('folders').toArray()
+    const spheres = await db.entity('spheres').toArray()
+    const folder = folders[0]!
+    const sphere = spheres.find(s => s.id === folder.sphereId) ?? spheres[0]!
+
+    const goal = await commands.create('goals', {
+      title: 'Опанувати англійську B1',
+      sphereId: sphere.id,
+      folderId: null,
+      projectId: null,
+      folderActiveOnly: false,
+      finance: null,
+      measure: null,
+      startDate: '2026-12-01',
+      deadline: null,
+      completedAt: null,
+      archivedAt: null,
+      order: 0,
+    })
+
+    const created = await commands.saveLearningCoursePlan({
+      track: {
+        title: 'Англійська',
+        folderId: folder.id,
+        goalId: goal.id,
+        description: '',
+        status: 'active',
+        profile: { goal: '', currentLevel: 'A1', preferredFormats: [], avoidNotes: '', weeklyHours: null, methodologySummary: '' },
+      },
+      levels: [
+        {
+          code: 'A1',
+          title: 'Основи',
+          topics: [
+            { title: 'Topic 1' },
+            { title: 'Topic 2' },
+          ],
+        },
+      ],
+    })
+
+    const beforeSnap = buildGoalsSnapshot(await readDataset(db))
+    const beforeView = beforeSnap.views.find(v => v.goal.id === goal.id)!
+    assert.equal(beforeView.linkedTracks.length, 1)
+    assert.equal(beforeView.learningStats?.doneTopics, 0)
+    assert.equal(beforeView.learningStats?.totalTopics, 2)
+    assert.equal(beforeView.effectiveProgress, 0)
+
+    await commands.completeLearningTopicManually(created.topics[0]!.id)
+
+    const midSnap = buildGoalsSnapshot(await readDataset(db))
+    const midView = midSnap.views.find(v => v.goal.id === goal.id)!
+    assert.equal(midView.learningStats?.doneTopics, 1)
+    assert.equal(midView.learningStats?.totalTopics, 2)
+    assert.equal(midView.effectiveProgress, 0.5)
+
+    const deleted = await commands.removeContainer('goals', goal.id)
+    const detached = await db.entity('learningTracks').get(created.track.id)
+    assert.equal(detached?.goalId, null)
+
+    await commands.restoreRecords(deleted.records)
+    const restored = await db.entity('learningTracks').get(created.track.id)
+    assert.equal(restored?.goalId, goal.id)
+  } finally {
+    db.close()
+    await db.delete()
+  }
+})
+
+test('studying auto-marks linked routine idempotently and deleting routine detaches link with undo', async () => {
+  const { db, commands } = await makeTestEnv()
+  try {
+    const folders = await db.entity('folders').toArray()
+    const routine = await commands.create('routines', {
+      title: 'Англійська щодня',
+      kind: 'weekly',
+      weeklyTarget: 5,
+    })
+
+    const created = await commands.saveLearningCoursePlan({
+      track: {
+        title: 'Англійська',
+        folderId: folders[0]!.id,
+        routineId: routine.id,
+        description: '',
+        status: 'active',
+        profile: { goal: '', currentLevel: 'A1', preferredFormats: [], avoidNotes: '', weeklyHours: null, methodologySummary: '' },
+      },
+      levels: [
+        {
+          code: 'A1',
+          title: 'Основи',
+          topics: [
+            {
+              title: 'Topic 1',
+              theoryResources: [{ title: 'Video 1', kind: 'youtube', searchQuery: 'v1' }],
+              practiceItems: [{ title: 'Practice 1', kind: 'exercise', instructions: 'Do it' }],
+            },
+          ],
+        },
+      ],
+    })
+
+    const topic = created.topics[0]!
+    const res1 = await commands.toggleLearningResource(topic.id, topic.theoryResources[0]!.id)
+    assert.equal(res1.routineAutoMarked?.id, routine.id)
+    assert.equal(res1.routineAutoMarked?.title, 'Англійська щодня')
+
+    // Second positive action on the same day must NOT create a duplicate routineMark
+    const res2 = await commands.toggleLearningPractice(topic.id, topic.practiceItems[0]!.id)
+    assert.equal(res2.routineAutoMarked, null)
+
+    const today = (await db.entity('routineMarks').toArray())[0]!.date
+    const routinesView = await readRoutines(db, today, 'monday')
+    const rv = routinesView.find(item => item.routine.id === routine.id)!
+    assert.equal(rv.todayMarks.length, 1)
+    assert.equal(rv.weekCount, 1)
+    assert.equal(rv.linkedTracks.length, 1)
+    assert.equal(rv.linkedTracks[0]!.trackId, created.track.id)
+    assert.equal(rv.linkedTracks[0]!.activeLevelCode, 'A1')
+
+    const deleted = await commands.deleteRoutine(routine.id)
+    const detached = await db.entity('learningTracks').get(created.track.id)
+    assert.equal(detached?.routineId, null)
+
+    await commands.restoreRecords(deleted)
+    const restored = await db.entity('learningTracks').get(created.track.id)
+    assert.equal(restored?.routineId, routine.id)
+  } finally {
+    db.close()
+    await db.delete()
+  }
+})
+
+test('repairDataset detaches dangling learningTrack goalId and routineId references', async () => {
+  const { db } = await makeTestEnv()
+  try {
+    const ds = await readDataset(db)
+    const nowIso = '2026-12-01T10:00:00.000000000Z'
+    const corrupt = Object.fromEntries(tableNames.map(name => [name, [...ds[name]]])) as unknown as Dataset
+    corrupt.learningTracks.push({
+      id: crypto.randomUUID(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      schemaVersion: 1,
+      title: 'Dangling links course',
+      folderId: null,
+      goalId: crypto.randomUUID(),
+      routineId: crypto.randomUUID(),
+      description: '',
+      status: 'active',
+      order: 0,
+      profile: { goal: '', currentLevel: '', preferredFormats: [], avoidNotes: '', weeklyHours: null, methodologySummary: '' },
+      completedAt: null,
+    })
+
+    const repaired = repairDataset(corrupt)
+    assert.equal(repaired.dataset.learningTracks[0]!.goalId, null)
+    assert.equal(repaired.dataset.learningTracks[0]!.routineId, null)
   } finally {
     db.close()
     await db.delete()

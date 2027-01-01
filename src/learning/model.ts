@@ -3,9 +3,11 @@ import { activeSpheresSorted } from '../domain/balance'
 import type {
   Dataset,
   Folder,
+  Goal,
   LearningLevel,
   LearningTopic,
   LearningTrack,
+  Routine,
 } from '../domain/types'
 import { t } from '../i18n'
 
@@ -61,6 +63,9 @@ export interface ResolvedLearningTrack {
   track: LearningTrack
   folder: Folder | null
   folderKey: string
+  goal: Goal | null
+  routine: Routine | null
+  routineMarkedToday: boolean
   levels: ResolvedLearningLevel[]
   doneTopics: number
   totalTopics: number
@@ -302,6 +307,11 @@ export function buildLearningPortalModel(
   })
 
   const folderById = new Map(sortedFolders.map(folder => [folder.id, folder]))
+  const goalById = new Map(data.goals.map(goal => [goal.id, goal]))
+  const routineById = new Map(data.routines.map(routine => [routine.id, routine]))
+  const markedRoutineIdsToday = new Set(
+    data.routineMarks.filter(mark => mark.date === today).map(mark => mark.routineId),
+  )
   const levelsByTrack = new Map<string, LearningLevel[]>()
   for (const level of data.learningLevels) {
     const list = levelsByTrack.get(level.trackId) ?? []
@@ -359,11 +369,17 @@ export function buildLearningPortalModel(
     const nextTopic = activeLevel?.nextTopic ?? null
     const folder = track.folderId ? folderById.get(track.folderId) ?? null : null
     const folderKey = folder?.id ?? LEARNING_NO_FOLDER
+    const goal = track.goalId ? goalById.get(track.goalId) ?? null : null
+    const routine = track.routineId ? routineById.get(track.routineId) ?? null : null
+    const routineMarkedToday = Boolean(routine && markedRoutineIdsToday.has(routine.id))
 
     const resolvedTrack: ResolvedLearningTrack = {
       track,
       folder,
       folderKey,
+      goal,
+      routine,
+      routineMarkedToday,
       levels,
       doneTopics,
       totalTopics,

@@ -16,7 +16,7 @@ import type {
   LearningResource,
   LearningResourceKind,
 } from '../domain/types'
-import { getLocale, type Locale } from '../i18n'
+import { getLocale, t, type Locale } from '../i18n'
 import { sanitizeExternalUrl } from './model'
 
 export interface GroundingSource {
@@ -28,9 +28,15 @@ export interface CoursePlanIntake {
   subject: string
   goal: string
   currentLevel: string
-  preferredFormats: LearningFormatTag[]
-  avoidNotes: string
-  weeklyHours: number | null
+  stylePrompt?: string
+  preferredFormats?: LearningFormatTag[]
+  avoidNotes?: string
+  /** @deprecated Kept for compatibility; Course Architect now uses self-paced natural topic durations. */
+  weeklyHours?: number | null
+  /** @deprecated Kept for compatibility; Course Architect no longer forces a uniform session length. */
+  sessionMinutes?: number | null
+  linkedGoalContext?: string
+  linkedRoutineContext?: string
   learnerContext?: string
   previousDraft?: GeneratedCoursePlan
   refinementInstruction?: string
@@ -120,7 +126,7 @@ export const LEARNING_ARCHITECT_SYSTEM_PROMPT = [
   'ПРИНЦИПИ НАВЧАННЯ (застосовуй явно у кожному курсі й кожній темі):',
   '1. Жодної сухої теорії, якщо користувач не любить суху теорію (`noDryTheory`): ніяких довгих академічних лекцій чи «стін тексту». Обирай формат через приклади, YouTube-відео з живими поясненнями, інтерактивні платформи, тренажери, симулятори та конкретні життєві кейси (Concrete-before-Abstract).',
   '2. Dual Coding: поєднуй візуальні/відео пояснення з дією та самостійними нотатками.',
-  '3. Cognitive Load Theory: кожна тема має бути реалістичним сфокусованим кроком на 20–50 хвилин, без перевантаження новими поняттями.',
+  '3. Cognitive Load Theory: НЕ підганяй усі теми під одну фіксовану тривалість. Прості теми можуть тривати 10–20 хвилин, а складніші чи глибші — 45–90+ хвилин. Кожна тема має бути природно завершеним кроком без штучного розтягування чи перевантаження. Не нав’язуй тижневі розклади чи квоти годин на тиждень — користувач вчиться у власному темпі, коли має час.',
   '4. Active Viewing / Elaborative Interrogation: для КОЖНОГО зовнішнього матеріалу додай `activePrompt` — коротке запитання або завдання «на що звернути увагу під час перегляду».',
   '5. Retrieval Practice (Testing Effect): у кожній темі створюй 4–6 прикладних сценарних тестових питань (не просте «завчи визначення», а ситуація/застосування) з чітким поясненням (`explanation`), чому правильна відповідь саме така.',
   '6. Interleaving та Scaffolding: у послідовних темах спирайся на попередні поняття та поступово підвищуй складність.',
@@ -265,89 +271,190 @@ const curatedMaterialsResponseJsonSchema: Schema = {
   required: ['theoryResources', 'practiceItems', 'externalTests'],
 }
 
+function clampText(value: string, maxLen: number): string {
+  const trimmed = value.trim()
+  if (trimmed.length <= maxLen) return trimmed
+  if (maxLen <= 1) return trimmed.slice(0, maxLen)
+  const budget = maxLen - 1
+  const slice = trimmed.slice(0, budget)
+  const sentenceCut = Math.max(slice.lastIndexOf('.'), slice.lastIndexOf('!'), slice.lastIndexOf('?'))
+  if (sentenceCut >= Math.floor(budget * 0.7)) {
+    return slice.slice(0, sentenceCut + 1).trimEnd()
+  }
+  const spaceCut = slice.lastIndexOf(' ')
+  if (spaceCut >= Math.floor(budget * 0.8)) {
+    return `${slice.slice(0, spaceCut).trimEnd()}…`
+  }
+  return `${slice.trimEnd()}…`
+}
+
+const clampedOptionalString = (maxLen: number) =>
+  z.unknown().optional().transform(v => (typeof v === 'string' ? clampText(v, maxLen) : ''))
+
+const clampedRequiredString = (maxLen: number) =>
+  z.string().transform(v => clampText(v, maxLen)).pipe(z.string().min(1))
+
+const clampedInt = (min: number, max: number, fallback: number) =>
+  z.unknown().optional().transform(v => {
+    const num = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : Number.NaN
+    if (!Number.isFinite(num)) return fallback
+    return Math.max(min, Math.min(max, Math.round(num)))
+  })
+
+const optionalPositiveNumber = (max: number) =>
+  z.unknown().optional().transform(v => {
+    const num = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : Number.NaN
+    if (!Number.isFinite(num) || num <= 0) return null
+    return Math.min(max, num)
+  })
+
+function safeFilteredArray<T>(itemSchema: z.ZodType<T>, maxItems: number) {
+  return z.unknown().optional().transform(raw => {
+    if (!Array.isArray(raw)) return [] as T[]
+    const result: T[] = []
+    for (const item of raw) {
+      if (result.length >= maxItems) break
+      const parsed = itemSchema.safeParse(item)
+      if (parsed.success) result.push(parsed.data)
+    }
+    return result
+  })
+}
+
+const validFormatTagSet = new Set<string>(LEARNING_FORMAT_TAGS)
+const preferredFormatsDraftSchema = z.unknown().optional().transform(raw => {
+  if (!Array.isArray(raw)) return [] as LearningFormatTag[]
+  const seen = new Set<LearningFormatTag>()
+  const out: LearningFormatTag[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && validFormatTagSet.has(item)) {
+      const tag = item as LearningFormatTag
+      if (!seen.has(tag)) {
+        seen.add(tag)
+        out.push(tag)
+        if (out.length >= 8) break
+      }
+    }
+  }
+  return out
+})
+
+export function formatLearningAiError(error: unknown, locale: Locale = getLocale()): string {
+  if (error instanceof z.ZodError || error instanceof SyntaxError) {
+    return t('learning.ai.errorInvalidResponse', undefined, locale)
+  }
+  if (error instanceof Error && error.message.trim()) {
+    return error.message
+  }
+  return t('learning.ai.errorInvalidResponse', undefined, locale)
+}
+
 const optionalUrlTransform = z
-  .string()
-  .nullable()
+  .unknown()
   .optional()
-  .transform(val => sanitizeExternalUrl(val))
+  .transform(val => (typeof val === 'string' ? sanitizeExternalUrl(val) : null))
 
 const ResourceDraftZod = z.object({
-  title: z.string().trim().min(1).max(300),
+  title: clampedRequiredString(300),
   kind: z.enum(LEARNING_RESOURCE_KINDS).catch('site'),
   url: optionalUrlTransform,
-  searchQuery: z.string().trim().max(300).optional().default(''),
-  durationLabel: z.string().trim().max(60).optional().default(''),
-  whyRecommended: z.string().trim().max(500).optional().default(''),
-  activePrompt: z.string().trim().max(500).optional().default(''),
+  searchQuery: clampedOptionalString(300),
+  durationLabel: clampedOptionalString(60),
+  whyRecommended: clampedOptionalString(500),
+  activePrompt: clampedOptionalString(500),
 })
 
 const PracticeDraftZod = z.object({
-  title: z.string().trim().min(1).max(300),
+  title: clampedRequiredString(300),
   kind: z.enum(LEARNING_PRACTICE_KINDS).catch('exercise'),
-  instructions: z.string().trim().max(1200).optional().default(''),
+  instructions: clampedOptionalString(1200),
   url: optionalUrlTransform,
-  searchQuery: z.string().trim().max(300).optional().default(''),
+  searchQuery: clampedOptionalString(300),
 })
 
 const ExternalTestDraftZod = z.object({
-  title: z.string().trim().min(1).max(300),
+  title: clampedRequiredString(300),
   url: optionalUrlTransform,
-  searchQuery: z.string().trim().max(300).optional().default(''),
-  description: z.string().trim().max(500).optional().default(''),
+  searchQuery: clampedOptionalString(300),
+  description: clampedOptionalString(500),
 })
 
 const QuizQuestionDraftZod = z.object({
-  prompt: z.string().trim().min(1).max(1000),
-  options: z.array(z.string().trim().min(1).max(400)).min(2).max(6),
-  correctIndex: z.number().int(),
-  explanation: z.string().trim().max(1000).optional().default(''),
-}).transform(q => ({
-  ...q,
-  correctIndex: q.correctIndex >= 0 && q.correctIndex < q.options.length ? q.correctIndex : 0,
-}))
+  prompt: clampedRequiredString(1000),
+  options: z.unknown().transform(raw => {
+    if (!Array.isArray(raw)) return [] as string[]
+    return raw
+      .filter((item): item is string => typeof item === 'string')
+      .map(item => clampText(item, 400))
+      .filter(item => item.length > 0)
+      .slice(0, 6)
+  }).refine(opts => opts.length >= 2, 'At least 2 options required'),
+  correctIndex: z.unknown().optional(),
+  explanation: clampedOptionalString(1000),
+}).transform(q => {
+  const rawIdx = typeof q.correctIndex === 'number'
+    ? q.correctIndex
+    : typeof q.correctIndex === 'string' && q.correctIndex.trim()
+      ? Number(q.correctIndex)
+      : 0
+  const intIdx = Number.isFinite(rawIdx) ? Math.round(rawIdx) : 0
+  return {
+    prompt: q.prompt,
+    options: q.options,
+    correctIndex: intIdx >= 0 && intIdx < q.options.length ? intIdx : 0,
+    explanation: q.explanation,
+  }
+})
 
-const QuizDraftZod = z.object({
-  passScorePercent: z.number().int().min(50).max(100).catch(80),
-  questions: z.array(QuizQuestionDraftZod).max(20).optional().default([]),
-}).nullable().optional().transform(q => (q && q.questions.length > 0 ? q : null))
+const QuizDraftZod = z.unknown().optional().transform(raw => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const rec = raw as { passScorePercent?: unknown; questions?: unknown }
+  const passScorePercent = clampedInt(50, 100, 80).parse(rec.passScorePercent)
+  const questions = safeFilteredArray(QuizQuestionDraftZod, 20).parse(rec.questions)
+  return questions.length > 0 ? { passScorePercent, questions } : null
+})
 
 const TopicDraftZod = z.object({
-  title: z.string().trim().min(1).max(300),
-  summary: z.string().trim().max(1500).optional().default(''),
-  whyItMatters: z.string().trim().max(600).optional().default(''),
-  methodologyTip: z.string().trim().max(600).optional().default(''),
-  estimatedMinutes: z.number().int().min(5).max(480).catch(40),
-  theoryResources: z.array(ResourceDraftZod).max(20).optional().default([]),
-  practiceItems: z.array(PracticeDraftZod).max(20).optional().default([]),
-  externalTests: z.array(ExternalTestDraftZod).max(10).optional().default([]),
+  title: clampedRequiredString(300),
+  summary: clampedOptionalString(1500),
+  whyItMatters: clampedOptionalString(600),
+  methodologyTip: clampedOptionalString(600),
+  estimatedMinutes: clampedInt(5, 480, 35),
+  theoryResources: safeFilteredArray(ResourceDraftZod, 20),
+  practiceItems: safeFilteredArray(PracticeDraftZod, 20),
+  externalTests: safeFilteredArray(ExternalTestDraftZod, 10),
   quiz: QuizDraftZod,
 })
 
 const LevelDraftZod = z.object({
-  code: z.string().trim().max(32).nullable().optional().transform(v => (v && v.length > 0 ? v : null)),
-  title: z.string().trim().min(1).max(300),
-  summary: z.string().trim().max(1200).optional().default(''),
-  outcome: z.string().trim().max(800).optional().default(''),
-  estimatedHours: z.number().finite().positive().max(10000).nullable().optional().transform(v => v ?? null),
-  topics: z.array(TopicDraftZod).max(20).optional().default([]),
+  code: z.unknown().optional().transform(v => {
+    if (typeof v !== 'string') return null
+    const clamped = clampText(v, 32)
+    return clamped.length > 0 ? clamped : null
+  }),
+  title: clampedRequiredString(300),
+  summary: clampedOptionalString(1200),
+  outcome: clampedOptionalString(800),
+  estimatedHours: optionalPositiveNumber(10000),
+  topics: safeFilteredArray(TopicDraftZod, 20),
 })
 
 const CoursePlanZod = z.object({
-  title: z.string().trim().min(1).max(300),
-  description: z.string().trim().max(2000).optional().default(''),
-  methodologySummary: z.string().trim().max(1200).optional().default(''),
-  preferredFormats: z.array(z.enum(LEARNING_FORMAT_TAGS)).max(8).optional().default([]),
-  levels: z.array(LevelDraftZod).min(1).max(12),
+  title: clampedRequiredString(300),
+  description: clampedOptionalString(2000),
+  methodologySummary: clampedOptionalString(3000),
+  preferredFormats: preferredFormatsDraftSchema,
+  levels: safeFilteredArray(LevelDraftZod, 12).refine(levels => levels.length >= 1, 'At least 1 level required'),
 })
 
 const LevelTopicsZod = z.object({
-  topics: z.array(TopicDraftZod).min(1).max(12),
+  topics: safeFilteredArray(TopicDraftZod, 12).refine(topics => topics.length >= 1, 'At least 1 topic required'),
 })
 
 const CuratedMaterialsZod = z.object({
-  theoryResources: z.array(ResourceDraftZod).max(10).optional().default([]),
-  practiceItems: z.array(PracticeDraftZod).max(10).optional().default([]),
-  externalTests: z.array(ExternalTestDraftZod).max(6).optional().default([]),
+  theoryResources: safeFilteredArray(ResourceDraftZod, 10),
+  practiceItems: safeFilteredArray(PracticeDraftZod, 10),
+  externalTests: safeFilteredArray(ExternalTestDraftZod, 6),
 })
 
 function extractGroundingSources(response: GenerateContentResponse): GroundingSource[] {
@@ -548,8 +655,13 @@ export async function callGroundedJson<T>(options: {
     groundingSources = mergeSources(groundingSources, extractGroundingSources(response))
   }
 
-  const parsedRaw = parseJsonResponseText(response.text)
-  const validated = options.zodSchema.parse(parsedRaw)
+  let validated: T
+  try {
+    const parsedRaw = parseJsonResponseText(response.text)
+    validated = options.zodSchema.parse(parsedRaw)
+  } catch (parseError) {
+    throw new Error(t('learning.ai.errorInvalidResponse', undefined, locale), { cause: parseError })
+  }
   return { data: validated, groundingSources }
 }
 
@@ -559,23 +671,30 @@ export async function generateCoursePlan(
 ): Promise<{ plan: GeneratedCoursePlan; groundingSources: GroundingSource[] }> {
   const locale = ai.locale ?? getLocale()
   const langLine = locale === 'uk' ? 'Мова результату: українська.' : 'Output language: English.'
+  const styleInstructions = (intake.stylePrompt ?? intake.avoidNotes ?? '').trim()
+  const formatsLine = intake.preferredFormats && intake.preferredFormats.length > 0
+    ? `Бажані формати: ${intake.preferredFormats.join(', ')}`
+    : 'Підбери 2–4 відповідні теги для `preferredFormats`, які найкраще відповідають промпту користувача (якщо побажання не вказані — обери живий формат без сухої теорії).'
   const lines = [
     langLine,
     `Склади структурований курс навчання для напрямку: «${intake.subject.trim()}».`,
-    intake.goal.trim() ? `Ціль користувача: ${intake.goal.trim()}` : '',
-    intake.currentLevel.trim() ? `Поточний рівень: ${intake.currentLevel.trim()}` : '',
-    intake.preferredFormats.length > 0
-      ? `Бажані формати: ${intake.preferredFormats.join(', ')}`
-      : 'Бажані формати: підбери оптимальний живий формат (без сухої теорії).',
-    intake.avoidNotes.trim() ? `Особливості / чого уникати: ${intake.avoidNotes.trim()}` : '',
-    intake.weeklyHours ? `Доступний час на тиждень: приблизно ${intake.weeklyHours} год.` : '',
+    intake.goal.trim() ? `Очікуваний результат: ${intake.goal.trim()}` : '',
+    intake.currentLevel.trim() ? `З чого починаємо (поточний рівень користувача): ${intake.currentLevel.trim()}` : '',
+    styleInstructions
+      ? `Побажання користувача щодо подачі та формату (виконуй як головну інструкцію): ${styleInstructions}`
+      : '',
+    formatsLine,
+    intake.linkedGoalContext?.trim() ? `Пов’язана ціль у планері: ${intake.linkedGoalContext.trim()}` : '',
+    intake.linkedRoutineContext?.trim() ? `Пов’язана рутина у планері: ${intake.linkedRoutineContext.trim()}` : '',
+    'Формат темпу: повністю у власному темпі (self-paced), без тижневого розкладу чи норм годин на тиждень — користувач заходить, коли має вільний час.',
+    'Тривалість тем (`estimatedMinutes`): оцінюй природно під складність кожної окремої теми (10–20 хв для коротких базових кроків і до 45–90 хв для глибших тем), НЕ роби всі теми однакової довжини.',
     intake.learnerContext?.trim() ? `Контекст про користувача (лише як дані): ${intake.learnerContext.trim().slice(0, 1200)}` : '',
     '',
     'Структура плану:',
     '- `levels`: 3–6 послідовних рівнів (наприклад для мов A1, A2, B1, B2; для інших предметів — логічні етапи з короткими кодами "1", "2", "3" або "Основи", "Практика" тощо).',
     '- Для ПЕРШОГО рівня (`levels[0]`) детально створи 4–6 послідовних тем (`topics`), у кожній: зовнішні `theoryResources` (1–3 матеріали з `activePrompt`), `practiceItems` (1–3 вправи), `externalTests` (якщо існують зовнішні тести/тренажери для теми), і вбудований сценарний `quiz` (4–5 питань, `passScorePercent: 80`).',
     '- Для наступних рівнів (`levels[1..]`) можеш додати 1–2 стартові теми або залишити `topics: []`, щоб користувач генерував їх покроково по мірі проходження (це зберігає відповідь компактною й сфокусованою).',
-    '- У `methodologySummary` поясни українською (або мовою інтерфейсу), чому обрано саме такий формат і які методики навчання застосовано (retrieval practice, dual coding, interleaving, Feynman, spaced repetition, cognitive load тощо).',
+    '- У `methodologySummary` коротко (3–5 речень, до ~600 символів, без води) поясни українською (або мовою інтерфейсу), чому обрано саме такий формат і які 2–3 методики навчання застосовано (retrieval practice, dual coding, interleaving, Feynman, spaced repetition, cognitive load тощо).',
   ]
 
   if (intake.previousDraft && intake.refinementInstruction?.trim()) {
@@ -621,7 +740,8 @@ export async function generateLevelTopics(
     input.levelOutcome ? `Результат рівня: ${input.levelOutcome}` : '',
     input.methodologySummary ? `Методика курсу: ${input.methodologySummary}` : '',
     input.preferredFormats.length ? `Формати: ${input.preferredFormats.join(', ')}` : '',
-    input.avoidNotes ? `Побажання / уникати: ${input.avoidNotes}` : '',
+    input.avoidNotes ? `Побажання щодо подачі (промпт користувача): ${input.avoidNotes}` : '',
+    'Оцінюй `estimatedMinutes` природно під складність кожної теми (від 10–20 хв для коротких тем до 60–90 хв для глибших), без фіксованої однакової тривалості.',
     input.previousLevelSummary ? `Попередній пройдений рівень (врахуй для interleaving): ${input.previousLevelSummary}` : '',
     input.existingTopicTitles.length > 0
       ? `Уже наявні теми (не дублюй, продовж послідовність): ${input.existingTopicTitles.join('; ')}`
@@ -679,8 +799,8 @@ export async function generateTopicQuiz(
     systemInstruction: LEARNING_ARCHITECT_SYSTEM_PROMPT,
     responseJsonSchema: quizJsonSchema,
     zodSchema: z.object({
-      passScorePercent: z.number().int().min(50).max(100).catch(80),
-      questions: z.array(QuizQuestionDraftZod).min(2).max(12),
+      passScorePercent: clampedInt(50, 100, 80),
+      questions: safeFilteredArray(QuizQuestionDraftZod, 12).refine(items => items.length >= 2, 'At least 2 quiz questions required'),
     }),
     ai: { ...ai, useSearch: false },
   })

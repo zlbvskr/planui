@@ -20,12 +20,15 @@ import {
   DsChip,
   DsColorDots,
   DsField,
+  DsIcon,
+  DsIconButton,
   DsPrimaryButton,
   DsScoreSlider,
   DsTextArea,
 } from '../ds/components'
 import { formatNumericDate, t, useLocale } from '../i18n'
 import { formatClockTime, useTimeFormat, type TimeFormatPreference } from '../settings/preferences'
+import { showUndoToast } from '../ui/undo-toast'
 
 function formatHistoryDate(entry: BalanceAssessment, timeFormat: TimeFormatPreference): string {
   const dateLabel = formatNumericDate(entry.localDate, { withYear: true })
@@ -57,7 +60,7 @@ export function SphereSheet({
   const dismissRef = useRef<() => void>(null)
   const timeFormat = useTimeFormat()
   const commands = usePlannerCommands(db)
-  const [scoreDraft, setScoreDraft] = useState<number>(latest?.score ?? 5)
+  const [scoreDraft, setScoreDraft] = useState<number | null>(null)
   const [comment, setComment] = useState('')
   const [tenDraft, setTenDraft] = useState<string>(sphere.tenDescription)
   const [nameDraft, setNameDraft] = useState<string>(sphere.name)
@@ -67,17 +70,20 @@ export function SphereSheet({
   )
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
   const [busy, setBusy] = useState(false)
+  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
+  const activeScore = scoreDraft ?? latest?.score ?? 5
+  const working = busy || deletingEntryId !== null
   const otherActiveSpheres = activeSpheres.filter(s => s.id !== sphere.id)
   const historyRows = historyWithChangedTenDescriptions(history)
   const canSaveSettings =
-    !busy &&
+    !working &&
     nameDraft.trim().length > 0 &&
     (nameDraft.trim() !== sphere.name || colorDraft.toUpperCase() !== sphere.color.toUpperCase())
   const dirty =
     !sphere.archivedAt &&
-    (scoreDraft !== (latest?.score ?? 5) ||
+    ((scoreDraft !== null && scoreDraft !== (latest?.score ?? 5)) ||
       tenDraft !== sphere.tenDescription || comment !== '' ||
       nameDraft !== sphere.name ||
       colorDraft.toUpperCase() !== sphere.color.toUpperCase())
@@ -85,10 +91,29 @@ export function SphereSheet({
   async function saveAssessment() {
     setBusy(true)
     setError('')
-    const r = await attempt(() => commands.assessBalance(sphere.id, scoreDraft, tenDraft, comment))
+    const r = await attempt(() => commands.assessBalance(sphere.id, activeScore, tenDraft, comment))
     setBusy(false)
     if (r.ok) dismissRef.current?.()
     else setError(r.error.message)
+  }
+
+  async function removeHistoryEntry(entry: BalanceAssessment) {
+    if (working) return
+    setDeletingEntryId(entry.id)
+    setError('')
+    const r = await attempt(() => commands.deleteBalanceEntry(entry.id))
+    setDeletingEntryId(null)
+    if (!r.ok) {
+      setError(r.error.message)
+      return
+    }
+    showUndoToast({
+      message: t('balance.historyDeleted', { score: entry.score }, locale),
+      onUndo: async () => {
+        const restored = await attempt(() => commands.restoreRecords(r.value.records))
+        if (!restored.ok) setError(restored.error.message)
+      },
+    })
   }
 
   async function saveSphereDetails() {
@@ -137,16 +162,16 @@ export function SphereSheet({
       title={sphere.name}
       dirty={dirty}
       onClose={() => {
-        if (!busy) close()
+        if (!working) close()
       }}
       footer={
         !sphere.archivedAt ? (
-          <DsPrimaryButton type="submit" form={formId} disabled={busy}>
+          <DsPrimaryButton type="submit" form={formId} disabled={working}>
             {busy ? t('common.saving') : t('common.save')}
           </DsPrimaryButton>
         ) : (
           <DsPrimaryButton
-            disabled={busy}
+            disabled={working}
             onClick={() => {
               void restoreFromArchive()
             }}
@@ -167,7 +192,7 @@ export function SphereSheet({
         >
           <DsScoreSlider
             label={balanceQuestion(sphere.name, locale)}
-            value={scoreDraft}
+            value={activeScore}
             onChange={next => {
               setScoreDraft(next)
               setError('')
@@ -175,13 +200,13 @@ export function SphereSheet({
           />
 
           <DsTextArea label={t('balance.assessmentComment')} rows={2} maxLength={280}
-            disabled={busy} value={comment} onChange={e => setComment(e.target.value)} />
+            disabled={working} value={comment} onChange={e => setComment(e.target.value)} />
 
           <DsTextArea
             label={t('balance.tenDescription')}
             placeholder={t('balance.tenPlaceholder')}
             rows={2}
-            disabled={busy}
+            disabled={working}
             maxLength={4000}
             value={tenDraft}
             onChange={e => {
@@ -215,29 +240,45 @@ export function SphereSheet({
           <p className="ds-t-meta">{t('balance.noAssessments')}</p>
         ) : (
           <ul className="balance-history-list">
-            {historyRows.map(({ entry, showTenDescription }) => (
-              <li key={entry.id} className="balance-history-item" data-entry-id={entry.id}>
-                <div className="balance-history-head">
-                  <span className="ds-t-meta ds-num">{formatHistoryDate(entry, timeFormat)}</span>
-                  <span
-                    className="balance-score-pill"
-                    style={{
-                      background: scoreColor(entry.score),
-                      color: scoreInkColor(entry.score),
-                    }}
-                  >
-                    {entry.score}
-                  </span>
-                </div>
-                {entry.comment && <p className="balance-history-desc">{entry.comment}</p>}
-                {showTenDescription && (
-                  <p className="balance-history-desc">{entry.tenDescriptionSnapshot.trim()}</p>
-                )}
-                {entry.sphereNameSnapshot !== sphere.name && (
-                  <span className="ds-t-meta">{entry.sphereNameSnapshot}</span>
-                )}
-              </li>
-            ))}
+            {historyRows.map(({ entry, showTenDescription }) => {
+              const formattedDate = formatHistoryDate(entry, timeFormat)
+              return (
+                <li key={entry.id} className="balance-history-item" data-entry-id={entry.id}>
+                  <div className="balance-history-head">
+                    <span className="ds-t-meta ds-num">{formattedDate}</span>
+                    <div className="balance-history-head-actions">
+                      <span
+                        className="balance-score-pill"
+                        style={{
+                          background: scoreColor(entry.score),
+                          color: scoreInkColor(entry.score),
+                        }}
+                      >
+                        {entry.score}
+                      </span>
+                      <DsIconButton
+                        variant="ghost"
+                        className="balance-history-delete"
+                        disabled={working}
+                        aria-label={t('balance.deleteHistoryEntry', { date: formattedDate, score: entry.score }, locale)}
+                        onClick={() => {
+                          void removeHistoryEntry(entry)
+                        }}
+                      >
+                        <DsIcon name="trash" size={16} />
+                      </DsIconButton>
+                    </div>
+                  </div>
+                  {entry.comment && <p className="balance-history-desc">{entry.comment}</p>}
+                  {showTenDescription && (
+                    <p className="balance-history-desc">{entry.tenDescriptionSnapshot.trim()}</p>
+                  )}
+                  {entry.sphereNameSnapshot !== sphere.name && (
+                    <span className="ds-t-meta">{entry.sphereNameSnapshot}</span>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         )}
       </section>
@@ -254,7 +295,7 @@ export function SphereSheet({
               required
               maxLength={1000}
               value={nameDraft}
-              disabled={busy}
+              disabled={working}
               onChange={e => {
                 setNameDraft(e.target.value)
                 setError('')
@@ -285,7 +326,7 @@ export function SphereSheet({
             {!archiveConfirm ? (
               <DsButton
                 variant="danger"
-                disabled={busy}
+                disabled={working}
                 onClick={() => setArchiveConfirm(true)}
               >
                 {t('common.delete')}
@@ -326,7 +367,7 @@ export function SphereSheet({
 
                 <DsButton
                   variant="secondary"
-                  disabled={busy}
+                  disabled={working}
                   onClick={() => {
                     void confirmArchive()
                   }}
@@ -337,7 +378,7 @@ export function SphereSheet({
                 {history.length === 0 && goalCount === 0 && (
                   <DsButton
                     variant="danger"
-                    disabled={busy}
+                    disabled={working}
                     onClick={() => {
                       void confirmPermanentDelete()
                     }}

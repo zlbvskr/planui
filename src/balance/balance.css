@@ -671,6 +671,28 @@
   min-width: 0;
 }
 
+.balance-history-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.balance-history-delete {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  margin-right: -4px;
+  color: var(--ds-meta);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .balance-history-delete:hover {
+    color: var(--ds-danger);
+  }
+}
+
 .balance-history-desc {
   font-size: 0.8125rem;
   font-weight: 400;

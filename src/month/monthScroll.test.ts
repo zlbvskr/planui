@@ -1,11 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { Temporal } from '@js-temporal/polyfill'
 import type { MonthData } from '../data/month'
 import { dayBounds, resolveLocal } from '../time/intervals'
 import { inspectShiftBatch, previewMonthData, shiftDatesToErase, shiftTemplateInput } from '../time/shifts'
-import { buildMonthCellShiftVisuals, buildMonthDayEntries, selectMonthCellEvents, splitMonthDayEntries } from './monthScroll'
+import { MONTH_WEEK_HEIGHT, buildMonthCellShiftVisuals, buildMonthDayEntries, headerMonthForScrollTop, selectMonthCellEvents, splitMonthDayEntries } from './monthScroll'
 
 const ZONE = 'Europe/Kyiv'
+
+test('month header follows the selected date in a week spanning New Year and changes on scroll', () => {
+  const monday = Temporal.PlainDate.from('2026-12-21')
+  const newYear = Temporal.PlainDate.from('2027-01-01')
+  const december = Temporal.PlainDate.from('2026-12-31')
+  assert.equal(headerMonthForScrollTop(monday, MONTH_WEEK_HEIGHT, newYear).toString(), '2027-01-01')
+  assert.equal(headerMonthForScrollTop(monday, MONTH_WEEK_HEIGHT, december).toString(), '2026-12-01')
+  assert.equal(headerMonthForScrollTop(monday, 0, newYear).toString(), '2026-12-01')
+  assert.equal(headerMonthForScrollTop(monday, 2 * MONTH_WEEK_HEIGHT, december).toString(), '2027-01-01')
+})
+
+test('month header respects a Sunday start on either side of the month boundary', () => {
+  const sunday = Temporal.PlainDate.from('2027-01-31')
+  assert.equal(headerMonthForScrollTop(sunday, 0, sunday).toString(), '2027-01-01')
+  assert.equal(headerMonthForScrollTop(sunday, 0, sunday.add({ days: 6 })).toString(), '2027-02-01')
+  assert.equal(headerMonthForScrollTop(sunday, 0, sunday.subtract({ days: 1 })).toString(), '2027-02-01')
+})
 
 test('buildMonthDayEntries orders shifts, then all-day events, then timed events with startTimeLabel', () => {
   const data: MonthData = {

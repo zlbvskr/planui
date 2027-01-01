@@ -666,6 +666,12 @@ export function DataPanel({
                     {formatNumber(staged.inspection.summary.spheres, undefined, locale)} / {formatNumber(staged.inspection.summary.balanceEntries, undefined, locale)}
                   </dd>
                 </div>
+                <div>
+                  <dt>{t('data.summaryLearning', undefined, locale)}</dt>
+                  <dd>
+                    {formatNumber(staged.inspection.summary.learningTracks, undefined, locale)} / {formatNumber(staged.inspection.summary.learningTopics, undefined, locale)}
+                  </dd>
+                </div>
               </dl>
 
               <p className="ds-t-meta">

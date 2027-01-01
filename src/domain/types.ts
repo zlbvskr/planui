@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { schemas, MeasureSchema, TaskSubtaskSchema, ProjectBlockerRefSchema, BLOCKER_ENTITY_KINDS, ACTIVE_WISH_URGENCIES } from './schemas'
+import type { schemas, MeasureSchema, TaskSubtaskSchema, ProjectBlockerRefSchema, BLOCKER_ENTITY_KINDS, ACTIVE_WISH_URGENCIES, LEARNING_TRACK_STATUSES, LEARNING_FORMAT_TAGS, LEARNING_RESOURCE_KINDS, LEARNING_PRACTICE_KINDS, LearningProfileSchema, LearningResourceSchema, LearningPracticeItemSchema, LearningExternalTestSchema, LearningQuizSchema, LearningQuizQuestionSchema } from './schemas'
 export type TableName = keyof typeof schemas
 export type Entities = { [K in TableName]: z.output<(typeof schemas)[K]> }
 export type Inputs = { [K in TableName]: Omit<z.input<(typeof schemas)[K]>, 'id' | 'createdAt' | 'updatedAt' | 'schemaVersion'> }
@@ -31,3 +31,16 @@ export type AppSettings = Entities['settings']
 export type MaslowScores = NonNullable<AppSettings['maslowScores']>
 export type MaslowLevel = keyof MaslowScores
 export type Measure = z.output<typeof MeasureSchema>
+export type LearningTrack = Entities['learningTracks']
+export type LearningLevel = Entities['learningLevels']
+export type LearningTopic = Entities['learningTopics']
+export type LearningTrackStatus = (typeof LEARNING_TRACK_STATUSES)[number]
+export type LearningFormatTag = (typeof LEARNING_FORMAT_TAGS)[number]
+export type LearningResourceKind = (typeof LEARNING_RESOURCE_KINDS)[number]
+export type LearningPracticeKind = (typeof LEARNING_PRACTICE_KINDS)[number]
+export type LearningProfile = z.output<typeof LearningProfileSchema>
+export type LearningResource = z.output<typeof LearningResourceSchema>
+export type LearningPracticeItem = z.output<typeof LearningPracticeItemSchema>
+export type LearningExternalTest = z.output<typeof LearningExternalTestSchema>
+export type LearningQuiz = z.output<typeof LearningQuizSchema>
+export type LearningQuizQuestion = z.output<typeof LearningQuizQuestionSchema>

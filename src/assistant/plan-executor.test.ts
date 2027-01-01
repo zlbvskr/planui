@@ -306,6 +306,9 @@ function makeDataset(): Dataset {
         date: '2026-12-08',
       },
     ],
+    learningTracks: [],
+    learningLevels: [],
+    learningTopics: [],
   }
 }
 

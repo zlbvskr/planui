@@ -36,7 +36,7 @@ export function DsRow({
   onLongPress,
 }: {
   title: string
-  meta?: string
+  meta?: ReactNode
   done?: boolean
   selected?: boolean
   checkbox?: boolean

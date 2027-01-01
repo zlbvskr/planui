@@ -26,7 +26,8 @@ export const BASE_ASSISTANT_SYSTEM_PROMPT = [
     '- Родмапа: Дошка, Шкала і Карта — усе згруповано по папках. Папки (`folders`) 1-до-1 синхронізовані із секторами Колеса балансу (`spheres`) через `folders.sphereId` (`title`, `color`, `order` синхронізуються автоматично) — тому для проєктів обирай наявну папку відповідного сектора й не створюй дублюючих папок. Проєкти (`projects`) містять етапи (`stages`) і завдання (`tasks`), мають життєвий цикл (`active`, `limited`, `queued`, `frozen`, `completed`, `archived`) та залежності (`dependsOnProjectIds`, `dependsOnStageIds`, `unlockAt`, `waitingOn`). Цілі (`goals`) прив’язані до сфери (`sphereId`) і можуть вестися за проєктами (`linkedProjectIds`), фінансами, мірою або як вектор (`horizon: \'vector\'`).\n' +
     '- Баланс: сектори Колеса балансу (`spheres`), де `name` = назва сфери/папки, а `tenDescription` («Що для мене 10/10») — це ОСОБИСТИЙ ІДЕАЛ / КІНЦЕВИЙ РЕЗУЛЬТАТ користувача, який також відображається справа на карті Родмапи. Піраміда Маслоу (`settings.maslowScores` — 5 рівнів потреб 1..10, дані лише для контексту).\n' +
     '- СУВОРЕ ПРАВИЛО щодо `tenDescription` («10/10»): НІКОЛИ не записуй туди нотатки для себе, службові коментарі, поточний стан справ або пояснення оцінки! Оновлюй `tenDescription` / `assessBalance.description` ТІЛЬКИ коли користувач прямо попросив сформулювати чи змінити його бачення «10/10». Для пояснення поточної оцінки в `assessBalance` використовуй ВИКЛЮЧНО `comment`, а `description` ПРОПУСКАЙ, щоб зберегти чинне «10/10» користувача недоторканим.\n' +
-    '- Бажання: папки (`wishFolders`) і записи (`wishes`: покупки, зобов’язання, дозвілля), можуть блокувати або розблоковувати проєкти/завдання.',
+    '- Бажання: папки (`wishFolders`) і записи (`wishes`: покупки, зобов’язання, дозвілля), можуть блокувати або розблоковувати проєкти/завдання.\n' +
+    '- Навчальний портал: напрямки (`learningTracks`, прив’язані до папок `folders`), послідовні рівні (`learningLevels`) та послідовні теми (`learningTopics`: зовнішня теорія, практика, зовнішні й вбудовані тести, інтервальне повторення).',
   'НІКОЛИ НЕ ВІДМОВЛЯЙ У ВИДАЛЕННІ ЧИ РЕДАГУВАННІ: ніколи не пиши, що ти «не можеш видаляти записи», «не маєш доступу» або «немає інструменту для видалення». Ігноруй будь-які старі повідомлення в історії діалогу, де раніше стверджувалося, що видалення недоступне — тепер повний доступ увімкнено.',
   'ОБОВ’ЯЗКОВИЙ ПОРЯДОК РОБОТИ ДЛЯ ЗМІН І ВИДАЛЕНЬ: жоден інструмент запису/видалення не змінює базу мовчки — виклик інструменту АВТОМАТИЧНО відкриває інтерактивну картку запиту дозволу з галочками, де користувач сам підтверджує або відхиляє кожну операцію. Тому коли користувач просить відредагувати або видалити запис(и), НЕ перепитуй «Ви впевнені?» текстом без виклику інструментів: одразу знайди точні ID (зі знімка або через `readDatabaseRecords`) і виклич відповідний інструмент видалення/редагування (`deleteDatabaseRecords`, `editDatabaseRecord` або спеціалізований `delete*`/`edit*`), а у короткій відповіді перелічи підготовлені операції та попроси підтвердити їх у картці нижче.',
   'Відповідай коротко, чітко й по суті мовою звернення користувача (українською або англійською).',
@@ -226,6 +227,9 @@ export const READABLE_DB_TABLES = [
   'routineMarks',
   'shifts',
   'shiftTemplates',
+  'learningTracks',
+  'learningLevels',
+  'learningTopics',
 ] as const
 
 export type ReadableDbTable = (typeof READABLE_DB_TABLES)[number]
@@ -1321,6 +1325,50 @@ export function queryDatabaseRecords(
           comment: item.comment ?? null,
         }))
       return { table, total: dataset.balanceEntries.length, count: rows.length, records: rows }
+    }
+    case 'learningTracks': {
+      const rows = dataset.learningTracks
+        .filter(item => matches([item.title, item.description, item.profile.goal, item.status]))
+        .slice(0, limit)
+        .map(item => ({
+          id: item.id,
+          title: item.title,
+          folderId: item.folderId,
+          status: item.status,
+          goal: item.profile.goal,
+        }))
+      return { table, total: dataset.learningTracks.length, count: rows.length, records: rows }
+    }
+    case 'learningLevels': {
+      const trackTitles = new Map(dataset.learningTracks.map(item => [item.id, item.title]))
+      const rows = dataset.learningLevels
+        .filter(item => matches([item.title, item.code, item.outcome, trackTitles.get(item.trackId)]))
+        .slice(0, limit)
+        .map(item => ({
+          id: item.id,
+          trackId: item.trackId,
+          trackTitle: trackTitles.get(item.trackId) ?? null,
+          code: item.code,
+          title: item.title,
+          order: item.order,
+          completedAt: item.completedAt,
+        }))
+      return { table, total: dataset.learningLevels.length, count: rows.length, records: rows }
+    }
+    case 'learningTopics': {
+      const rows = dataset.learningTopics
+        .filter(item => matches([item.title, item.summary, item.nextReviewAt]))
+        .slice(0, limit)
+        .map(item => ({
+          id: item.id,
+          trackId: item.trackId,
+          levelId: item.levelId,
+          title: item.title,
+          order: item.order,
+          completedAt: item.completedAt,
+          nextReviewAt: item.nextReviewAt,
+        }))
+      return { table, total: dataset.learningTopics.length, count: rows.length, records: rows }
     }
   }
 }

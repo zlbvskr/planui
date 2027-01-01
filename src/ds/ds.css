@@ -1,21 +1,21 @@
-/* Design System v4 — Archival Folio: Evening Slate (dark) & Cotton Alabaster (light) */
+/* Shared surfaces, typography and interactive states */
 
 :root {
-  --bg-canvas: #0F1114;
-  --bg-surface: #16191E;
-  --bg-surface-elevated: #1E2229;
-  --bg-surface-recessed: #0B0D10;
-  --bg-subtle: #242932;
-  --border-subtle: rgba(232, 235, 240, 0.08);
-  --border-strong: rgba(232, 235, 240, 0.17);
-  --text-primary: #ECEEF2;
-  --text-secondary: #9CA3B0;
-  --text-muted: #858D9B;
-  --text-dim: #636B78;
-  --accent-solid-bg: #D8E2EC;
-  --accent-solid-fg: #11161C;
-  --accent-ink: #9AB7D0;
-  --accent-wash: rgba(154, 183, 208, 0.12);
+  --bg-canvas: #0E1416;
+  --bg-surface: #171F22;
+  --bg-surface-elevated: #212D30;
+  --bg-surface-recessed: #10181B;
+  --bg-subtle: #283539;
+  --border-subtle: rgba(211, 239, 234, 0.10);
+  --border-strong: rgba(211, 239, 234, 0.2);
+  --text-primary: #F1F5F4;
+  --text-secondary: #B2C1C3;
+  --text-muted: #99ADB0;
+  --text-dim: #809396;
+  --accent-solid-bg: #93DECA;
+  --accent-solid-fg: #0A322B;
+  --accent-ink: #8DDECA;
+  --accent-wash: rgba(110, 221, 194, 0.12);
 
   --ds-font-display: 'Literata Variable', Literata, Georgia, 'Times New Roman', serif;
   --ds-font: 'Onest Variable', Onest, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -34,8 +34,8 @@
 
   --ds-line: var(--border-subtle);
   --ds-line-strong: var(--border-strong);
-  --ds-border-selected: rgba(216, 226, 236, 0.34);
-  --ds-field-focus-border: rgba(139, 176, 205, 0.58);
+  --ds-border-selected: color-mix(in srgb, var(--accent-ink) 32%, transparent);
+  --ds-field-focus-border: var(--accent-ink);
 
   --ds-text: var(--text-primary);
   --ds-meta: var(--text-secondary);
@@ -44,9 +44,9 @@
 
   --ds-disabled-bg: rgba(232, 235, 240, 0.08);
   --ds-disabled-text: rgba(236, 238, 242, 0.44);
-  --ds-focus-ring: #8BB0CD;
+  --ds-focus-ring: var(--accent-ink);
 
-  --ds-danger: #E06C65;
+  --ds-danger: #FF897A;
   --ds-warning: #E0A44A;
   --ds-complete: #5BB87B;
   --ds-memory: #8D9BE8;
@@ -66,25 +66,25 @@
   --ds-hover: var(--bg-subtle);
   --ds-press-overlay: rgba(232, 235, 240, 0.07);
   --ds-rail: rgba(232, 235, 240, 0.11);
-  --ds-selection: #2C3947;
-  --ds-drag-target-bg: rgba(154, 183, 208, 0.14);
-  --ds-unassessed-fill: #16191E;
-  --ds-unassessed-stroke: #2E3440;
-  --ds-switch-off: #2D333E;
+  --ds-selection: #26534C;
+  --ds-drag-target-bg: var(--accent-wash);
+  --ds-unassessed-fill: var(--ds-card);
+  --ds-unassessed-stroke: #354346;
+  --ds-switch-off: #37474A;
   --ds-switch-on: var(--accent-solid-bg);
   --ds-switch-thumb-off: #D6DBE2;
   --ds-switch-thumb-on: var(--accent-solid-fg);
 
   /* Nested controls have a slightly tighter curve than their containers. */
-  --ds-r-xs: 8px;
-  --ds-r-sm: 11px;
-  --ds-r-md: 14px;
+  --ds-r-xs: 6px;
+  --ds-r-sm: 9px;
+  --ds-r-md: 12px;
   --ds-r-chip: 9999px;
-  --ds-r-field: 15px;
+  --ds-r-field: 12px;
   --ds-r-control: var(--ds-r-md);
-  --ds-r-card: 20px;
-  --ds-r-xl: 24px;
-  --ds-r-sheet: 28px;
+  --ds-r-card: 16px;
+  --ds-r-xl: 20px;
+  --ds-r-sheet: 24px;
   --ds-r-circle: 9999px;
 
   /* Spacing scale (4px base unit) */
@@ -133,23 +133,23 @@
   --motion-reduced-fade: var(--dur-reduced);
 }
 
-/* Cotton Alabaster Light Theme */
+/* Light theme */
 :root[data-theme='light'] {
-  --bg-canvas: #F2F1EE;
-  --bg-surface: #FAF9F7;
+  --bg-canvas: #F2F5F3;
+  --bg-surface: #FFFFFF;
   --bg-surface-elevated: #FFFFFF;
-  --bg-surface-recessed: #EAE8E3;
-  --bg-subtle: #E6E4DE;
-  --border-subtle: rgba(24, 26, 31, 0.09);
-  --border-strong: rgba(24, 26, 31, 0.18);
-  --text-primary: #181A1F;
-  --text-secondary: #4F545E;
-  --text-muted: #5C626E;
-  --text-dim: #737985;
-  --accent-solid-bg: #1F303D;
-  --accent-solid-fg: #FAF9F7;
-  --accent-ink: #1F303D;
-  --accent-wash: rgba(31, 48, 61, 0.08);
+  --bg-surface-recessed: #F3F6F5;
+  --bg-subtle: #EAF0EE;
+  --border-subtle: rgba(22, 57, 53, 0.11);
+  --border-strong: rgba(22, 57, 53, 0.21);
+  --text-primary: #152825;
+  --text-secondary: #475E5B;
+  --text-muted: #586D69;
+  --text-dim: #677C79;
+  --accent-solid-bg: #126B5C;
+  --accent-solid-fg: #FFFFFF;
+  --accent-ink: #116554;
+  --accent-wash: rgba(19, 144, 116, 0.11);
 
   --ds-bg: var(--bg-canvas);
   --ds-surface-0: var(--bg-surface-recessed);
@@ -164,8 +164,6 @@
 
   --ds-line: var(--border-subtle);
   --ds-line-strong: var(--border-strong);
-  --ds-border-selected: rgba(31, 48, 61, 0.34);
-  --ds-field-focus-border: rgba(45, 79, 104, 0.55);
 
   --ds-text: var(--text-primary);
   --ds-meta: var(--text-secondary);
@@ -174,9 +172,8 @@
 
   --ds-disabled-bg: rgba(24, 26, 31, 0.06);
   --ds-disabled-text: rgba(24, 26, 31, 0.42);
-  --ds-focus-ring: #2D4F68;
 
-  --ds-danger: #A82828;
+  --ds-danger: #B43532;
   --ds-warning: #945808;
   --ds-complete: #1E6E42;
   --ds-memory: #3D4FA3;
@@ -187,7 +184,7 @@
   --ds-drawer-backdrop: rgba(24, 26, 31, 0.28);
   --ds-scrim: #181A1F;
   --ds-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --ds-shadow-surface: 0 1px 2px rgba(24, 26, 31, 0.04), 0 4px 16px -6px rgba(24, 26, 31, 0.06);
+  --ds-shadow-surface: 0 2px 4px -2px rgba(18, 51, 42, 0.07), 0 7px 22px -12px rgba(18, 51, 42, 0.09);
   --ds-shadow-lg: 0 18px 40px -8px rgba(24, 26, 31, 0.16), 0 2px 6px rgba(24, 26, 31, 0.06);
   --ds-shadow-toast: 0 12px 28px -6px rgba(24, 26, 31, 0.18);
   --ds-shadow-stack: -8px 0 24px rgba(24, 26, 31, 0.14);
@@ -196,11 +193,10 @@
   --ds-hover: var(--bg-subtle);
   --ds-press-overlay: rgba(24, 26, 31, 0.06);
   --ds-rail: rgba(24, 26, 31, 0.10);
-  --ds-selection: #D3DFE9;
-  --ds-drag-target-bg: rgba(31, 48, 61, 0.09);
-  --ds-unassessed-fill: #EFECE6;
-  --ds-unassessed-stroke: #C8C4BA;
-  --ds-switch-off: #CBC8C0;
+  --ds-selection: #B8E4D7;
+  --ds-unassessed-fill: var(--ds-surface-0);
+  --ds-unassessed-stroke: #C7D4D0;
+  --ds-switch-off: #A9BDB8;
   --ds-switch-on: var(--accent-solid-bg);
   --ds-switch-thumb-off: #FFFFFF;
   --ds-switch-thumb-on: var(--accent-solid-fg);
@@ -267,7 +263,7 @@
 }
 
 
-/* Card — #121214, 1px #26262A, radius 20px */
+/* Card */
 .ds-card {
   background: var(--ds-card);
   border: 1px solid var(--ds-line);
@@ -450,12 +446,9 @@
 
 .ds-row-swipe-header { position: relative; }
 
-.ds-row-wrap + .ds-row-wrap {
-  border-top: 0;
-}
-
-.ds-row-wrap + .ds-row-wrap > .ds-row-collapse-inner > :is(.ds-row-surface, .ds-row-swipe-header > .ds-row-surface) {
-  box-shadow: inset 0 0.5px 0 0 var(--ds-line);
+.ds-row-wrap + .ds-row-wrap > .ds-row-collapse-inner > .ds-row-surface,
+.ds-row-wrap + .ds-row-wrap > .ds-row-collapse-inner > .ds-row-swipe-header > .ds-row-surface {
+  box-shadow: inset 0 1px var(--ds-line);
 }
 
 .ds-row-actions-bg {
@@ -504,25 +497,29 @@
   margin-left: auto;
 }
 
-.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > :is(.ds-row-actions-bg, .ds-row-swipe-header > .ds-row-actions-bg),
+.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > .ds-row-actions-bg,
+.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > .ds-row-swipe-header > .ds-row-actions-bg,
 .balance-sphere-item[data-swipe='complete'] .ds-row-actions-bg,
 .goal-card-shell[data-swipe='complete'] .ds-row-actions-bg {
   background: color-mix(in srgb, var(--ds-complete) 18%, var(--ds-bg));
 }
 
-.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > :is(.ds-row-actions-bg, .ds-row-swipe-header > .ds-row-actions-bg) > .ds-row-action-left,
+.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > .ds-row-actions-bg > .ds-row-action-left,
+.ds-row-wrap[data-swipe='complete'] > .ds-row-collapse-inner > .ds-row-swipe-header > .ds-row-actions-bg > .ds-row-action-left,
 .balance-sphere-item[data-swipe='complete'] .ds-row-action-left,
 .goal-card-shell[data-swipe='complete'] .ds-row-action-left {
   opacity: 1;
 }
 
-.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > :is(.ds-row-actions-bg, .ds-row-swipe-header > .ds-row-actions-bg),
+.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > .ds-row-actions-bg,
+.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > .ds-row-swipe-header > .ds-row-actions-bg,
 .balance-sphere-item[data-swipe='delete'] .ds-row-actions-bg,
 .goal-card-shell[data-swipe='delete'] .ds-row-actions-bg {
   background: color-mix(in srgb, var(--ds-danger) 22%, var(--ds-bg));
 }
 
-.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > :is(.ds-row-actions-bg, .ds-row-swipe-header > .ds-row-actions-bg) > .ds-row-action-right,
+.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > .ds-row-actions-bg > .ds-row-action-right,
+.ds-row-wrap[data-swipe='delete'] > .ds-row-collapse-inner > .ds-row-swipe-header > .ds-row-actions-bg > .ds-row-action-right,
 .balance-sphere-item[data-swipe='delete'] .ds-row-action-right,
 .goal-card-shell[data-swipe='delete'] .ds-row-action-right {
   opacity: 1;
@@ -622,7 +619,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--ds-r-circle);
-  border: 2px solid var(--ds-meta);
+  border: 1.75px solid color-mix(in srgb, var(--ds-meta) 80%, transparent);
   background: transparent;
   color: var(--ds-bg);
   display: grid;
@@ -634,9 +631,9 @@
 }
 
 .ds-check-circle[data-checked='true'] {
-  background: var(--ds-meta);
-  border-color: var(--ds-meta);
-  color: var(--ds-bg);
+  background: var(--accent-solid-bg);
+  border-color: var(--accent-solid-bg);
+  color: var(--accent-solid-fg);
 }
 
 .ds-check-path {
@@ -744,7 +741,7 @@
   box-sizing: border-box;
   appearance: none;
   -webkit-appearance: none;
-  border: 1px solid var(--ds-line);
+  border: 1px solid var(--ds-line-strong);
   border-radius: var(--ds-r-field);
   background: var(--ds-surface-2);
   color: var(--ds-text);
@@ -1190,8 +1187,12 @@
   background: var(--accent-wash);
   border-color: var(--ds-border-selected);
   box-shadow: none;
-  color: var(--ds-text);
-  font-weight: 550;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.ds-chip[data-action-chip='true'] {
+  border-radius: var(--ds-r-sm);
 }
 
 /* Unified chip pill with integrated clear × button */
@@ -1298,9 +1299,9 @@
 
 .ds-segment[aria-pressed='true'] {
   background: var(--ds-surface-2);
-  border-color: var(--ds-line-strong);
+  border-color: var(--ds-line);
   box-shadow: var(--ds-surface-sheen), var(--ds-shadow-surface);
-  color: var(--ds-text);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -1555,17 +1556,16 @@
 .ds-quick-input {
   width: 100%;
   min-width: 0;
-  border: 1px solid transparent;
-  border-bottom: 1px solid var(--ds-line);
+  border: 1px solid var(--ds-line-strong);
   border-radius: var(--ds-r-field);
-  background: transparent;
+  background: var(--ds-surface-0);
   color: var(--ds-text);
-  font-family: var(--ds-font-display);
-  font-size: 1.25rem;
+  font-family: var(--ds-font);
+  font-size: 1.0625rem;
   font-weight: 500;
   line-height: 1.3;
   letter-spacing: -0.015em;
-  padding: 10px 12px;
+  padding: 13px 14px;
   outline: none;
   box-shadow: none;
   appearance: none;
@@ -1577,12 +1577,12 @@
 
 .ds-quick-input:focus {
   outline: none;
-  border-bottom-color: var(--accent-ink);
+  border-color: var(--ds-focus-ring);
 }
 
 .ds-quick-input:focus-visible {
   outline: 2px solid var(--ds-focus-ring);
-  outline-offset: 0;
+  outline-offset: -2px;
   border-color: transparent;
   background: color-mix(in srgb, var(--ds-field-bg) 55%, transparent);
 }
@@ -1981,7 +1981,7 @@
     background: var(--ds-surface-3);
   }
   .ds-row-surface:not([data-dragging='true']):not([data-pressed='true']):hover {
-    background: color-mix(in srgb, var(--ds-surface-2) 65%, var(--ds-card));
+    background: color-mix(in srgb, var(--ds-hover) 65%, var(--ds-card));
   }
 }
 
@@ -2541,8 +2541,9 @@
 /* Bottom nav — compact unified dock surface (>= 44px touch target preserved) */
 .ds-nav-bar {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 0.25rem 0;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 0.25rem;
+  border-top: 1px solid var(--ds-line);
   background: var(--ds-dock);
   touch-action: none;
 }
@@ -2565,7 +2566,8 @@
 }
 
 .ds-nav-item[aria-current='page'] {
-  color: var(--ds-text);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -2575,6 +2577,10 @@
 
 .ds-nav-label {
   display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   width: 100%;
   line-height: 1.25;
   text-align: center;

@@ -3,7 +3,7 @@ import type { MonthData } from '../data/month'
 import { clipToDay } from '../time/timeline'
 import { localDate } from '../time/intervals'
 import {
-  formatNumericDate,
+  formatDateIntl,
   getFirstDayOfWeek,
   getLocale,
   getMonthName,
@@ -201,23 +201,20 @@ export type MonthCellVisuals = {
   allDayColors: string[]
 }
 
-export function formatUpcomingEventLine(
+export function formatUpcomingEventWhen(
   event: {
     date: string
-    title: string
     timeZone: string
     timing: { kind: 'allDay' } | { kind: 'timed'; startInstant: string; endInstant: string }
   },
-  _locale: Locale = getLocale(),
+  locale: Locale = getLocale(),
   timeFormat: TimeFormatPreference = getTimeFormatPreference(),
 ): string {
-  const dayMonth = formatNumericDate(event.date, { withYear: false })
-  if (event.timing.kind === 'allDay') {
-    return `${dayMonth} · ${event.title}`
-  }
+  const dayMonth = formatDateIntl(event.date, { day: 'numeric', month: 'long' }, locale)
+  if (event.timing.kind === 'allDay') return dayMonth
   const start = Temporal.Instant.from(event.timing.startInstant).toZonedDateTimeISO(event.timeZone)
   const time = formatClockTime(start.hour, start.minute, timeFormat)
-  return `${dayMonth} · ${time} · ${event.title}`
+  return `${dayMonth} · ${time}`
 }
 
 /**
@@ -339,17 +336,18 @@ export function weekIndexForDate(
   return Math.max(0, Math.min(MONTH_TOTAL_WEEKS - 1, raw))
 }
 
-/**
- * Computes the header month purely via arithmetic from scrollTop:
- * weekIndex = Math.round(scrollTop / 84), month = month of the mid-week day of that week.
- */
+// A week can straddle two months. When opening a date or jumping to today,
+// keep its month in the header while that week is at the top of the grid.
 export function headerMonthForScrollTop(
   baseMonday: Temporal.PlainDate,
   scrollTop: number,
+  selected: Temporal.PlainDate,
 ): Temporal.PlainDate {
   const index = Math.max(0, Math.min(MONTH_TOTAL_WEEKS - 1, Math.round(scrollTop / MONTH_WEEK_HEIGHT)))
-  const midWeek = baseMonday.add({ weeks: index, days: 3 })
-  return midWeek.with({ day: 1 })
+  const start = weekStartForIndex(baseMonday, index)
+  const offset = start.until(selected, { largestUnit: 'days' }).days
+  const anchor = offset >= 0 && offset < 7 ? selected : start.add({ days: 3 })
+  return anchor.with({ day: 1 })
 }
 
 export function visibleWeekRange(

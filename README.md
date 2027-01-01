@@ -38,7 +38,7 @@
 
 ## Get started
 
-1. [Open PlanUI](https://zlbvskr.github.io/planui/) and choose **Work locally (without sync)** or sign in with Google. You can install the app from a supported browser.
+1. [Open PlanUI](https://zlbvskr.github.io/planui/) and choose **Work locally** to keep your plans in this browser only, or sign in with Google. You can install the app from a supported browser.
 2. In **Day**, create a task. Leave it unscheduled to keep it in **Ready**, or choose a date, start time and duration. The calendar opens on the day you were viewing.
 3. If the task overlaps a shift, event or another task, review the names, time ranges and overlap durations. Select a suggested free time or choose **Schedule anyway**.
 

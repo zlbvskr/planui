@@ -2,9 +2,13 @@ import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import type { ProjectLocation } from '../domain/project-tree'
 
-export type NavTabId = 'day' | 'month' | 'roadmap' | 'balance' | 'wishes'
+export type NavTabId = 'day' | 'month' | 'roadmap' | 'learning' | 'balance' | 'wishes'
 export type NavRoute = { activeTab: NavTabId; assistantOpen: boolean }
 type ScrollView = NavTabId | 'projects' | 'goals'
+
+export type LearningLocation =
+  | { kind: 'board' }
+  | { kind: 'level'; trackId: string; levelId: string }
 
 export type HeaderBackAction = {
   label: string
@@ -20,6 +24,7 @@ export interface SavedDayAnchor {
 export interface PersistedNavState {
   activeTab: NavTabId
   projectsLocation: ProjectLocation
+  learningLocation: LearningLocation
   wishesFolderId: string | null
   scrollByTab: Partial<Record<ScrollView, number>>
   dayAnchor: SavedDayAnchor | null
@@ -27,12 +32,13 @@ export interface PersistedNavState {
 
 const STORAGE_KEY = 'planui:ui.nav.v1'
 const LEGACY_STORAGE_KEY = 'planner.ui.nav.v1'
-const VALID_TABS = new Set<NavTabId>(['day', 'month', 'roadmap', 'balance', 'wishes'])
+const VALID_TABS = new Set<NavTabId>(['day', 'month', 'roadmap', 'learning', 'balance', 'wishes'])
 const SCROLL_VIEWS: readonly ScrollView[] = [...VALID_TABS, 'projects', 'goals']
 
 const DEFAULT_NAV_STATE: PersistedNavState = {
   activeTab: 'day',
   projectsLocation: { kind: 'root' },
+  learningLocation: { kind: 'board' },
   wishesFolderId: null,
   scrollByTab: {},
   dayAnchor: null,
@@ -65,6 +71,23 @@ function parseProjectLocation(raw: unknown): ProjectLocation {
     return { kind: obj.kind, id: obj.id }
   }
   return { kind: 'root' }
+}
+
+function parseLearningLocation(raw: unknown): LearningLocation {
+  if (!raw || typeof raw !== 'object') return { kind: 'board' }
+  const obj = raw as Record<string, unknown>
+  if (
+    obj.kind === 'level' &&
+    typeof obj.trackId === 'string' &&
+    obj.trackId.length > 0 &&
+    obj.trackId.length <= 128 &&
+    typeof obj.levelId === 'string' &&
+    obj.levelId.length > 0 &&
+    obj.levelId.length <= 128
+  ) {
+    return { kind: 'level', trackId: obj.trackId, levelId: obj.levelId }
+  }
+  return { kind: 'board' }
 }
 
 function parseDayAnchor(raw: unknown): SavedDayAnchor | null {
@@ -142,6 +165,7 @@ export function loadNavState(
       projectsLocation: parsed.activeTab === 'strategy' || parsed.activeTab === 'goals'
         ? { kind: 'root' }
         : parseProjectLocation(parsed.projectsLocation),
+      learningLocation: parseLearningLocation(parsed.learningLocation),
       wishesFolderId,
       scrollByTab: parseScrollByTab(parsed.scrollByTab),
       dayAnchor: parseDayAnchor(parsed.dayAnchor),
@@ -160,6 +184,7 @@ export function saveNavPatch(
   const next: PersistedNavState = {
     activeTab: patch.activeTab ?? current.activeTab,
     projectsLocation: patch.projectsLocation ?? current.projectsLocation,
+    learningLocation: patch.learningLocation ?? current.learningLocation,
     wishesFolderId: patch.wishesFolderId !== undefined ? patch.wishesFolderId : current.wishesFolderId,
     scrollByTab: patch.scrollByTab ? { ...current.scrollByTab, ...patch.scrollByTab } : current.scrollByTab,
     dayAnchor: patch.dayAnchor !== undefined ? patch.dayAnchor : current.dayAnchor,

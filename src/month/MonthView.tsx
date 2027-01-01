@@ -9,7 +9,7 @@ import { readMissionCalendar, readMonth, readShiftTemplates, readUpcoming } from
 import { attempt } from '../data/errors'
 import { inspectShiftBatch, previewMonthData, shiftDatesToErase } from '../time/shifts'
 import type { AmbiguousShiftDate, PaintTool } from '../time/shifts'
-import { DsBottomSheet, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, DsPrimaryButton, useIsDesktopLayout } from '../ds/components'
+import { DsBottomSheet, DsButton, DsChip, DsEmptyState, DsIcon, DsInspectorSlot, DsPrimaryButton, useLayoutMode } from '../ds/components'
 import { useBottomDrawer } from '../ds/useBottomDrawer'
 import { BottomDockPortal } from '../ui/BottomDockContext'
 import { MonthPaintController } from './paint'
@@ -24,7 +24,6 @@ import {
   baseMondayForToday,
   buildMonthCellEventVisuals,
   buildMonthDayEntries,
-  formatUpcomingEventLine,
   headerMonthForScrollTop,
   isWeekendColumn,
   monthKey,
@@ -35,7 +34,7 @@ import {
 } from './monthScroll'
 import type { MonthCellVisuals, MonthDayEntry } from './monthScroll'
 import { MonthGrid } from './MonthGrid'
-import { UpcomingDrawerBar, UpcomingDrawerPanel } from './UpcomingDrawer'
+import { UpcomingDrawerBar, UpcomingDrawerPanel, UpcomingEventRow } from './UpcomingDrawer'
 import { ShiftsOverlay } from './ShiftsOverlay'
 import { getWeekdayLabels, t, useLocale } from '../i18n'
 import { useTimeFormat, useWeekStart } from '../settings/preferences'
@@ -91,7 +90,8 @@ export function MonthView({
   dockRow?: ReactNode
 }) {
   const locale = useLocale()
-  const isDesktopLayout = useIsDesktopLayout()
+  const layout = useLayoutMode()
+  const isDesktopLayout = layout !== 'mobile'
   const weekStart = useWeekStart()
   const timeFormat = useTimeFormat()
   const weekdayLabels = useMemo(() => getWeekdayLabels(locale, weekStart), [locale, weekStart])
@@ -224,8 +224,8 @@ export function MonthView({
     if (!el) return
     const nextRange = visibleWeekRange(el.scrollTop, el.clientHeight)
     setRange(prev => (prev.start === nextRange.start && prev.end === nextRange.end ? prev : nextRange))
-    publishMonthIfChanged(headerMonthForScrollTop(baseMonday, el.scrollTop))
-  }, [baseMonday, publishMonthIfChanged])
+    publishMonthIfChanged(headerMonthForScrollTop(baseMonday, el.scrollTop, selected))
+  }, [baseMonday, publishMonthIfChanged, selected])
 
   const prevWeekStartRef = useRef(weekStart)
 
@@ -242,8 +242,8 @@ export function MonthView({
     el.scrollTop = targetTop
     const nextRange = visibleWeekRange(targetTop, el.clientHeight || 640)
     setRange(prev => (prev.start === nextRange.start && prev.end === nextRange.end ? prev : nextRange))
-    publishMonthIfChanged(headerMonthForScrollTop(baseMonday, targetTop))
-  }, [baseMonday, initialWeekIndex, publishMonthIfChanged, weekStart])
+    publishMonthIfChanged(headerMonthForScrollTop(baseMonday, targetTop, selected))
+  }, [baseMonday, initialWeekIndex, publishMonthIfChanged, selected, weekStart])
 
   // Smooth scroll to Today; header updates ONCE after scroll finishes
   useEffect(() => {
@@ -253,7 +253,7 @@ export function MonthView({
     if (!el) return
     const targetTop = todayWeekIndex * MONTH_WEEK_HEIGHT
     if (Math.abs(el.scrollTop - targetTop) < 2) {
-      publishMonthIfChanged(headerMonthForScrollTop(baseMonday, targetTop))
+      publishMonthIfChanged(headerMonthForScrollTop(baseMonday, targetTop, todayPlain))
       return
     }
     smoothScrollActiveRef.current = true
@@ -262,7 +262,7 @@ export function MonthView({
     }
     smoothFallbackTimerRef.current = window.setTimeout(finishSmoothScroll, 650)
     el.scrollTo({ top: targetTop, behavior: 'smooth' })
-  }, [todayScrollSerial, todayWeekIndex, baseMonday, finishSmoothScroll, publishMonthIfChanged])
+  }, [todayScrollSerial, todayWeekIndex, todayPlain, baseMonday, finishSmoothScroll, publishMonthIfChanged])
 
   // Listen to native scrollend for smooth-scroll completion
   useEffect(() => {
@@ -301,7 +301,7 @@ export function MonthView({
         return
       }
 
-      publishMonthIfChanged(headerMonthForScrollTop(baseMonday, el.scrollTop))
+      publishMonthIfChanged(headerMonthForScrollTop(baseMonday, el.scrollTop, selected))
     })
   }
 
@@ -630,10 +630,12 @@ export function MonthView({
               <h2 className="ds-t-card">{t('month.eventsTitle', undefined, locale)}</h2>
               <span className="bento-inspector-count ds-num">{upcomingCount}</span>
             </div>
-            <DsChip active action onClick={onNewEvent}>
-              <DsIcon name="plus" size={14} />
-              <span>{t('common.add', undefined, locale)}</span>
-            </DsChip>
+            {layout === 'tablet' && (
+              <DsChip active action onClick={onNewEvent}>
+                <DsIcon name="plus" size={14} />
+                <span>{t('month.newEvent', undefined, locale)}</span>
+              </DsChip>
+            )}
           </div>
 
           {!upcoming ? (
@@ -645,27 +647,12 @@ export function MonthView({
               compact
               icon="calendar"
               message={t('month.noEvents', undefined, locale)}
-              actionLabel={t('month.newEvent', undefined, locale)}
-              actionVariant="text"
-              actionIcon="plus"
-              onAction={onNewEvent}
             />
           ) : (
             <>
               <ul className="bento-upcoming-list">
                 {upcoming.value.slice(0, visible).map(event => (
-                  <li key={event.id}>
-                    <button
-                      type="button"
-                      className="month-upcoming-row"
-                      onClick={() => chooseDate(Temporal.PlainDate.from(event.date))}
-                    >
-                      <span className="data-dot" style={{ background: event.color }} />
-                      <span className="month-upcoming-line ds-t-body ds-num">
-                        {formatUpcomingEventLine(event, locale, timeFormat)}
-                      </span>
-                    </button>
-                  </li>
+                  <UpcomingEventRow key={event.id} event={event} onSelectDate={chooseDate} />
                 ))}
               </ul>
               {upcoming.value.length > visible && (

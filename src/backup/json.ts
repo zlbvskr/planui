@@ -46,7 +46,7 @@ export async function readAssistantBackup(db: PlannerDatabase): Promise<Assistan
   ])
   return { assistantThreads, assistantMessages, assistantMemory }
 }
-export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, DOMAIN_DATABASE_VERSION] as const
+export const SUPPORTED_DATABASE_VERSIONS = [1, 2, 3, 4, 5, DOMAIN_DATABASE_VERSION] as const
 
 const ACCEPTED_BACKUP_FORMATS: readonly BackupFormat[] = [BACKUP_FORMAT, ...LEGACY_BACKUP_FORMATS]
 
@@ -91,6 +91,9 @@ export type DatasetSummary = {
   events: number
   wishFolders: number
   wishes: number
+  learningTracks: number
+  learningLevels: number
+  learningTopics: number
 }
 
 export type BackupInspection = {
@@ -233,6 +236,12 @@ export function migrateBackupData(databaseVersion: number, rawData: unknown): un
     migrated.routineMarks ??= []
   }
 
+  if (databaseVersion < 6) {
+    migrated.learningTracks ??= []
+    migrated.learningLevels ??= []
+    migrated.learningTopics ??= []
+  }
+
   return migrated
 }
 
@@ -304,6 +313,9 @@ export function summarizeDataset(data: Dataset): DatasetSummary {
     events: data.events.length,
     wishFolders: data.wishFolders.length,
     wishes: data.wishes.length,
+    learningTracks: data.learningTracks.length,
+    learningLevels: data.learningLevels.length,
+    learningTopics: data.learningTopics.length,
   }
 }
 

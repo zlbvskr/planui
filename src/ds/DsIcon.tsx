@@ -241,6 +241,13 @@ const DS_ICON_PATHS = {
   bookmark: (
     <path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1Z" />
   ),
+  learning: (
+    <>
+      <path d="M2 9.5 12 4.5l10 5-10 5-10-5Z" />
+      <path d="M6 11.7V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.3" />
+      <path d="M22 9.5v5" />
+    </>
+  ),
 } as const
 
 export type DsIconName = keyof typeof DS_ICON_PATHS

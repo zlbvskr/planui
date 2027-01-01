@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { DsButton, DsCard, DsIcon } from '../ds/components'
+import { DsButton, DsIcon } from '../ds/components'
+import { PlanBrand } from '../ds/PlanBrand'
 import { t, useLocale } from '../i18n'
 import { useAuth } from './AuthProvider'
 
@@ -19,21 +20,15 @@ export function SignInGate() {
   }
 
   return (
-    <div className="auth-gate-screen" role="main">
+    <main className="auth-gate-screen sign-in">
       <div className="auth-gate-inner">
-        <div className="auth-gate-brand">
-          <div className="auth-gate-emblem" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 16 16" fill="none">
-              <rect x="2" y="2" width="5" height="12" rx="1.5" fill="currentColor" />
-              <rect x="9" y="2" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.85" />
-              <rect x="9" y="9" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.55" />
-            </svg>
-          </div>
-          <h1 className="ds-t-screen auth-gate-title">{t('app.title', undefined, locale)}</h1>
-          <p className="ds-t-meta auth-gate-subtitle">{t('auth.welcomeSubtitle', undefined, locale)}</p>
+        <PlanBrand />
+        <div>
+          <h1>{t('auth.welcomeTitle', undefined, locale)}</h1>
+          <p className="auth-gate-subtitle">{t('auth.welcomeSubtitle', undefined, locale)}</p>
         </div>
 
-        <DsCard className="ds-stack-2 auth-gate-card">
+        <div className="auth-gate-actions">
           {authError && (
             <p className="ds-field-error" role="alert">
               {authError}
@@ -49,16 +44,12 @@ export function SignInGate() {
             <span>{busy ? t('common.loading', undefined, locale) : t('sync.signInGoogle', undefined, locale)}</span>
           </DsButton>
 
-          <button
-            type="button"
-            className="auth-gate-local-link"
-            disabled={busy}
-            onClick={continueLocal}
-          >
-            {t('auth.workLocally', undefined, locale)}
-          </button>
-        </DsCard>
+          <DsButton disabled={busy} onClick={continueLocal}>
+            <DsIcon name="cloudOff" size={18} />
+            <span>{t('auth.workLocally', undefined, locale)}</span>
+          </DsButton>
+        </div>
       </div>
-    </div>
+    </main>
   )
 }

@@ -81,6 +81,7 @@ export function RoutinesPanel({ db, date, weekStart, compact = false, onExpand }
                   className="day-routines-progress ds-num"
                   data-complete={doneCount === totalCount ? 'true' : undefined}
                 >
+                  <progress className="day-routines-meter" value={doneCount} max={totalCount} aria-hidden="true" />
                   {formatNumber(doneCount, undefined, locale)}/{formatNumber(totalCount, undefined, locale)}
                 </span>
               )}

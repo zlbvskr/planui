@@ -215,6 +215,18 @@ function normalizeSchemaRow<K extends TableName>(
     } else if (candidate.kind === 'daily') {
       candidate.weeklyTarget = null
     }
+  } else if (table === 'learningTopics') {
+    if (candidate.quiz && typeof candidate.quiz === 'object' && !Array.isArray(candidate.quiz)) {
+      const quiz = candidate.quiz as Record<string, unknown>
+      if (Array.isArray(quiz.questions)) {
+        const cleanQuestions = quiz.questions.filter(q => {
+          if (!q || typeof q !== 'object' || Array.isArray(q)) return false
+          const rec = q as Record<string, unknown>
+          return Array.isArray(rec.options) && rec.options.length >= 2 && typeof rec.correctIndex === 'number' && rec.correctIndex >= 0 && rec.correctIndex < rec.options.length
+        })
+        candidate.quiz = { ...quiz, questions: cleanQuestions }
+      }
+    }
   }
 
   const repaired = schemas[table].safeParse(candidate)
@@ -469,6 +481,44 @@ export function repairDataset(input: unknown, options?: RepairOptions): RepairRe
     return false
   })
 
+  const learningTrackIds = new Set(data.learningTracks.map(track => track.id))
+  data.learningLevels = data.learningLevels.filter(level => {
+    if (learningTrackIds.has(level.trackId)) return true
+    log.push({
+      table: 'learningLevels',
+      id: level.id,
+      code: 'integrity.missingRef',
+      action: 'removed',
+      detail: t('integrity.missingRef', { table: 'learningTracks' }),
+    })
+    return false
+  })
+  const learningLevelById = new Map(data.learningLevels.map(level => [level.id, level]))
+  data.learningTopics = data.learningTopics.filter(topic => {
+    if (!learningTrackIds.has(topic.trackId)) {
+      log.push({
+        table: 'learningTopics',
+        id: topic.id,
+        code: 'integrity.missingRef',
+        action: 'removed',
+        detail: t('integrity.missingRef', { table: 'learningTracks' }),
+      })
+      return false
+    }
+    const level = learningLevelById.get(topic.levelId)
+    if (!level || level.trackId !== topic.trackId) {
+      log.push({
+        table: 'learningTopics',
+        id: topic.id,
+        code: level ? 'learning.levelTopicMismatch' : 'integrity.missingRef',
+        action: 'removed',
+        detail: level ? t('learning.levelTopicMismatch') : t('integrity.missingRef', { table: 'learningLevels' }),
+      })
+      return false
+    }
+    return true
+  })
+
   // 4. Detach dangling nullable foreign keys & cross-record task/stage/placement invariants
   const folderById = new Map(data.folders.map(f => [f.id, f]))
   const financialGoalIds = new Set(data.goals.filter(g => g.finance !== null).map(g => g.id))
@@ -487,6 +537,19 @@ export function repairDataset(input: unknown, options?: RepairOptions): RepairRe
         code: 'integrity.missingRef',
         action: 'detached',
         detail: t('integrity.missingRef', { table: 'spheres' }),
+      })
+    }
+  }
+
+  for (const track of data.learningTracks) {
+    if (track.folderId !== null && !folderById.has(track.folderId)) {
+      track.folderId = null
+      log.push({
+        table: 'learningTracks',
+        id: track.id,
+        code: 'integrity.missingRef',
+        action: 'detached',
+        detail: t('integrity.missingRef', { table: 'folders' }),
       })
     }
   }

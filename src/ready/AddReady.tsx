@@ -22,6 +22,7 @@ import { formatNumericDate, useTimeFormat } from '../settings/preferences'
 import { formatTimeForDisplay } from '../ds/pickerMath'
 import { t, useLocale } from '../i18n'
 import { today } from '../calendar'
+import { getUndoToast, showUndoToast } from '../ui/undo-toast'
 
 const DURATION_PRESETS = [15, 30, 45, 60, 90] as const
 
@@ -85,8 +86,20 @@ export function AddReady({
       return commands.createTask(taskInput)
     })
     setBusy(false)
-    if (result.ok) close()
-    else setError(result.error.message)
+    if (!result.ok) {
+      setError(result.error.message)
+      return
+    }
+    close()
+    if (!getUndoToast()?.onUndo) {
+      showUndoToast({
+        message: scheduleDate && zone
+          ? t('ready.scheduledNotice', { date: formatNumericDate(scheduleDate), time: formatTimeForDisplay(scheduleTime, timeFormat) }, locale)
+          : t('ready.addedNotice', undefined, locale),
+        durationMs: 3000,
+        multiline: true,
+      })
+    }
   }
 
   const hasCustomTime = Boolean(scheduleDate) || duration !== defaultDurationMinutes

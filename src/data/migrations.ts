@@ -47,6 +47,13 @@ export const storesV9 = {
   wishes: `${storesV8.wishes},blockedByStageId,seasonTag`,
 }
 
+export const storesV10 = {
+  ...storesV9,
+  learningTracks: 'id,folderId,order,status,[folderId+order]',
+  learningLevels: 'id,trackId,order,[trackId+order]',
+  learningTopics: 'id,trackId,levelId,order,nextReviewAt,[levelId+order],[trackId+order]',
+}
+
 export function migrateProjectStatus(row: Record<string, unknown>) {
   row.status ??= row.archivedAt ? 'completed' : 'active'
   delete row.archivedAt
@@ -60,23 +67,34 @@ export function migrateWishFields(row: Record<string, unknown>) {
 }
 
 const legacyTableNames = Object.keys(storesV2) as (keyof typeof storesV2)[]
+const v5TableNames = Object.keys(storesV5) as (keyof typeof storesV5)[]
 
 async function readUpgradeDataset(tx: Transaction, legacy = false) {
-  const names = legacy ? legacyTableNames : tableNames
+  const names = legacy ? legacyTableNames : v5TableNames
   const entries = await Promise.all(names.map(async name => {
     const rows = await tx.table(name).toArray()
     if (legacy && name === 'projects') rows.forEach(migrateProjectStatus)
     if (legacy && name === 'wishes') rows.forEach(migrateWishFields)
     return [name, rows]
   }))
-  return { ...(legacy ? { routines: [], routineMarks: [] } : {}), ...Object.fromEntries(entries) }
+  return {
+    ...(legacy ? { routines: [], routineMarks: [] } : {}),
+    learningTracks: [],
+    learningLevels: [],
+    learningTopics: [],
+    ...Object.fromEntries(entries),
+  }
 }
 
 export async function upgradeToV5(tx: Transaction) {
   await tx.table('projects').toCollection().modify(migrateProjectStatus)
   await tx.table('wishes').toCollection().modify(migrateWishFields)
   const data = validateDataset(await readUpgradeDataset(tx))
-  for (const name of tableNames) await tx.table(name).bulkPut(data[name])
+  for (const name of v5TableNames) {
+    if (tableNames.includes(name as (typeof tableNames)[number])) {
+      await tx.table(name).bulkPut(data[name as (typeof tableNames)[number]])
+    }
+  }
 }
 
 export const MEASURE_TABLES = [

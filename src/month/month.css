@@ -1,4 +1,4 @@
-/* Month Screen — OLED DS v2, continuous virtualized 84px weeks */
+/* The virtual scroller and rendered weeks share MONTH_WEEK_HEIGHT. */
 
 .month-recovery-marker {
   position: absolute;
@@ -42,6 +42,8 @@
 }
 
 .month-shell {
+  --calendar-paper: var(--ds-card);
+  --month-edge: color-mix(in srgb, var(--accent-ink) 46%, var(--ds-line));
   position: relative;
   display: flex;
   flex-direction: column;
@@ -50,7 +52,7 @@
   min-width: 0;
   overflow: hidden;
   overflow: clip;
-  background: var(--ds-bg);
+  background: var(--calendar-paper);
 }
 
 .month-shell[data-animate='enter'] {
@@ -68,25 +70,25 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  background: var(--ds-bg);
+  background: var(--calendar-paper);
   z-index: 2;
 }
 
 .month-weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  padding: 0.375rem 0;
-  border-bottom: 0;
-  box-shadow: inset 0 -0.5px 0 0 var(--ds-line);
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--ds-line);
+  background: var(--ds-surface-0);
   text-align: center;
   font-size: 0.8125rem;
   line-height: 1.3;
-  font-weight: 400;
+  font-weight: 550;
   color: var(--ds-meta);
 }
 
 .month-weekday-weekend {
-  color: var(--ds-tertiary);
+  color: var(--accent-ink);
 }
 
 .month-scroll {
@@ -99,7 +101,7 @@
   overscroll-behavior-y: contain;
   scroll-behavior: auto;
   scrollbar-width: none;
-  background: var(--ds-bg);
+  background: var(--calendar-paper);
 }
 
 .month-scroll::-webkit-scrollbar {
@@ -116,14 +118,13 @@
 .month-week-row {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  height: 5.25rem;
+  grid-template-rows: minmax(0, 1fr);
   flex-shrink: 0;
 }
 
-/* Continuous month cell — 5.25rem height, 26% shift tint, 0.5px grid hairlines + month boundaries */
 .month-day {
   position: relative;
-  height: 5.25rem;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -132,10 +133,11 @@
   padding: 0.25rem 0.125rem 0.2rem;
   border: 0;
   box-shadow:
-    inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
-    inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
-  border-radius: var(--ds-r-sm);
-  background: var(--ds-bg);
+    inset 0 -1px var(--ds-line),
+    inset -1px 0 var(--ds-line),
+    inset var(--month-left, 0px) var(--month-top, 0px) var(--month-edge);
+  border-radius: 0;
+  background: var(--calendar-paper);
   color: var(--ds-text);
   text-align: center;
   overflow: hidden;
@@ -147,52 +149,16 @@
   padding-left: 0.4375rem;
 }
 
-.month-day:nth-child(7n) {
-  box-shadow: inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent);
-}
-
-/* Stepped boundary line strictly between adjacent months */
-.month-day[data-month-top='true'] {
-  box-shadow:
-    inset 0 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
-    inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
-    inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
-}
-
-.month-day[data-month-top='true']:nth-child(7n) {
-  box-shadow:
-    inset 0 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
-    inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent);
-}
-
-.month-day[data-month-left='true'] {
-  box-shadow:
-    inset 2px 0 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
-    inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
-    inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
-}
-
-.month-day[data-month-top='true'][data-month-left='true'] {
-  box-shadow:
-    inset 2px 2px 0 0 color-mix(in srgb, var(--ds-meta) 49%, transparent),
-    inset 0 -0.5px 0 0 color-mix(in srgb, var(--ds-line) 55%, transparent),
-    inset -0.5px 0 0 0 color-mix(in srgb, var(--ds-line) 40%, transparent);
-}
+.month-day[data-month-top='true'] { --month-top: 2px; }
+.month-day[data-month-left='true'] { --month-left: 2px; }
+.month-day:focus-visible { outline-offset: -3px; z-index: 3; }
 
 .month-day[data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 18%, var(--ds-bg));
-}
-
-:root[data-theme='light'] .month-day[data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 18%, var(--ds-card));
+  background: color-mix(in srgb, var(--ds-shift-color) 15%, var(--calendar-paper));
 }
 
 .month-day[data-day-mark='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 23%, var(--ds-bg));
-}
-
-:root[data-theme='light'] .month-day[data-day-mark='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 22%, var(--ds-card));
+  background: color-mix(in srgb, var(--ds-shift-color) 22%, var(--calendar-paper));
 }
 
 .month-day[data-past='true'] .month-number,
@@ -201,15 +167,11 @@
 }
 
 .month-day[data-past='true'][data-workday='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 10%, var(--ds-bg));
+  background: color-mix(in srgb, var(--ds-shift-color) 9%, var(--calendar-paper));
 }
 
 .month-day[data-past='true'][data-day-mark='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 12%, var(--ds-bg));
-}
-
-:root[data-theme='light'] .month-day[data-past='true'][data-day-mark='true'] {
-  background: color-mix(in srgb, var(--ds-shift-color) 12%, var(--ds-card));
+  background: color-mix(in srgb, var(--ds-shift-color) 12%, var(--calendar-paper));
 }
 
 .month-day.selected:not(.is-today) {
@@ -382,10 +344,9 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0.125rem;
+  gap: 1px;
   width: 100%;
   min-width: 0;
-  margin-top: 0.0625rem;
   overflow: hidden;
 }
 
@@ -398,8 +359,8 @@
   min-width: 0;
   height: 0.9375rem;
   padding: 0 0.1875rem;
-  border-radius: var(--ds-r-xs);
-  font-size: 0.59375rem;
+  border-radius: 4px;
+  font-size: .65625rem;
   line-height: 1;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -425,18 +386,18 @@
 :root[data-theme='light'] .month-event-chip[data-kind='allDay'] {
   background: color-mix(in srgb, var(--ds-event-color) 20%, var(--ds-card));
   border-color: color-mix(in srgb, var(--ds-event-color) 42%, transparent);
-  color: color-mix(in srgb, var(--ds-event-color) 62%, var(--ds-text));
+  color: color-mix(in srgb, var(--ds-event-color) 28%, var(--ds-text));
 }
 
 :root[data-theme='light'] .month-event-chip[data-kind='event'] {
   background: color-mix(in srgb, var(--ds-event-color) 14%, var(--ds-card));
   border-color: color-mix(in srgb, var(--ds-event-color) 24%, transparent);
   box-shadow: inset 2.5px 0 0 0 color-mix(in srgb, var(--ds-event-color) 86%, var(--ds-text));
-  color: color-mix(in srgb, var(--ds-event-color) 58%, var(--ds-text));
+  color: color-mix(in srgb, var(--ds-event-color) 28%, var(--ds-text));
 }
 
 .month-day[data-past='true'] .month-event-chip {
-  opacity: 0.72;
+  opacity: 0.88;
 }
 
 .month-event-chip-time {
@@ -483,7 +444,6 @@
   }
 
   .month-event-chip {
-    height: 1.0625rem;
     padding: 0 0.3125rem;
     font-size: 0.6875rem;
   }
@@ -491,9 +451,10 @@
   .month-event-chip[data-kind='event'] {
     padding-left: 0.4375rem;
   }
-}
 
-@media (min-width: 960px) {
+  .month-event-stack { container-type: inline-size; }
+}
+@container (min-width: 5.75rem) {
   .month-event-chip-time {
     display: inline;
   }
@@ -533,6 +494,11 @@
 .month-preview-row svg { flex: none; color: var(--ds-meta); }
 button.month-preview-row { border: 0; background: transparent; color: var(--ds-text); }
 button.month-preview-row svg { margin-inline-start: auto; }
+
+@media (max-width: 420px) {
+  .month-day-head:has([data-today='true']) .month-first-short { display: none; }
+  .month-day-head:has([data-today='true']) { justify-content: center; padding-left: 0; }
+}
 
 @media (width < 900px) {
   .month-day-head {
@@ -713,9 +679,17 @@ button.month-preview-row svg { margin-inline-start: auto; }
 }
 
 .month-upcoming-line {
+  display: grid;
+  flex: 1;
+  gap: 4px;
   min-width: 0;
+  line-height: 1.4;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
+
+.month-upcoming-row > .ds-icon { color: var(--ds-tertiary); }
+.month-upcoming-row:focus-visible { outline-offset: -2px; }
 
 .month-upcoming-more-wrap {
   padding: 12px var(--page-pr) 8px var(--page-pl);

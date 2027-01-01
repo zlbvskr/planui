@@ -5,6 +5,7 @@ import { isTopmostDialog, trapDialogTab } from './DsBottomSheet'
 import { useOverlayPresence } from './useOverlayPresence'
 import { DsIcon, type DsIconName } from './DsIcon'
 import { DsIconButton } from './DsPrimitives'
+import { PlanBrand } from './PlanBrand'
 import { useLayoutMode, type LayoutMode } from './useMediaQuery'
 import type { NavTabId } from '../ui/navigation-state'
 import type { ResolvedTheme } from '../settings/preferences'
@@ -112,7 +113,7 @@ export function DsShell({
   folders: readonly BentoFolderLink[]
   resolvedTheme: ResolvedTheme
   centerTitle: ReactNode
-  centerSubtitle?: string
+  centerSubtitle?: ReactNode
   centerActions?: ReactNode
   syncSlot?: ReactNode
   assistantDocked: boolean
@@ -216,18 +217,9 @@ export function DsShell({
         data-assistant-docked={assistantDocked ? 'true' : 'false'}
         data-has-inspector={showInspectorColumn ? 'true' : 'false'}
       >
-        <aside inert={modal} className="bento-sidebar" aria-label="Navigation">
+        <aside inert={modal} className="bento-sidebar" aria-label={t('nav.sectionsAria', undefined, locale)}>
           <div className="bento-brand-row">
-            <div className="bento-brand">
-              <span className="bento-brand-mark" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-                  <rect x="2" y="2" width="5" height="12" rx="1.5" fill="currentColor" />
-                  <rect x="9" y="2" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.85" />
-                  <rect x="9" y="9" width="5" height="5" rx="1.5" fill="currentColor" opacity="0.55" />
-                </svg>
-              </span>
-              <span className="bento-brand-name">PlanUI</span>
-            </div>
+            <PlanBrand />
             {syncSlot}
           </div>
 
@@ -342,9 +334,9 @@ export function DsShell({
         </aside>
 
         <div inert={modal} className="bento-center">
-          <header className="bento-center-header">
+          <header className="bento-center-header" data-section={activeTab}>
             <div className="bento-center-title-wrap">
-              <div className="bento-center-title">{centerTitle}</div>
+              <h1 className="bento-center-title">{centerTitle}</h1>
               {centerSubtitle ? (
                 <div className="bento-center-subtitle">{centerSubtitle}</div>
               ) : null}

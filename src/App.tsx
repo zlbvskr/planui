@@ -11,7 +11,7 @@ import { upcomingEvents } from './data/month'
 import { RoutineEditor } from './routines/RoutinesPanel'
 import { showUndoToast } from './ui/undo-toast'
 import type { Routine } from './domain/types'
-import { headerDateLabel, Temporal } from './calendar'
+import { fullDateLabel, headerDateLabel, Temporal } from './calendar'
 import { fullMonthName } from './month/monthScroll'
 import {
   DsBottomSheet,
@@ -45,7 +45,7 @@ import { historyStack } from './ui/history-stack'
 import { UndoToast } from './ui/UndoToast'
 import { BottomDockContext } from './ui/BottomDockContext'
 import { DiagOverlay, readDiagEnabled, toggleDiagEnabled } from './ui/DiagOverlay'
-import { formatPlural, setLocale, t, useLocale, type Locale, type TranslationKey } from './i18n'
+import { formatDateIntl, formatPlural, setLocale, t, useLocale, type Locale, type TranslationKey } from './i18n'
 import { setPreferences, useResolvedTheme } from './settings/preferences'
 import { ensureFirstSeenAt, evaluateBackupReminder } from './backup/backup-reminder'
 import { canShareBackupFile, downloadBackup, shareBackup } from './data/download'
@@ -53,11 +53,13 @@ import { canShareBackupFile, downloadBackup, shareBackup } from './data/download
 export type { HeaderBackAction }
 
 const BalanceView = lazy(() => import('./balance/BalanceView').then(module => ({ default: module.BalanceView })))
+const LearningView = lazy(() => import('./learning/LearningView').then(module => ({ default: module.LearningView })))
 
-const tabs: readonly { id: NavTabId; icon: DsIconName; labelKey: TranslationKey }[] = [
-  { id: 'day', icon: 'day', labelKey: 'nav.day' },
+const tabs: readonly { id: NavTabId; icon: DsIconName; labelKey: TranslationKey; mobileLabelKey?: TranslationKey }[] = [
+  { id: 'day', icon: 'sun', labelKey: 'nav.day' },
   { id: 'month', icon: 'calendar', labelKey: 'nav.month' },
   { id: 'roadmap', icon: 'projects', labelKey: 'nav.roadmap' },
+  { id: 'learning', icon: 'learning', labelKey: 'nav.learning', mobileLabelKey: 'nav.learningShort' },
   { id: 'balance', icon: 'balance', labelKey: 'nav.balance' },
   { id: 'wishes', icon: 'wishes', labelKey: 'nav.wishes' },
 ]
@@ -92,12 +94,14 @@ export function App() {
   const [mountedTabs, setMountedTabs] = useState(() => new Set<NavTabId>([activeId]))
   const [headerBackByTab, setHeaderBackByTab] = useState<{
     projects: HeaderBackAction | null
+    learning: HeaderBackAction | null
     wishes: HeaderBackAction | null
-  }>({ projects: null, wishes: null })
+  }>({ projects: null, learning: null, wishes: null })
   const [resetRequests, setResetRequests] = useState<Record<NavTabId, number>>({
     day: 0,
     month: 0,
     roadmap: 0,
+    learning: 0,
     balance: 0,
     wishes: 0,
   })
@@ -124,6 +128,8 @@ export function App() {
     taskId?: string | null
     serial: number
   }>()
+  const [learningFolderJump, setLearningFolderJump] = useState<{ folderId: string | null; serial: number }>()
+  const [learningLevelJump, setLearningLevelJump] = useState<{ trackId: string; levelId: string; serial: number }>()
   const [dbLifecycle, setDbLifecycle] = useState<DbLifecycleState>(() => ({ versionChange: null, blocked: false }))
   const [incompatibleError, setIncompatibleError] = useState<TranslationKey | null>(null)
   const [bottomDockEl, setBottomDockEl] = useState<HTMLDivElement | null>(null)
@@ -246,7 +252,8 @@ export function App() {
   const savedLanguage = settingsValue?.language
   const timeZone = settingsValue?.plannerTimeZone || (storage?.ok ? storage.value.plannerTimeZone : 'UTC')
 
-  const todayStr = useToday(timeZone).toString()
+  const today = useToday(timeZone)
+  const todayStr = today.toString()
   const board = useTaskBoard(database, todayStr, dbReady)
   const boardContext = useMemo(() => ({ db: database, date: todayStr, board }), [todayStr, board])
   const dayOpenCount = useMemo(() => board?.ok ? countDayTasks(board.value, todayStr, timeZone) : 0,
@@ -254,7 +261,7 @@ export function App() {
   const liveMeta = useLiveQuery(
     async () => {
       if (!dbReady) return null
-      const [folders, spheres, projects, goals, wishes, events, routines] = await Promise.all([
+      const [folders, spheres, projects, goals, wishes, events, routines, learningTracks, learningLevels] = await Promise.all([
         database.entity('folders').toArray(),
         database.entity('spheres').toArray(),
         database.entity('projects').toArray(),
@@ -262,9 +269,11 @@ export function App() {
         database.entity('wishes').toArray(),
         database.entity('events').toArray(),
         database.entity('routines').toArray(),
+        database.entity('learningTracks').toArray(),
+        database.entity('learningLevels').toArray(),
       ])
       const upcoming = upcomingEvents(events, todayStr, timeZone)
-      return { folders, spheres, projects, goals, wishes, events, routines, upcoming }
+      return { folders, spheres, projects, goals, wishes, events, routines, learningTracks, learningLevels, upcoming }
     },
     [dbReady, todayStr, timeZone],
   )
@@ -328,6 +337,10 @@ export function App() {
     setHeaderBackByTab(prev => (prev.projects === next ? prev : { ...prev, projects: next }))
   }, [])
 
+  const handleLearningHeaderBackChange = useCallback((next: HeaderBackAction | null) => {
+    setHeaderBackByTab(prev => (prev.learning === next ? prev : { ...prev, learning: next }))
+  }, [])
+
   const handleWishesHeaderBackChange = useCallback((next: HeaderBackAction | null) => {
     setHeaderBackByTab(prev => (prev.wishes === next ? prev : { ...prev, wishes: next }))
   }, [])
@@ -385,15 +398,17 @@ export function App() {
         : null
 
   const usesBottomDock = Boolean(storage?.ok && !schemaConflictMessage)
-  const effectiveDayDate = dayDate ?? Temporal.Now.plainDateISO(timeZone)
+  const effectiveDayDate = dayDate ?? today
   const effectiveMonth = visibleMonth ?? effectiveDayDate.with({ day: 1 })
   const isMonthScreen = active.id === 'month' && usesBottomDock
   const activeHeaderBack =
     active.id === 'roadmap'
       ? headerBackByTab.projects
-      : active.id === 'wishes'
-        ? headerBackByTab.wishes
-        : null
+      : active.id === 'learning'
+        ? headerBackByTab.learning
+        : active.id === 'wishes'
+          ? headerBackByTab.wishes
+          : null
 
   const backupReminder = useMemo(() => evaluateBackupReminder({
     syncEnabled: Boolean(auth.user),
@@ -443,7 +458,7 @@ export function App() {
       }
     }
 
-    const { folders, spheres, projects, goals, wishes, events, routines, upcoming } = liveMeta
+    const { folders, spheres, projects, goals, wishes, events, routines, learningTracks, learningLevels, upcoming } = liveMeta
     const sphereById = new Map(spheres.map(sphere => [sphere.id, sphere]))
     const sortedFolders = [...folders].sort((a, b) => a.order - b.order)
     const roadmapCountByFolder = new Map<string, number>()
@@ -464,12 +479,14 @@ export function App() {
     }
 
     const monthUpcomingCount = upcoming.length
+    const learningActiveCount = learningTracks.filter(track => track.status === 'active').length
     const wishesOpenCount = wishes.filter(w => !w.purchasedAt).length
 
     const countMap: Record<NavTabId, number> = {
       day: dayOpenCount,
       month: monthUpcomingCount,
       roadmap: roadmapProjectCount,
+      learning: learningActiveCount,
       balance: 0,
       wishes: wishesOpenCount,
     }
@@ -623,6 +640,30 @@ export function App() {
             openTab('wishes', () => setSearchTarget({ kind: 'wish', id: wish.id }))
           },
         })),
+      ...learningTracks
+        .filter(track => track.status !== 'archived')
+        .map<CommandPaletteEntry>(track => {
+          const trackLevels = learningLevels
+            .filter(level => level.trackId === track.id)
+            .sort((a, b) => a.order - b.order)
+          const firstOpen = trackLevels.find(level => !level.completedAt) ?? trackLevels[0]
+          return {
+            id: `learning-track:${track.id}`,
+            group: 'learning',
+            title: track.title,
+            meta: firstOpen ? (firstOpen.code ? `${firstOpen.code} · ${firstOpen.title}` : firstOpen.title) : undefined,
+            icon: 'learning',
+            onSelect: () => {
+              openTab('learning', () => {
+                if (firstOpen) {
+                  setLearningLevelJump(prev => ({ trackId: track.id, levelId: firstOpen.id, serial: (prev?.serial ?? 0) + 1 }))
+                } else {
+                  setLearningFolderJump(prev => ({ folderId: track.folderId, serial: (prev?.serial ?? 0) + 1 }))
+                }
+              })
+            },
+          }
+        }),
     ]
 
     return { navItems, folderLinks, paletteEntries }
@@ -644,6 +685,7 @@ export function App() {
     day: 'shell.navSubtitleDay',
     month: 'shell.navSubtitleMonth',
     roadmap: 'shell.navSubtitleRoadmap',
+    learning: 'shell.navSubtitleLearning',
     balance: 'shell.navSubtitleBalance',
     wishes: 'shell.navSubtitleWishes',
   }
@@ -714,6 +756,26 @@ export function App() {
               />
             </div>
           )}
+          {mountedTabs.has('learning') && (
+            <div
+              className={`tab-pane main-day ${active.id === 'learning' ? '' : 'tab-pane-hidden'}`}
+              aria-hidden={active.id !== 'learning'}
+              inert={active.id !== 'learning'}
+            >
+              <Suspense fallback={<DsLoading label={t('common.loading', undefined, locale)} />}>
+                <LearningView
+                  isActive={active.id === 'learning'}
+                  resetRequest={resetRequests.learning}
+                  timeZone={timeZone}
+                  folderJumpRequest={learningFolderJump}
+                  levelJumpRequest={learningLevelJump}
+                  onHeaderBackChange={handleLearningHeaderBackChange}
+                  onScheduleTask={handleScheduleTask}
+                  onOpenAssistantSettings={openAssistantSettings}
+                />
+              </Suspense>
+            </div>
+          )}
           {mountedTabs.has('balance') && (
             <div
               className={`tab-pane main-day ${active.id === 'balance' ? '' : 'tab-pane-hidden'}`}
@@ -746,6 +808,24 @@ export function App() {
   )
 
   const mainStageContent = <TaskBoardContext.Provider value={boardContext}>{stage}</TaskBoardContext.Provider>
+  const showDayDate = active.id === 'day' && !schemaConflictMessage
+  const isToday = effectiveDayDate.toString() === todayStr
+  const sectionTitle = t(showDayDate && isToday ? 'common.today' : active.labelKey, undefined, locale)
+  const dateJump = showDayDate && (
+    <button
+      type="button"
+      className="header-date-jump ds-num"
+      aria-label={`${t('header.jumpToDate', undefined, locale)} · ${fullDateLabel(effectiveDayDate, locale)}`}
+      aria-haspopup="dialog"
+      disabled={!usesBottomDock}
+      onClick={() => setDayJumpRequest(c => c + 1)}
+    >
+      <span>{effectiveDayDate.year === today.year
+        ? headerDateLabel(effectiveDayDate, locale)
+        : formatDateIntl(effectiveDayDate, { day: 'numeric', month: 'short', year: 'numeric' }, locale)}</span>
+      <DsIcon name="chevronDown" size={14} />
+    </button>
+  )
   const mobileShell = (
     <>
       <header className="app-header">
@@ -763,18 +843,8 @@ export function App() {
             <HeaderBackButton action={activeHeaderBack} />
           ) : (
             <>
-              <h1 className="ds-t-screen" onClick={handleHeaderTitleTap}>{t(active.labelKey, undefined, locale)}</h1>
-              {active.id === 'day' && !schemaConflictMessage && (
-                <button
-                  type="button"
-                  className="header-date-jump ds-t-meta ds-num"
-                  aria-label={t('header.jumpToDate', undefined, locale)}
-                  disabled={!usesBottomDock}
-                  onClick={() => setDayJumpRequest(c => c + 1)}
-                >
-                  {headerDateLabel(effectiveDayDate, locale)}
-                </button>
-              )}
+              <h1 className="ds-t-screen" onClick={handleHeaderTitleTap}>{sectionTitle}</h1>
+              {dateJump}
             </>
           )}
         </div>
@@ -856,7 +926,7 @@ export function App() {
               }}
             >
               <DsIcon name={tab.icon} />
-              <span className="ds-nav-label">{t(tab.labelKey, undefined, locale)}</span>
+              <span className="ds-nav-label">{t(tab.mobileLabelKey ?? tab.labelKey, undefined, locale)}</span>
             </button>
           ))}
         </nav>
@@ -885,23 +955,22 @@ export function App() {
   ) : activeHeaderBack ? (
     <HeaderBackButton action={activeHeaderBack} />
   ) : (
-    <span onClick={handleHeaderTitleTap}>{t(active.labelKey, undefined, locale)}</span>
+    <span onClick={handleHeaderTitleTap}>{sectionTitle}</span>
   )
 
-  const desktopSubtitle = active.id === 'day' && !schemaConflictMessage ? undefined : t(desktopSubtitleKey[active.id], undefined, locale)
+  const desktopSubtitle = dateJump || t(desktopSubtitleKey[active.id], undefined, locale)
 
   const desktopCenterActions = (
     <>
-      {active.id === 'day' && !schemaConflictMessage ? (
+      {showDayDate && !isToday ? (
         <button
           type="button"
-          className="bento-date-jump"
-          aria-label={t('header.jumpToDate', undefined, locale)}
+          className="bento-today"
           disabled={!usesBottomDock}
-          onClick={() => setDayJumpRequest(c => c + 1)}
+          onClick={() => afterEditor(() => setResetRequests(prev => ({ ...prev, day: prev.day + 1 })))}
         >
-          <DsIcon name="calendar" size={14} />
-          <span>{headerDateLabel(effectiveDayDate, locale)}</span>
+          <DsIcon name="calendar" size={16} />
+          <span>{t('common.today', undefined, locale)}</span>
         </button>
       ) : null}
       {showBackupBanner ? (
@@ -964,7 +1033,13 @@ export function App() {
             }
             openTab(tab)
           }}
-          onSelectFolder={folderId => openFolderInProjects(folderId)}
+          onSelectFolder={folderId => {
+            if (active.id === 'learning') {
+              setLearningFolderJump(prev => ({ folderId, serial: (prev?.serial ?? 0) + 1 }))
+            } else {
+              openFolderInProjects(folderId)
+            }
+          }}
           onQuickNew={() => setQuickNewOpen(true)}
           onOpenSearch={() => setCmdPaletteOpen(true)}
           onToggleTheme={handleToggleTheme}

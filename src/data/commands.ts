@@ -21,6 +21,22 @@ import { addSubtaskItem, removeSubtaskItem, toggleSubtaskItem } from '../domain/
 import { computeProjectReorderUpdates } from '../projects/moveTree'
 import { sortWishes } from '../domain/wishes'
 import { goalProjects } from '../domain/progress'
+import {
+  computeNextReviewDate,
+  evaluateTopicRequirements,
+  resolveLevelTopics,
+  resolveTrackLevels,
+  sanitizeExternalUrl,
+} from '../learning/model'
+import type {
+  LearningExternalTest,
+  LearningLevel,
+  LearningPracticeItem,
+  LearningQuiz,
+  LearningQuizQuestion,
+  LearningResource,
+  LearningTopic,
+} from '../domain/types'
 
 export type EditableTable = Exclude<TableName, 'tasks' | 'taskPlacements' | 'balanceEntries' | 'settings' | 'shifts' | 'routineMarks'>
 type DetachedLinks = { table: TableName; id: string; previous: Record<string, unknown>; detached: Record<string, unknown> }
@@ -756,12 +772,13 @@ export class PlannerCommands {
   private async cleanupDeletedSphereFolder(sphereId: string, records: RestoreRecordsInput) {
     const linked = await this.db.entity('folders').filter(f => f.sphereId === sphereId).first()
     if (!linked) return
-    const [hasProject, hasGoal, hasTask] = await Promise.all([
+    const [hasProject, hasGoal, hasTask, hasTrack] = await Promise.all([
       this.db.entity('projects').where('folderId').equals(linked.id).count(),
       this.db.entity('goals').where('folderId').equals(linked.id).count(),
       this.db.entity('tasks').filter(task => task.listFolderId === linked.id).count(),
+      this.db.entity('learningTracks').where('folderId').equals(linked.id).count(),
     ])
-    if (hasProject === 0 && hasGoal === 0 && hasTask === 0) {
+    if (hasProject === 0 && hasGoal === 0 && hasTask === 0 && hasTrack === 0) {
       await this.db.entity('folders').delete(linked.id)
       records.folders = [...(records.folders ?? []), linked]
     } else {
@@ -1013,11 +1030,17 @@ export class PlannerCommands {
         const projects = await this.db.entity('projects').where('folderId').equals(id).toArray()
         const goals = await this.db.entity('goals').where('folderId').equals(id).toArray()
         const items = await this.db.entity('tasks').filter(task => task.listFolderId === id).toArray()
-        if (items.length) records.detachedLinks = []
+        const tracks = await this.db.entity('learningTracks').where('folderId').equals(id).toArray()
+        if (items.length || tracks.length) records.detachedLinks = []
         for (const task of items) {
           const detached = { listFolderId: null }
           await this.patch('tasks', task.id, detached)
           records.detachedLinks?.push({ table: 'tasks', id: task.id, previous: { listFolderId: id }, detached })
+        }
+        for (const track of tracks) {
+          const detached = { folderId: null }
+          await this.patch('learningTracks', track.id, detached)
+          records.detachedLinks?.push({ table: 'learningTracks', id: track.id, previous: { folderId: id }, detached })
         }
         if (projects.length) records.projects = projects
         if (goals.length) records.goals = goals
@@ -1129,6 +1152,487 @@ export class PlannerCommands {
       await marks.delete()
       await this.db.entity('routines').delete(id)
       return { routines: [routine], routineMarks }
+    })
+  }
+  private async learningToday(): Promise<string> {
+    const settings = (await this.db.entity('settings').toArray())[0]
+    return localDate(now(), settings?.plannerTimeZone ?? deviceTimeZone())
+  }
+  private normalizeTopicInput(
+    topicInput: {
+      title: string
+      summary?: string
+      whyItMatters?: string
+      methodologyTip?: string
+      estimatedMinutes?: number
+      theoryResources?: readonly Partial<LearningResource>[]
+      practiceItems?: readonly Partial<LearningPracticeItem>[]
+      externalTests?: readonly Partial<LearningExternalTest>[]
+      quiz?: (Omit<Partial<LearningQuiz>, 'questions'> & {
+        questions?: readonly (Partial<LearningQuizQuestion> & {
+          prompt: string
+          options: readonly string[]
+          correctIndex: number
+        })[]
+      }) | null
+    },
+  ) {
+    const theoryResources = (topicInput.theoryResources ?? []).map(item => ({
+      id: item.id ?? crypto.randomUUID(),
+      title: (item.title ?? '').trim(),
+      kind: item.kind ?? 'site',
+      url: sanitizeExternalUrl(item.url),
+      searchQuery: (item.searchQuery ?? '').trim(),
+      durationLabel: (item.durationLabel ?? '').trim(),
+      whyRecommended: (item.whyRecommended ?? '').trim(),
+      activePrompt: (item.activePrompt ?? '').trim(),
+      completed: Boolean(item.completed),
+    }))
+    const practiceItems = (topicInput.practiceItems ?? []).map(item => ({
+      id: item.id ?? crypto.randomUUID(),
+      title: (item.title ?? '').trim(),
+      kind: item.kind ?? 'exercise',
+      instructions: (item.instructions ?? '').trim(),
+      url: sanitizeExternalUrl(item.url),
+      searchQuery: (item.searchQuery ?? '').trim(),
+      completed: Boolean(item.completed),
+    }))
+    const externalTests = (topicInput.externalTests ?? []).map(item => ({
+      id: item.id ?? crypto.randomUUID(),
+      title: (item.title ?? '').trim(),
+      url: sanitizeExternalUrl(item.url),
+      searchQuery: (item.searchQuery ?? '').trim(),
+      description: (item.description ?? '').trim(),
+      passed: Boolean(item.passed),
+      scoreNote: (item.scoreNote ?? '').trim(),
+    }))
+    const quizQuestions = (topicInput.quiz?.questions ?? [])
+      .filter(q => q.options.length >= 2 && q.correctIndex >= 0 && q.correctIndex < q.options.length)
+      .map(q => ({
+        id: q.id ?? crypto.randomUUID(),
+        prompt: q.prompt.trim(),
+        options: q.options.map(opt => opt.trim()),
+        correctIndex: q.correctIndex,
+        explanation: (q.explanation ?? '').trim(),
+      }))
+    const quiz = quizQuestions.length > 0
+      ? {
+          passScorePercent: topicInput.quiz?.passScorePercent ?? 80,
+          questions: quizQuestions,
+          bestScorePercent: topicInput.quiz?.bestScorePercent ?? null,
+          lastScorePercent: topicInput.quiz?.lastScorePercent ?? null,
+          attemptsCount: topicInput.quiz?.attemptsCount ?? 0,
+          passedAt: topicInput.quiz?.passedAt ?? null,
+        }
+      : null
+    return {
+      title: topicInput.title.trim(),
+      summary: (topicInput.summary ?? '').trim(),
+      whyItMatters: (topicInput.whyItMatters ?? '').trim(),
+      methodologyTip: (topicInput.methodologyTip ?? '').trim(),
+      estimatedMinutes: topicInput.estimatedMinutes ?? 45,
+      theoryResources,
+      practiceItems,
+      externalTests,
+      quiz,
+    }
+  }
+  private async assertLearningTopicUnlocked(topicId: string) {
+    const topic = await this.required('learningTopics', topicId)
+    const today = await this.learningToday()
+    const [trackLevels, trackTopics] = await Promise.all([
+      this.db.entity('learningLevels').where('trackId').equals(topic.trackId).toArray(),
+      this.db.entity('learningTopics').where('trackId').equals(topic.trackId).toArray(),
+    ])
+    const topicsByLevel = new Map<string, LearningTopic[]>()
+    for (const row of trackTopics) {
+      const list = topicsByLevel.get(row.levelId) ?? []
+      list.push(row)
+      topicsByLevel.set(row.levelId, list)
+    }
+    const resolvedLevels = resolveTrackLevels(trackLevels, topicsByLevel, today)
+    const resolvedLevel = resolvedLevels.find(item => item.level.id === topic.levelId)
+    if (!resolvedLevel || resolvedLevel.state === 'locked') {
+      throw new StorageError('validation', t('learning.levelLocked'))
+    }
+    const resolvedTopic = resolvedLevel.topics.find(item => item.topic.id === topicId)
+    if (!resolvedTopic || resolvedTopic.state === 'locked') {
+      throw new StorageError('validation', t('learning.topicLocked'))
+    }
+    return { topic, today }
+  }
+  private async syncTopicAndLevelCompletion(topicId: string, today: string, wasCompletedBefore: boolean) {
+    let topic = await this.required('learningTopics', topicId)
+    const requirements = evaluateTopicRequirements(topic)
+    let justCompletedTopic = false
+
+    if (requirements.readyToComplete && !topic.completedAt) {
+      topic = await this.patch('learningTopics', topic.id, {
+        completedAt: now(),
+        reviewStage: 0,
+        nextReviewAt: computeNextReviewDate(today, 0),
+      })
+      justCompletedTopic = !wasCompletedBefore
+    } else if (!requirements.readyToComplete && topic.completedAt && requirements.hasAnyRequirement) {
+      topic = await this.patch('learningTopics', topic.id, {
+        completedAt: null,
+        nextReviewAt: null,
+      })
+    }
+
+    const [trackLevels, trackTopics] = await Promise.all([
+      this.db.entity('learningLevels').where('trackId').equals(topic.trackId).toArray(),
+      this.db.entity('learningTopics').where('trackId').equals(topic.trackId).toArray(),
+    ])
+    const topicsByLevel = new Map<string, LearningTopic[]>()
+    for (const row of trackTopics) {
+      const list = topicsByLevel.get(row.levelId) ?? []
+      list.push(row)
+      topicsByLevel.set(row.levelId, list)
+    }
+    const sortedLevels = [...trackLevels].sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    const currentLevelIndex = sortedLevels.findIndex(item => item.id === topic.levelId)
+    const currentLevel = currentLevelIndex >= 0 ? sortedLevels[currentLevelIndex] : undefined
+    const levelTopics = resolveLevelTopics(topicsByLevel.get(topic.levelId) ?? [], today)
+    const allTopicsDone = levelTopics.length > 0 && levelTopics.every(item => item.topic.completedAt !== null)
+
+    let justCompletedLevel = false
+    let unlockedLevel: LearningLevel | null = null
+    if (currentLevel) {
+      if (allTopicsDone && !currentLevel.completedAt) {
+        await this.patch('learningLevels', currentLevel.id, { completedAt: now() })
+        justCompletedLevel = true
+        const nextLevel = sortedLevels[currentLevelIndex + 1] ?? null
+        if (nextLevel && !nextLevel.completedAt) unlockedLevel = nextLevel
+      } else if (!allTopicsDone && currentLevel.completedAt) {
+        await this.patch('learningLevels', currentLevel.id, { completedAt: null })
+      }
+    }
+
+    const updatedLevels = await this.db.entity('learningLevels').where('trackId').equals(topic.trackId).toArray()
+    const resolvedAfter = resolveTrackLevels(updatedLevels, topicsByLevel, today)
+    const allLevelsDone = resolvedAfter.length > 0 && resolvedAfter.every(item => item.state === 'done')
+    const track = await this.required('learningTracks', topic.trackId)
+    if (allLevelsDone && track.status === 'active') {
+      await this.patch('learningTracks', track.id, { status: 'completed', completedAt: now() })
+    } else if (!allLevelsDone && track.status === 'completed') {
+      await this.patch('learningTracks', track.id, { status: 'active', completedAt: null })
+    }
+
+    const unlockedTopic = justCompletedTopic
+      ? levelTopics.find(item => item.state === 'active')?.topic ?? null
+      : null
+
+    return { topic, justCompletedTopic, unlockedTopic, justCompletedLevel, unlockedLevel }
+  }
+  saveLearningCoursePlan(draft: {
+    track: Omit<Inputs['learningTracks'], 'order' | 'completedAt'> & { order?: number }
+    levels: ReadonlyArray<{
+      code?: string | null
+      title: string
+      summary?: string
+      outcome?: string
+      estimatedHours?: number | null
+      topics?: ReadonlyArray<Parameters<PlannerCommands['normalizeTopicInput']>[0]>
+    }>
+  }) {
+    return this.write(async () => {
+      const existingTracks = await this.db.entity('learningTracks').toArray()
+      const order = draft.track.order ?? (existingTracks.reduce((max, item) => Math.max(max, item.order), -1) + 1)
+      const track = await this.insert('learningTracks', {
+        ...draft.track,
+        order,
+        completedAt: null,
+      })
+      const levels: LearningLevel[] = []
+      const topics: LearningTopic[] = []
+      for (const [levelOrder, levelDraft] of draft.levels.entries()) {
+        const level = await this.insert('learningLevels', {
+          trackId: track.id,
+          code: levelDraft.code?.trim() || null,
+          title: levelDraft.title.trim(),
+          summary: (levelDraft.summary ?? '').trim(),
+          outcome: (levelDraft.outcome ?? '').trim(),
+          order: levelOrder,
+          estimatedHours: levelDraft.estimatedHours ?? null,
+          completedAt: null,
+        })
+        levels.push(level)
+        for (const [topicOrder, topicDraft] of (levelDraft.topics ?? []).entries()) {
+          const normalized = this.normalizeTopicInput(topicDraft)
+          const topic = await this.insert('learningTopics', {
+            trackId: track.id,
+            levelId: level.id,
+            order: topicOrder,
+            ...normalized,
+            notes: '',
+            completedAt: null,
+            reviewStage: 0,
+            nextReviewAt: null,
+            lastReviewedAt: null,
+          })
+          topics.push(topic)
+        }
+      }
+      return { track, levels, topics }
+    })
+  }
+  appendLearningLevelTopics(
+    levelId: string,
+    topicsInput: ReadonlyArray<Parameters<PlannerCommands['normalizeTopicInput']>[0]>,
+  ) {
+    return this.write(async () => {
+      const level = await this.required('learningLevels', levelId)
+      const existing = await this.db.entity('learningTopics').where('levelId').equals(levelId).toArray()
+      let nextOrder = existing.reduce((max, item) => Math.max(max, item.order), -1) + 1
+      const created: LearningTopic[] = []
+      for (const topicDraft of topicsInput) {
+        const normalized = this.normalizeTopicInput(topicDraft)
+        const topic = await this.insert('learningTopics', {
+          trackId: level.trackId,
+          levelId: level.id,
+          order: nextOrder++,
+          ...normalized,
+          notes: '',
+          completedAt: null,
+          reviewStage: 0,
+          nextReviewAt: null,
+          lastReviewedAt: null,
+        })
+        created.push(topic)
+      }
+      if (created.length > 0 && level.completedAt) {
+        await this.patch('learningLevels', level.id, { completedAt: null })
+        const track = await this.required('learningTracks', level.trackId)
+        if (track.status === 'completed') {
+          await this.patch('learningTracks', track.id, { status: 'active', completedAt: null })
+        }
+      }
+      return created
+    })
+  }
+  deleteLearningTrack(trackId: string) {
+    return this.write(async () => {
+      const track = await this.required('learningTracks', trackId)
+      const [levels, topics] = await Promise.all([
+        this.db.entity('learningLevels').where('trackId').equals(trackId).toArray(),
+        this.db.entity('learningTopics').where('trackId').equals(trackId).toArray(),
+      ])
+      if (topics.length) await this.db.entity('learningTopics').bulkDelete(topics.map(item => item.id))
+      if (levels.length) await this.db.entity('learningLevels').bulkDelete(levels.map(item => item.id))
+      await this.db.entity('learningTracks').delete(trackId)
+      const records: RestoreRecordsInput = {
+        learningTracks: [track],
+        ...(levels.length ? { learningLevels: levels } : {}),
+        ...(topics.length ? { learningTopics: topics } : {}),
+      }
+      return { track, records }
+    })
+  }
+  deleteLearningLevel(levelId: string) {
+    return this.write(async () => {
+      const level = await this.required('learningLevels', levelId)
+      const topics = await this.db.entity('learningTopics').where('levelId').equals(levelId).toArray()
+      if (topics.length) await this.db.entity('learningTopics').bulkDelete(topics.map(item => item.id))
+      await this.db.entity('learningLevels').delete(levelId)
+      const remaining = (await this.db.entity('learningLevels').where('trackId').equals(level.trackId).toArray())
+        .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      for (const [index, item] of remaining.entries()) {
+        if (item.order !== index) await this.patch('learningLevels', item.id, { order: index })
+      }
+      const records: RestoreRecordsInput = {
+        learningLevels: [level],
+        ...(topics.length ? { learningTopics: topics } : {}),
+      }
+      return { level, records }
+    })
+  }
+  deleteLearningTopic(topicId: string) {
+    return this.write(async () => {
+      const topic = await this.required('learningTopics', topicId)
+      await this.db.entity('learningTopics').delete(topicId)
+      const remaining = (await this.db.entity('learningTopics').where('levelId').equals(topic.levelId).toArray())
+        .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      for (const [index, item] of remaining.entries()) {
+        if (item.order !== index) await this.patch('learningTopics', item.id, { order: index })
+      }
+      if (remaining.length > 0 && remaining.every(item => item.completedAt !== null)) {
+        const level = await this.required('learningLevels', topic.levelId)
+        if (!level.completedAt) await this.patch('learningLevels', level.id, { completedAt: now() })
+      }
+      const records: RestoreRecordsInput = { learningTopics: [topic] }
+      return { topic, records }
+    })
+  }
+  toggleLearningResource(topicId: string, resourceId: string) {
+    return this.write(async () => {
+      const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
+      const wasCompleted = Boolean(topic.completedAt)
+      const nextResources = topic.theoryResources.map(item =>
+        item.id === resourceId ? { ...item, completed: !item.completed } : item,
+      )
+      await this.patch('learningTopics', topicId, { theoryResources: nextResources })
+      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+    })
+  }
+  toggleLearningPractice(topicId: string, practiceId: string) {
+    return this.write(async () => {
+      const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
+      const wasCompleted = Boolean(topic.completedAt)
+      const nextPractice = topic.practiceItems.map(item =>
+        item.id === practiceId ? { ...item, completed: !item.completed } : item,
+      )
+      await this.patch('learningTopics', topicId, { practiceItems: nextPractice })
+      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+    })
+  }
+  setLearningExternalTestResult(topicId: string, testId: string, passed: boolean, scoreNote?: string) {
+    return this.write(async () => {
+      const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
+      const wasCompleted = Boolean(topic.completedAt)
+      const nextTests = topic.externalTests.map(item =>
+        item.id === testId
+          ? { ...item, passed, ...(scoreNote !== undefined ? { scoreNote: scoreNote.trim() } : {}) }
+          : item,
+      )
+      await this.patch('learningTopics', topicId, { externalTests: nextTests })
+      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+    })
+  }
+  submitLearningQuizAttempt(topicId: string, selectedIndices: readonly number[]) {
+    return this.write(async () => {
+      const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
+      const quiz = topic.quiz
+      if (!quiz || quiz.questions.length === 0) {
+        throw new StorageError('validation', t('learning.noQuizQuestions'))
+      }
+      if (selectedIndices.length !== quiz.questions.length || selectedIndices.some(idx => !Number.isInteger(idx) || idx < 0)) {
+        throw new StorageError('validation', t('learning.answerAllQuestions'))
+      }
+      const wasCompleted = Boolean(topic.completedAt)
+      let correctCount = 0
+      const results = quiz.questions.map((question, index) => {
+        const selected = selectedIndices[index]!
+        const correct = selected === question.correctIndex
+        if (correct) correctCount += 1
+        return { questionId: question.id, selectedIndex: selected, correctIndex: question.correctIndex, correct }
+      })
+      const scorePercent = Math.round((correctCount / quiz.questions.length) * 100)
+      const passed = scorePercent >= quiz.passScorePercent
+      const nextQuiz: LearningQuiz = {
+        ...quiz,
+        attemptsCount: quiz.attemptsCount + 1,
+        lastScorePercent: scorePercent,
+        bestScorePercent: quiz.bestScorePercent === null ? scorePercent : Math.max(quiz.bestScorePercent, scorePercent),
+        passedAt: quiz.passedAt ?? (passed ? now() : null),
+      }
+      await this.patch('learningTopics', topicId, { quiz: nextQuiz })
+      const outcome = await this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+      return { ...outcome, correctCount, totalQuestions: quiz.questions.length, scorePercent, passed, results }
+    })
+  }
+  completeLearningTopicManually(topicId: string) {
+    return this.write(async () => {
+      const { topic, today } = await this.assertLearningTopicUnlocked(topicId)
+      const req = evaluateTopicRequirements(topic)
+      if (req.hasAnyRequirement) {
+        throw new StorageError('validation', t('learning.manualCompleteOnlyEmpty'))
+      }
+      if (topic.completedAt) return this.syncTopicAndLevelCompletion(topicId, today, true)
+      await this.patch('learningTopics', topicId, {
+        completedAt: now(),
+        reviewStage: 0,
+        nextReviewAt: computeNextReviewDate(today, 0),
+      })
+      return this.syncTopicAndLevelCompletion(topicId, today, false)
+    })
+  }
+  reopenLearningTopic(topicId: string) {
+    return this.write(async () => {
+      const topic = await this.required('learningTopics', topicId)
+      const updated = await this.patch('learningTopics', topicId, {
+        completedAt: null,
+        nextReviewAt: null,
+        lastReviewedAt: null,
+        reviewStage: 0,
+      })
+      const level = await this.required('learningLevels', topic.levelId)
+      if (level.completedAt) await this.patch('learningLevels', level.id, { completedAt: null })
+      const track = await this.required('learningTracks', topic.trackId)
+      if (track.status === 'completed') await this.patch('learningTracks', track.id, { status: 'active', completedAt: null })
+      return updated
+    })
+  }
+  completeLearningLevelOverride(levelId: string) {
+    return this.write(async () => {
+      const level = await this.required('learningLevels', levelId)
+      const updated = level.completedAt ? level : await this.patch('learningLevels', levelId, { completedAt: now() })
+      const levels = (await this.db.entity('learningLevels').where('trackId').equals(level.trackId).toArray())
+        .sort((a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      const idx = levels.findIndex(item => item.id === levelId)
+      const unlockedLevel = idx >= 0 ? levels[idx + 1] ?? null : null
+      return { level: updated, unlockedLevel }
+    })
+  }
+  updateLearningTopicNotes(topicId: string, notes: string) {
+    return this.write(async () => {
+      await this.required('learningTopics', topicId)
+      return this.patch('learningTopics', topicId, { notes: notes.slice(0, 8000) })
+    })
+  }
+  updateLearningTopicContent(topicId: string, patch: Partial<Inputs['learningTopics']>) {
+    return this.write(async () => {
+      const existing = await this.required('learningTopics', topicId)
+      const wasCompleted = Boolean(existing.completedAt)
+      const today = await this.learningToday()
+      await this.patch('learningTopics', topicId, patch)
+      return this.syncTopicAndLevelCompletion(topicId, today, wasCompleted)
+    })
+  }
+  markLearningTopicReviewed(topicId: string) {
+    return this.write(async () => {
+      const topic = await this.required('learningTopics', topicId)
+      const today = await this.learningToday()
+      const nextStage = Math.min(10, topic.reviewStage + 1)
+      return this.patch('learningTopics', topicId, {
+        reviewStage: nextStage,
+        lastReviewedAt: now(),
+        nextReviewAt: computeNextReviewDate(today, nextStage),
+      })
+    })
+  }
+  reorderLearningLevels(trackId: string, orderedIds: readonly string[]) {
+    return this.write(async () => {
+      const levels = await this.db.entity('learningLevels').where('trackId').equals(trackId).toArray()
+      if (orderedIds.length !== levels.length || new Set(orderedIds).size !== levels.length) {
+        throw new StorageError('validation', t('cmd.invalidStageOrder'))
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('learningLevels', id, { order: index })
+      }
+    })
+  }
+  reorderLearningTopics(levelId: string, orderedIds: readonly string[]) {
+    return this.write(async () => {
+      const topics = await this.db.entity('learningTopics').where('levelId').equals(levelId).toArray()
+      if (orderedIds.length !== topics.length || new Set(orderedIds).size !== topics.length) {
+        throw new StorageError('validation', t('cmd.invalidTaskOrder'))
+      }
+      for (const [index, id] of orderedIds.entries()) {
+        await this.patch('learningTopics', id, { order: index })
+      }
+    })
+  }
+  scheduleLearningTopicToTask(topicId: string) {
+    return this.write(async () => {
+      const topic = await this.required('learningTopics', topicId)
+      const track = await this.required('learningTracks', topic.trackId)
+      return this.createTask({
+        title: `${track.title}: ${topic.title}`,
+        defaultDurationMinutes: Math.max(15, Math.min(240, topic.estimatedMinutes)),
+        isReady: true,
+        context: 'learning',
+      })
     })
   }
   restoreRecords({ detachedLinks = [], ...records }: RestoreRecordsInput) {

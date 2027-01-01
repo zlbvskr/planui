@@ -10,7 +10,7 @@ import { t, useLocale } from '../i18n'
 
 export interface CommandPaletteEntry {
   id: string
-  group: 'nav' | 'actions' | 'tasks' | 'projects' | 'folders' | 'goals' | 'wishes' | 'events' | 'routines'
+  group: 'nav' | 'actions' | 'tasks' | 'projects' | 'folders' | 'goals' | 'wishes' | 'events' | 'routines' | 'learning'
   title: string
   meta?: string
   badge?: string
@@ -29,6 +29,7 @@ const GROUP_ORDER: readonly CommandPaletteEntry['group'][] = [
   'folders',
   'goals',
   'wishes',
+  'learning',
 ]
 
 export function DsCommandPalette({
@@ -124,6 +125,7 @@ export function DsCommandPalette({
       case 'folders': return t('cmdPalette.groupFolders', undefined, locale)
       case 'goals': return t('cmdPalette.groupGoals', undefined, locale)
       case 'wishes': return t('cmdPalette.groupWishes', undefined, locale)
+      case 'learning': return t('cmdPalette.groupLearning', undefined, locale)
     }
   }
 

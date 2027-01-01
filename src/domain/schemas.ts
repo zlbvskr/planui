@@ -171,5 +171,113 @@ export const AppSettingsSchema = z.strictObject({
   maslowScores: z.partialRecord(z.enum(MASLOW_LEVELS), z.number().int().min(1).max(10)).optional(),
   listNotes: z.array(ListNoteSchema).optional(),
 })
-export const schemas = { spheres: LifeAreaSchema, balanceEntries: BalanceAssessmentSchema, goals: GoalSchema, folders: FolderSchema, projects: ProjectSchema, stages: StageSchema, tasks: TaskSchema, taskPlacements: TaskPlacementSchema, shiftTemplates: ShiftTemplateSchema, shifts: ShiftAssignmentSchema, events: EventSchema, wishFolders: WishFolderSchema, wishes: WishSchema, routines: RoutineSchema, routineMarks: RoutineMarkSchema, settings: AppSettingsSchema }
+export const LEARNING_TRACK_STATUSES = ['active', 'paused', 'completed', 'archived'] as const
+export const LEARNING_FORMAT_TAGS = ['noDryTheory', 'video', 'interactive', 'practiceFirst', 'microLessons', 'gamified', 'audioPodcast', 'visualSchemes'] as const
+export const LEARNING_RESOURCE_KINDS = ['youtube', 'site', 'interactive', 'article', 'podcast', 'tool'] as const
+export const LEARNING_PRACTICE_KINDS = ['exercise', 'external', 'miniProject', 'recall'] as const
+export const SafeHttpUrl = z.string().trim().max(2000).refine(
+  v => /^https?:\/\/[^\s]+$/i.test(v),
+  { error: () => t('learning.invalidUrl') },
+)
+export const LearningProfileSchema = z.strictObject({
+  goal: z.string().trim().max(600).default(''),
+  currentLevel: z.string().trim().max(200).default(''),
+  preferredFormats: z.array(z.enum(LEARNING_FORMAT_TAGS)).max(8).default([]),
+  avoidNotes: z.string().trim().max(600).default(''),
+  weeklyHours: z.number().finite().positive().max(100).nullable().default(null),
+  methodologySummary: z.string().trim().max(1200).default(''),
+})
+export const LearningTrackSchema = z.strictObject({
+  ...base,
+  title: Title,
+  folderId: nullableId,
+  description: z.string().trim().max(2000).default(''),
+  status: z.enum(LEARNING_TRACK_STATUSES).default('active'),
+  order: z.number().int().default(0),
+  profile: LearningProfileSchema.default({
+    goal: '',
+    currentLevel: '',
+    preferredFormats: [],
+    avoidNotes: '',
+    weeklyHours: null,
+    methodologySummary: '',
+  }),
+  completedAt: nullableInstant,
+})
+export const LearningLevelSchema = z.strictObject({
+  ...base,
+  trackId: UUID,
+  code: z.string().trim().max(32).nullable().default(null),
+  title: Title,
+  summary: z.string().trim().max(1200).default(''),
+  outcome: z.string().trim().max(800).default(''),
+  order: z.number().int().default(0),
+  estimatedHours: z.number().finite().nonnegative().max(10000).nullable().default(null),
+  completedAt: nullableInstant,
+})
+export const LearningResourceSchema = z.strictObject({
+  id: UUID,
+  title: Title,
+  kind: z.enum(LEARNING_RESOURCE_KINDS),
+  url: SafeHttpUrl.nullable().default(null),
+  searchQuery: z.string().trim().max(300).default(''),
+  durationLabel: z.string().trim().max(60).default(''),
+  whyRecommended: z.string().trim().max(500).default(''),
+  activePrompt: z.string().trim().max(500).default(''),
+  completed: z.boolean().default(false),
+})
+export const LearningPracticeItemSchema = z.strictObject({
+  id: UUID,
+  title: Title,
+  kind: z.enum(LEARNING_PRACTICE_KINDS),
+  instructions: z.string().trim().max(1200).default(''),
+  url: SafeHttpUrl.nullable().default(null),
+  searchQuery: z.string().trim().max(300).default(''),
+  completed: z.boolean().default(false),
+})
+export const LearningExternalTestSchema = z.strictObject({
+  id: UUID,
+  title: Title,
+  url: SafeHttpUrl.nullable().default(null),
+  searchQuery: z.string().trim().max(300).default(''),
+  description: z.string().trim().max(500).default(''),
+  passed: z.boolean().default(false),
+  scoreNote: z.string().trim().max(120).default(''),
+})
+export const LearningQuizQuestionSchema = z.strictObject({
+  id: UUID,
+  prompt: z.string().trim().min(1).max(1000),
+  options: z.array(z.string().trim().min(1).max(400)).min(2).max(6),
+  correctIndex: z.number().int().min(0).max(5),
+  explanation: z.string().trim().max(1000).default(''),
+}).refine(q => q.correctIndex < q.options.length, { error: () => t('learning.invalidQuizAnswer') })
+export const LearningQuizSchema = z.strictObject({
+  passScorePercent: z.number().int().min(50).max(100).default(80),
+  questions: z.array(LearningQuizQuestionSchema).max(20).default([]),
+  bestScorePercent: z.number().int().min(0).max(100).nullable().default(null),
+  lastScorePercent: z.number().int().min(0).max(100).nullable().default(null),
+  attemptsCount: z.number().int().min(0).default(0),
+  passedAt: nullableInstant,
+})
+export const LearningTopicSchema = z.strictObject({
+  ...base,
+  trackId: UUID,
+  levelId: UUID,
+  order: z.number().int().default(0),
+  title: Title,
+  summary: z.string().trim().max(1500).default(''),
+  whyItMatters: z.string().trim().max(600).default(''),
+  methodologyTip: z.string().trim().max(600).default(''),
+  estimatedMinutes: z.number().int().positive().max(10080).default(45),
+  theoryResources: z.array(LearningResourceSchema).max(20).default([]),
+  practiceItems: z.array(LearningPracticeItemSchema).max(20).default([]),
+  externalTests: z.array(LearningExternalTestSchema).max(10).default([]),
+  quiz: LearningQuizSchema.nullable().default(null),
+  notes: z.string().max(8000).default(''),
+  completedAt: nullableInstant,
+  reviewStage: z.number().int().min(0).max(10).default(0),
+  nextReviewAt: DateOnly.nullable().default(null),
+  lastReviewedAt: nullableInstant,
+})
+export const schemas = { spheres: LifeAreaSchema, balanceEntries: BalanceAssessmentSchema, goals: GoalSchema, folders: FolderSchema, projects: ProjectSchema, stages: StageSchema, tasks: TaskSchema, taskPlacements: TaskPlacementSchema, shiftTemplates: ShiftTemplateSchema, shifts: ShiftAssignmentSchema, events: EventSchema, wishFolders: WishFolderSchema, wishes: WishSchema, routines: RoutineSchema, routineMarks: RoutineMarkSchema, settings: AppSettingsSchema, learningTracks: LearningTrackSchema, learningLevels: LearningLevelSchema, learningTopics: LearningTopicSchema }
 export const tableNames = Object.keys(schemas) as (keyof typeof schemas)[]

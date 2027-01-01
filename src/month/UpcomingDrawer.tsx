@@ -4,9 +4,29 @@ import type { Event } from '../domain/types'
 import type { Result } from '../data/errors'
 import { DsAnimatedNumber, DsButton, DsDetentDrawer, DsEmptyState, DsIcon } from '../ds/components'
 import type { PanelDetent } from '../ds/gestures'
-import { formatUpcomingEventLine } from './monthScroll'
+import { formatUpcomingEventWhen } from './monthScroll'
 import { t, useLocale } from '../i18n'
 import { useTimeFormat } from '../settings/preferences'
+
+export function UpcomingEventRow({ event, onSelectDate }: {
+  event: Event
+  onSelectDate: (date: Temporal.PlainDate) => void
+}) {
+  const locale = useLocale()
+  const timeFormat = useTimeFormat()
+  return (
+    <li>
+      <button type="button" className="month-upcoming-row" onClick={() => onSelectDate(Temporal.PlainDate.from(event.date))}>
+        <span className="data-dot" style={{ background: event.color }} />
+        <span className="month-upcoming-line">
+          <span className="ds-t-meta ds-num">{formatUpcomingEventWhen(event, locale, timeFormat)}</span>
+          <span>{event.title}</span>
+        </span>
+        <DsIcon name="chevronRight" size={16} />
+      </button>
+    </li>
+  )
+}
 
 export function UpcomingDrawerPanel({
   open,
@@ -48,7 +68,6 @@ export function UpcomingDrawerPanel({
   onNewEvent?: () => void
 }) {
   const locale = useLocale()
-  const timeFormat = useTimeFormat()
 
   return (
     <DsDetentDrawer
@@ -91,18 +110,7 @@ export function UpcomingDrawerPanel({
         <>
           <ul className="month-upcoming-list">
             {upcoming.value.slice(0, visible).map(event => (
-              <li key={event.id}>
-                <button
-                  type="button"
-                  className="month-upcoming-row"
-                  onClick={() => onSelectDate(Temporal.PlainDate.from(event.date))}
-                >
-                  <span className="data-dot" style={{ background: event.color }} />
-                  <span className="month-upcoming-line ds-t-body ds-num">
-                    {formatUpcomingEventLine(event, locale, timeFormat)}
-                  </span>
-                </button>
-              </li>
+              <UpcomingEventRow key={event.id} event={event} onSelectDate={onSelectDate} />
             ))}
           </ul>
           {visible < upcoming.value.length && (

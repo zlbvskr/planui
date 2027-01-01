@@ -630,6 +630,9 @@ export function validatePendingPlanForDataset(
     wishes: [...data.wishes],
     routines: [...data.routines],
     routineMarks: [...data.routineMarks],
+    learningTracks: [...data.learningTracks],
+    learningLevels: [...data.learningLevels],
+    learningTopics: [...data.learningTopics],
     settings: [...data.settings],
   }
   const recordsByTable = new Map<TableName, Map<string, Record<string, unknown>>>(

@@ -288,6 +288,22 @@ export function buildProfile(dataset: Dataset, today: string): string {
     }
   }
 
+  // 8. Learning portal summary
+  const activeLearningTracks = dataset.learningTracks.filter(t => t.status === 'active')
+  if (activeLearningTracks.length > 0) {
+    const dueReviews = dataset.learningTopics.filter(t => t.completedAt && t.nextReviewAt && t.nextReviewAt <= today).length
+    lines.push(`Learning portal (due reviews=${dueReviews}):`)
+    for (const track of activeLearningTracks.slice(0, 10)) {
+      const levels = dataset.learningLevels.filter(l => l.trackId === track.id).sort((a, b) => a.order - b.order)
+      const currentLevel = levels.find(l => !l.completedAt) ?? levels[levels.length - 1]
+      const nextTopic = currentLevel
+        ? dataset.learningTopics.filter(t => t.levelId === currentLevel.id && !t.completedAt).sort((a, b) => a.order - b.order)[0]
+        : undefined
+      const meta = [currentLevel?.code ?? currentLevel?.title, nextTopic ? compactText(nextTopic.title, 48) : null].filter(Boolean).join(': ')
+      lines.push(`- ${compactText(track.title, 56)}${meta ? ` (${meta})` : ''}`)
+    }
+  }
+
   const raw = lines.join('\n')
   if (raw.length <= PROFILE_MAX_CHARS) return raw
 
@@ -382,6 +398,9 @@ export async function buildFirstTurnSnapshot(
     balanceEntriesCount,
     routineMarksCount,
     taskPlacementsCount,
+    learningTracksCount,
+    learningLevelsCount,
+    learningTopicsCount,
   ] = await Promise.all([
     readTimeline(db, rangeStart, rangeEnd, timeZone),
     readTaskBoard(db, today),
@@ -399,6 +418,9 @@ export async function buildFirstTurnSnapshot(
     db.entity('balanceEntries').count(),
     db.entity('routineMarks').count(),
     db.entity('taskPlacements').count(),
+    db.entity('learningTracks').count(),
+    db.entity('learningLevels').count(),
+    db.entity('learningTopics').count(),
   ])
 
   const sortedEvents = [...events].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
@@ -422,6 +444,9 @@ export async function buildFirstTurnSnapshot(
       routineMarks: routineMarksCount,
       shifts: shiftsCount,
       shiftTemplates: shiftTemplates.length,
+      learningTracks: learningTracksCount,
+      learningLevels: learningLevelsCount,
+      learningTopics: learningTopicsCount,
     },
     timeline7d: timeline.timed.slice(0, 40).map(item => ({
       kind: item.kind,

@@ -9,6 +9,7 @@ import { DsIcon } from '../ds/DsIcon'
 import type { PaintPhase } from './paint'
 import {
   MONTH_TOTAL_HEIGHT,
+  MONTH_WEEK_HEIGHT,
   firstDayShortMonth,
   monthBoundaryEdges,
   selectMonthCellEvents,
@@ -101,6 +102,7 @@ export function MonthGrid({
             key={week.index}
             className="month-week-row"
             data-week-index={week.index}
+            style={{ height: MONTH_WEEK_HEIGHT }}
           >
             {week.days.map(date => {
               const iso = date.toString()

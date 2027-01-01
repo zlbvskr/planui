@@ -123,7 +123,7 @@ export function t(key: TranslationKey, params?: I18nParams, locale: Locale = cur
   return key
 }
 
-export type PluralDomain = 'projects' | 'wishes' | 'goals' | 'stages' | 'tasks' | 'assessments' | 'days'
+export type PluralDomain = 'projects' | 'wishes' | 'goals' | 'stages' | 'tasks' | 'assessments' | 'days' | 'tracks' | 'levels' | 'topics' | 'questions'
 
 const pluralRulesCache = new Map<string, Intl.PluralRules>()
 

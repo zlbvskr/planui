@@ -239,7 +239,7 @@ export function DsChipScroll({
 /* Segmented Control — uniform surface-3 + border-selected active thumb */
 export interface DsSegmentOption<T extends string> {
   readonly value: T
-  readonly label: string
+  readonly label: ReactNode
 }
 
 export function DsSegmented<T extends string>({

@@ -69,8 +69,16 @@ export function ReadyPanel({
   const listScrollRef = useRef<HTMLDivElement>(null)
   const prevCollapseRequestRef = useRef(collapseRequest)
   const id = useId()
-  const [panel, setPanel] = useState<PanelView>('personal')
+  const [chosenPanel, setPanel] = useState<PanelView>()
   const [grouped, setGrouped] = useState(false)
+  // Keep the initial choice open until there is something to show. The first
+  // task can then reveal its list without overriding a manual selection.
+  const hasPersonalItems = Boolean(personalBoard?.personal.length || personalBoard?.notes.length)
+  const hasReadyItems = items.length > 0
+  const panel = chosenPanel ?? (desktopInline && !hasPersonalItems && hasReadyItems ? 'ready' : 'personal')
+  useEffect(() => {
+    if (desktopInline && !loading && !chosenPanel && (hasPersonalItems || hasReadyItems)) setPanel(panel)
+  }, [desktopInline, loading, chosenPanel, hasPersonalItems, hasReadyItems, panel])
   const personal = panel === 'personal'
   const personalCount = personalBoard?.personal.filter(item => !item.task.completedAt).length ?? 0
   const [showLimited, setShowLimited] = useState(false)
@@ -163,39 +171,23 @@ export function ReadyPanel({
     startDrag(event, 'bar')
   }
 
-  const switcher = (
-    <div className="ready-switcher">
-      <DsSegmented<PanelView> ariaLabel={t('personal.switch')} value={panel} onChange={changeView}
-        options={[
-          { value: 'personal', label: t('personal.title') },
-          { value: 'ready', label: t('ready.title') },
-        ]} />
-    </div>
+  const limitedToggle = !loading && canToggleLimited && (
+    <DsChip active={showLimited} onClick={() => setShowLimited(show => !show)}>
+      {t('ready.showLimited', undefined, locale)}
+    </DsChip>
   )
 
   const readyListContent = (
     <>
       {error && <p className="ds-field-error ready-status-copy" role="alert">{error}</p>}
-      {!loading && canToggleLimited && (
-        <div className="ready-tools">
-          <DsChip active={showLimited} aria-pressed={showLimited} onClick={() => setShowLimited(show => !show)}>
-            {t('ready.showLimited', undefined, locale)}
-          </DsChip>
-        </div>
-      )}
+      {!desktopInline && limitedToggle && <div className="ready-tools">{limitedToggle}</div>}
       {loading ? (
         <DsLoading label={t('common.loadingAlt', undefined, locale)} />
       ) : available.length ? (
         <ul className="ds-row-list ready-task-list">
           {available.map(view => {
             const sub = countSubtasks(view.task.subtasks)
-            const meta = [
-              view.deadline ? t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale) : null,
-              sub.total > 0 ? `${sub.done}/${sub.total}` : null,
-              view.context || (view.task.context ? taskContextLabel(view.task.context, locale) : null),
-            ]
-              .filter(Boolean)
-              .join(' · ')
+            const context = view.context || (view.task.context ? taskContextLabel(view.task.context, locale) : null)
             return (
               <DsRow
                 key={view.task.id}
@@ -206,12 +198,14 @@ export function ReadyPanel({
                 longPressMs={DRAG_LONG_PRESS_MS}
                 stripeColor={view.color ?? undefined}
                 title={view.task.title}
-                meta={meta}
                 checkDisabled={busy}
-                trailingAction={
+                meta={
                   <>
+                    {context && <span className="ready-task-context">{context}</span>}
                     <span className="ready-task-stats ds-num">
-                      <span>{view.task.defaultDurationMinutes} {t('unit.minutesShort', undefined, locale)}</span>
+                      <span><DsIcon name="clock" size={13} />{view.task.defaultDurationMinutes} {t('unit.minutesShort', undefined, locale)}</span>
+                      {view.deadline && <span>{t('ready.deadline', { date: formatNumericDate(view.deadline) }, locale)}</span>}
+                      {sub.total > 0 && <span><DsIcon name="check" size={13} />{sub.done}/{sub.total}</span>}
                       {view.unlockImpact > 0 && (
                         <span className="ready-unlock-note" title={t('ready.unlockImpact', { count: view.unlockImpact }, locale)}>
                           <span className="sr-only">{t('ready.unlockImpact', { count: view.unlockImpact }, locale)}</span>
@@ -220,15 +214,17 @@ export function ReadyPanel({
                         </span>
                       )}
                     </span>
-                    <DsIconButton
-                      aria-label={t('ready.scheduleAria', { title: view.task.title }, locale)}
-                      title={t('schedule.plan', undefined, locale)}
-                      disabled={busy}
-                      onClick={() => schedule(view.task.id)}
-                    >
-                      <DsIcon name="calendar" size={18} />
-                    </DsIconButton>
                   </>
+                }
+                trailingAction={
+                  <DsIconButton
+                    aria-label={t('ready.scheduleAria', { title: view.task.title }, locale)}
+                    title={t('schedule.plan', undefined, locale)}
+                    disabled={busy}
+                    onClick={() => schedule(view.task.id)}
+                  >
+                    <DsIcon name="calendar" size={18} />
+                  </DsIconButton>
                 }
                 onToggleCheck={() => {
                   if (!busy) complete(view.task.id)
@@ -308,16 +304,20 @@ export function ReadyPanel({
   ) : readyListContent
 
   if (desktopInline) {
+    const listLabel = (label: string, count: number) => (
+      <>{label}{!loading && count > 0 && <span className="bento-inspector-count ds-num">{count}</span>}</>
+    )
     return (
       <section className="bento-ready-inline" aria-label={t('personal.switch')}>
-        {switcher}
-        {!personal && <div className="bento-inspector-head">
-          <div className="bento-inspector-title-row">
-            <h2 className="ds-t-card">{t('ready.title', undefined, locale)}</h2>
-            <span className="bento-inspector-count ds-num">
-              {loading ? '…' : <DsAnimatedNumber value={available.length} />}
-            </span>
-          </div>
+        <div className="ready-switcher">
+          <DsSegmented<PanelView> ariaLabel={t('personal.switch')} value={panel} onChange={changeView}
+            options={[
+              { value: 'personal', label: listLabel(t('personal.title'), personalCount) },
+              { value: 'ready', label: listLabel(t('ready.title'), available.length) },
+            ]} />
+        </div>
+        {!personal && <div className="ready-tools">
+          {limitedToggle}
           <DsChip active action onClick={add} aria-label={t('ready.addTaskAria', undefined, locale)}>
             <DsIcon name="plus" size={14} />
             <span>{t('common.add', undefined, locale)}</span>
@@ -383,7 +383,6 @@ export function ReadyPanel({
         }}
         onEscape={closeDrawer}
       >
-        {switcher}
         {panelContent}
       </DsDetentDrawer>
 

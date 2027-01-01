@@ -47,3 +47,32 @@ test('Maslow ratings stay independent of the wheel and survive backup and sync',
   assert.equal(result.error, null)
   assert.deepEqual((await readBalanceSnapshot(replica)).maslowScores, scores)
 })
+
+test('Deleting a balance history entry updates latest score and can be undone via restoreRecords', async t => {
+  const db = new PlannerDatabase('balance-history-' + crypto.randomUUID())
+  t.after(async () => {
+    await db.delete()
+  })
+  const commands = new PlannerCommands(db)
+  await commands.initialize('UTC')
+  const sphereId = (await readBalanceSnapshot(db)).activeSpheres[0]!.id
+
+  await commands.assessBalance(sphereId, 6, '')
+  await new Promise(resolve => setTimeout(resolve, 10))
+  const second = await commands.assessBalance(sphereId, 9, '')
+
+  let snapshot = await readBalanceSnapshot(db)
+  assert.equal(snapshot.historyBySphere.get(sphereId)?.length, 2)
+  assert.equal(snapshot.latestBySphere.get(sphereId)?.id, second.id)
+  assert.equal(snapshot.latestBySphere.get(sphereId)?.score, 9)
+
+  const deleted = await commands.deleteBalanceEntry(second.id)
+  snapshot = await readBalanceSnapshot(db)
+  assert.equal(snapshot.historyBySphere.get(sphereId)?.length, 1)
+  assert.equal(snapshot.latestBySphere.get(sphereId)?.score, 6)
+
+  await commands.restoreRecords(deleted.records)
+  snapshot = await readBalanceSnapshot(db)
+  assert.equal(snapshot.historyBySphere.get(sphereId)?.length, 2)
+  assert.equal(snapshot.latestBySphere.get(sphereId)?.score, 9)
+})

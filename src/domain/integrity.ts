@@ -100,5 +100,19 @@ export function validateDataset(input: unknown, legacy = false): Dataset {
     if (dailyDates.has(key)) throw new Error(t('routines.dailyDuplicate'))
     dailyDates.add(key)
   }
+  const learningLevelsById = new Map(data.learningLevels.map(level => [level.id, level]))
+  for (const track of data.learningTracks) {
+    requireRef('folders', track.folderId)
+  }
+  for (const level of data.learningLevels) {
+    requireRef('learningTracks', level.trackId)
+  }
+  for (const topic of data.learningTopics) {
+    requireRef('learningTracks', topic.trackId)
+    requireRef('learningLevels', topic.levelId)
+    if (learningLevelsById.get(topic.levelId)?.trackId !== topic.trackId) {
+      throw new Error(t('learning.levelTopicMismatch'))
+    }
+  }
   return data
 }

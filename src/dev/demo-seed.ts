@@ -635,4 +635,366 @@ export async function maybeSeedDevDemo(): Promise<void> {
     order: 2,
   })
   await commands.purchaseWish(boughtThermos.id)
+
+  // Learning Portal demo courses inside the Learning folder
+  const englishCourse = await commands.saveLearningCoursePlan({
+    track: {
+      title: 'Англійська мова',
+      folderId: studyFolder.id,
+      description: 'Жива розмовна англійська без зубріння правил: короткі відео, інтерактивні діалоги та практика з першого дня.',
+      status: 'active',
+      profile: {
+        goal: 'Впевнено спілкуватися у подорожах та на роботі',
+        currentLevel: 'A1',
+        preferredFormats: ['noDryTheory', 'video', 'interactive', 'practiceFirst'],
+        avoidNotes: 'Не подобається суха теорія та довгі граматичні таблиці.',
+        weeklyHours: 4,
+        methodologySummary: 'Dual Coding (відео + приклад), активне пригадування (Retrieval Practice) та інтервальне повторення замість пасивного читання підручників.',
+      },
+    },
+    levels: [
+      {
+        code: 'A1',
+        title: 'Стартове спілкування (A1)',
+        summary: 'Знайомство, побут, кафе, маршрути та базові часи через живі ситуації.',
+        outcome: 'Зможу впевнено замовити їжу, запитати дорогу і розповісти про свій день простими реченнями.',
+        estimatedHours: 24,
+        topics: [
+          {
+            title: 'Знайомство та базовий порядок слів',
+            summary: 'Як представити себе, поставити прості питання й уникати типових кальок з української.',
+            whyItMatters: 'Це перші 30 секунд будь-якої розмови у подорожі чи робочому чаті.',
+            methodologyTip: 'Промов вголос 5 речень про себе на диктофон без підглядання (метод Фейнмана).',
+            estimatedMinutes: 30,
+            theoryResources: [
+              {
+                title: 'BBC Learning English — Introductions',
+                kind: 'site',
+                url: 'https://www.bbc.co.uk/learningenglish/',
+                searchQuery: 'BBC Learning English A1 introductions',
+                durationLabel: '10 хв',
+                whyRecommended: 'Живі короткі діалоги замість сухих правил.',
+                activePrompt: 'Випиши 3 природні способи перепитати, якщо не розчув співрозмовника.',
+                completed: true,
+              },
+            ],
+            practiceItems: [
+              {
+                title: 'Міні-діалог знайомства',
+                kind: 'recall',
+                instructions: 'Напиши й проговори вголос 6-рядковий діалог із новим колегою.',
+                completed: true,
+              },
+            ],
+            externalTests: [
+              {
+                title: 'British Council — A1 Grammar & Reading',
+                url: 'https://learnenglish.britishcouncil.org/skills/reading/a1-reading',
+                searchQuery: 'British Council A1 reading test',
+                description: 'Коротка інтерактивна перевірка базових фраз.',
+                passed: true,
+                scoreNote: '6/6',
+              },
+            ],
+            quiz: {
+              passScorePercent: 80,
+              questions: [
+                {
+                  prompt: 'Як природніше запитати нового знайомого про місце проживання?',
+                  options: ['Where live you?', 'Where do you live?', 'Where you are living?'],
+                  correctIndex: 1,
+                  explanation: 'У Present Simple для питання потрібен допоміжний do перед підметом.',
+                },
+                {
+                  prompt: 'Обери коректну відповідь на «Nice to meet you!»:',
+                  options: ['Nice to meet you too!', 'I am fine, thanks you.', 'My name is meet.'],
+                  correctIndex: 0,
+                  explanation: 'Природна парна відповідь при знайомстві — «Nice to meet you too!».',
+                },
+              ],
+            },
+          },
+          {
+            title: 'Замовлення в кафе та числа',
+            summary: 'Ввічливі прохання (Can I have / I would like), ціни та типові фрази баристи.',
+            whyItMatters: 'Одразу знімає страх говорити в реальній життєвій ситуації.',
+            methodologyTip: 'Уяви, що ти в кафе за кордоном — озвуч своє замовлення вголос 3 різними способами.',
+            estimatedMinutes: 35,
+            theoryResources: [
+              {
+                title: 'Ordering coffee in English — real-life dialogues',
+                kind: 'youtube',
+                url: null,
+                searchQuery: 'ordering coffee in English real life dialogue A1',
+                durationLabel: '12 хв',
+                whyRecommended: 'Швидке занурення в живу інтонацію та скорочення.',
+                activePrompt: 'Зверни увагу, як звучить «Could I get…» у швидкому мовленні.',
+                completed: true,
+              },
+            ],
+            practiceItems: [
+              {
+                title: 'Рольова гра «Кафе»',
+                kind: 'exercise',
+                instructions: 'Замов 2 напої, десерт, уточни ціну й попроси рахунок без українських слів.',
+                completed: true,
+              },
+            ],
+            externalTests: [],
+            quiz: {
+              passScorePercent: 80,
+              questions: [
+                {
+                  prompt: 'Яка фраза звучить найввічливіше в кафе?',
+                  options: ['Give me coffee.', 'I would like a cappuccino, please.', 'Want cappuccino now.'],
+                  correctIndex: 1,
+                  explanation: '«I would like… please» — універсальний ввічливий стандарт.',
+                },
+              ],
+            },
+          },
+          {
+            title: 'Орієнтування в місті та запит дороги',
+            summary: 'Як запитати шлях, зрозуміти «turn left / go straight / across from» та уточнити відстань.',
+            whyItMatters: 'Незамінна тема для поїздок без стресу та перекладача.',
+            methodologyTip: 'Проклади в голові маршрут від дому до найближчого магазину й озвуч його англійською.',
+            estimatedMinutes: 40,
+            theoryResources: [
+              {
+                title: 'Asking for and giving directions (interactive)',
+                kind: 'youtube',
+                url: null,
+                searchQuery: 'asking for directions English conversation A1',
+                durationLabel: '11 хв',
+                whyRecommended: 'Візуальна прив’язка жестів і карти (Dual Coding).',
+                activePrompt: 'Занотуй 4 прийменники місця: next to, across from, behind, between.',
+                completed: false,
+              },
+            ],
+            practiceItems: [
+              {
+                title: 'Test-English — A1 Listening & Prepositions',
+                kind: 'external',
+                instructions: 'Пройди інтерактивні вправи на прийменники місця та перевір себе одразу.',
+                url: 'https://test-english.com/grammar-points/a1/',
+                searchQuery: 'test-english A1 prepositions of place',
+                completed: false,
+              },
+            ],
+            externalTests: [
+              {
+                title: 'British Council — A1 Listening',
+                url: 'https://learnenglish.britishcouncil.org/skills/listening/a1-listening',
+                searchQuery: 'British Council A1 listening directions',
+                description: 'Перевірка сприйняття вказівок на слух.',
+                passed: false,
+                scoreNote: '',
+              },
+            ],
+            quiz: {
+              passScorePercent: 80,
+              questions: [
+                {
+                  prompt: 'Що означає «The pharmacy is across from the bank»?',
+                  options: ['Аптека за банком', 'Аптека навпроти банку', 'Аптека всередині банку'],
+                  correctIndex: 1,
+                  explanation: '«Across from» означає «через дорогу / навпроти».',
+                },
+                {
+                  prompt: 'Яка фраза просить пояснити дорогу до метро?',
+                  options: ['Excuse me, how can I get to the subway?', 'Where is go subway?', 'Subway please walk?'],
+                  correctIndex: 0,
+                  explanation: '«How can I get to…» — природна конструкція для маршрутів.',
+                },
+                {
+                  prompt: 'Тобі кажуть «Go straight on and take the second left». Що робиш?',
+                  options: ['Одразу повертаєш праворуч', 'Йдеш прямо і повертаєш на другому повороті ліворуч', 'Зупиняєшся біля першого перехрестя'],
+                  correctIndex: 1,
+                  explanation: '«Go straight on» — йди прямо, «second left» — другий поворот ліворуч.',
+                },
+                {
+                  prompt: 'Як перепитати, чи далеко йти пішки?',
+                  options: ['Is it far on foot?', 'It is long leg?', 'Far to walking?'],
+                  correctIndex: 0,
+                  explanation: '«On foot» — усталений вираз «пішки».',
+                },
+              ],
+            },
+          },
+          {
+            title: 'Розповідь про щоденну рутину',
+            summary: 'Звички, час, частота подій (always, usually, sometimes) у коротких живих історіях.',
+            whyItMatters: 'Дає змогу вільно підтримувати small talk про день і роботу.',
+            methodologyTip: 'Склади 3 пари речень «будні vs вихідні», щоб закріпити контраст.',
+            estimatedMinutes: 35,
+            theoryResources: [
+              {
+                title: 'Daily routines in natural English',
+                kind: 'youtube',
+                url: null,
+                searchQuery: 'daily routine English A1 real speech',
+                durationLabel: '10 хв',
+                whyRecommended: 'Реальний темп мовлення з прикладами.',
+                activePrompt: 'Зверни увагу, куди ставляться слова always та usually у реченні.',
+                completed: false,
+              },
+            ],
+            practiceItems: [
+              {
+                title: 'Опиши свій типовий ранок',
+                kind: 'miniProject',
+                instructions: 'Запиши 5–6 речень про свій ранок і додай час.',
+                completed: false,
+              },
+            ],
+            externalTests: [],
+            quiz: {
+              passScorePercent: 80,
+              questions: [
+                {
+                  prompt: 'Де правильно стоїть слово «usually»?',
+                  options: ['I wake up usually at 7.', 'I usually wake up at 7.', 'Usually I am wake up at 7.'],
+                  correctIndex: 1,
+                  explanation: 'Прислівники частоти ставляться перед основним дієсловом.',
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        code: 'A2',
+        title: 'Повсякденна впевненість (A2)',
+        summary: 'Минулий і майбутній досвід, покупки, бронювання, опис планів та проблем.',
+        outcome: 'Зможу розповісти про минулу подорож, забронювати житло та пояснити просту проблему.',
+        estimatedHours: 32,
+        topics: [],
+      },
+      {
+        code: 'B1',
+        title: 'Вільна розмова (B1)',
+        summary: 'Аргументація думки, робочі дзвінки, фільми з субтитрами та складніші зв’язки.',
+        outcome: 'Зможу підтримувати розмову на більшість знайомих тем і пояснювати свою позицію.',
+        estimatedHours: 45,
+        topics: [],
+      },
+      {
+        code: 'B2',
+        title: 'Професійне володіння (B2)',
+        summary: 'Нюанси, ідіоми, презентації, дебати й швидке читання статей без словника.',
+        outcome: 'Зможу вільно працювати та дискутувати з носіями мови без пауз на переклад.',
+        estimatedHours: 60,
+        topics: [],
+      },
+    ],
+  })
+
+  // Complete first two A1 topics via commands so spaced repetition & unlocking mirror real state
+  const a1Topics = englishCourse.topics.slice(0, 2)
+  for (const tp of a1Topics) {
+    if (tp.quiz) {
+      await commands.submitLearningQuizAttempt(tp.id, tp.quiz.questions.map(q => q.correctIndex))
+    }
+  }
+
+  // Driving Rules course (ПДР)
+  await commands.saveLearningCoursePlan({
+    track: {
+      title: 'Правила дорожнього руху',
+      folderId: studyFolder.id,
+      description: 'Підготовка до теоретичного іспиту СЦ МВС через візуальний розбір ситуацій і щоденні тести.',
+      status: 'active',
+      profile: {
+        goal: 'Скласти теоретичний іспит з першого разу без зазубрювання',
+        currentLevel: 'З нуля',
+        preferredFormats: ['noDryTheory', 'visualSchemes', 'video', 'interactive'],
+        avoidNotes: 'Без сухого читання закону підряд — лише розбір реальних перехресть і симулятори.',
+        weeklyHours: 5,
+        methodologySummary: 'Візуальний розбір ситуацій (Dual Coding) + щоденний Retrieval Practice на офіційних білетах.',
+      },
+    },
+    levels: [
+      {
+        code: '1',
+        title: 'Основні поняття та дорожні знаки',
+        summary: 'Логіка пріоритетів, форми й кольори знаків, розмітка.',
+        outcome: 'Миттєво розпізнаю групи знаків та їхній вплив на рух без підглядання.',
+        estimatedHours: 8,
+        topics: [
+          {
+            title: 'Логіка дорожніх знаків: як не зубрити',
+            summary: 'Швидка система розпізнавання за формою та кольором рамки.',
+            whyItMatters: 'На реальній дорозі є частки секунди — потрібна логіка форм, а не завчання номерів.',
+            methodologyTip: 'Виходячи на вулицю, назви значення 5 зустрічних знаків (interleaving у реальності).',
+            estimatedMinutes: 30,
+            theoryResources: [
+              {
+                title: 'Розбір дорожніх знаків України з прикладами',
+                kind: 'youtube',
+                url: null,
+                searchQuery: 'дорожні знаки України розбір без зубріння',
+                durationLabel: '18 хв',
+                whyRecommended: 'Пояснення через реальні кадри з відеореєстратора.',
+                activePrompt: 'Порівняй, чим відрізняється дія заборонного знака від інформаційного.',
+                completed: false,
+              },
+            ],
+            practiceItems: [
+              {
+                title: 'Green Way — Тести за темою «Дорожні знаки»',
+                kind: 'external',
+                instructions: 'Пройди 20 тестових питань із теми знаків та розбери кожну помилку.',
+                url: 'https://green-way.com.ua/uk/test-pdd',
+                searchQuery: 'green way тести пдр дорожні знаки',
+                completed: false,
+              },
+            ],
+            externalTests: [
+              {
+                title: 'Vodiy.ua — Тема «Дорожні знаки»',
+                url: 'https://vodiy.ua/pdr/test/',
+                searchQuery: 'vodiy.ua тести пдр',
+                description: 'Зовнішній тренажер з офіційними ілюстраціями.',
+                passed: false,
+                scoreNote: '',
+              },
+            ],
+            quiz: {
+              passScorePercent: 80,
+              questions: [
+                {
+                  prompt: 'Яка форма зазвичай позначає попереджувальні знаки?',
+                  options: ['Трикутник із червоною рамкою', 'Синє коло', 'Зелений прямокутник'],
+                  correctIndex: 0,
+                  explanation: 'Попереджувальні знаки — переважно трикутники з червоною облямівкою.',
+                },
+                {
+                  prompt: 'Знак у синьому колі (наказовий) вимагає:',
+                  options: ['Уважно подивитися на дорогу', 'Виконати конкретну дозволену дію (напр. напрямок руху)', 'Обов’язково зупинитися'],
+                  correctIndex: 1,
+                  explanation: 'Наказові сині круглі знаки визначають обов’язкову траєкторію або дію.',
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        code: '2',
+        title: 'Проїзд перехресть і пріоритет',
+        summary: 'Регулювальник, світлофори, рівнозначні та нерівнозначні перехрестя.',
+        outcome: 'Безпомилково визначаю черговість проїзду на будь-якому перехресті.',
+        estimatedHours: 10,
+        topics: [],
+      },
+      {
+        code: '3',
+        title: 'Фінальна симуляція іспиту СЦ МВС',
+        summary: 'Серія екзаменаційних білетів із таймером (20 питань, макс. 2 помилки).',
+        outcome: 'Стабільно складаю 5 симуляцій поспіль із результатом 19–20/20.',
+        estimatedHours: 6,
+        topics: [],
+      },
+    ],
+  })
 }

@@ -212,24 +212,31 @@ export function PersonalList({ board, shiftLabel, shiftColor, busy, complete, re
 
   return (
     <section className="personal-list" aria-label={t('personal.title')}>
-      <div className="personal-summary">
+      {(shiftLabel || total > 0) && <div className="personal-summary">
         <span className={shiftColor ? 'personal-shift-indicator' : undefined}>
           {shiftColor && <span className="data-dot" style={{ background: shiftColor }} aria-hidden="true" />}
           {shiftLabel || t('personal.allDays')}
         </span>
-        <span className="ds-num" aria-label={t('personal.taskStatus', { done, total })}>{done}/{total}</span>
         {total > 0 && (
-          <DsIconButton aria-pressed={grouped} aria-label={t(grouped ? 'personal.ungroup' : 'personal.group')}
-            onClick={() => onGroupChange(!grouped)}>
-            <DsIcon name="projects" size={18} />
-          </DsIconButton>
+          <>
+            <span className="ds-num" aria-label={t('personal.taskStatus', { done, total })}>{done}/{total}</span>
+            <DsIconButton aria-pressed={grouped} aria-label={t(grouped ? 'personal.ungroup' : 'personal.group')}
+              onClick={() => onGroupChange(!grouped)}>
+              <DsIcon name="projects" size={18} />
+            </DsIconButton>
+          </>
         )}
-      </div>
-      <DsPrimaryButton className="personal-add" onClick={() => setEditor({})}>
+      </div>}
+      <DsButton className="personal-add" onClick={() => setEditor({})}>
         <DsIcon name="plus" size={21} />{t('personal.add')}
-      </DsPrimaryButton>
+      </DsButton>
       {error && <p className="ds-field-error" role="alert">{error}</p>}
-      {total === 0 && !board.notes.length && <p className="ds-t-meta personal-empty">{t('personal.empty')}</p>}
+      {total === 0 && !board.notes.length && (
+        <div className="personal-empty">
+          <DsIcon name="bookmark" size={24} />
+          <p className="ds-t-meta">{t('personal.empty')}</p>
+        </div>
+      )}
       {grouped ? [...groups].map(([id, items]) => {
         const folder = board.folders.find(item => item.id === id)
         const title = folder?.title ?? t(id === 'unfiled' ? 'common.noFolder' : 'personal.misc')

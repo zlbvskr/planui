@@ -102,6 +102,9 @@ const NON_DEFAULT_TABLES: readonly TableName[] = [
   'wishes',
   'routines',
   'routineMarks',
+  'learningTracks',
+  'learningLevels',
+  'learningTopics',
 ]
 
 function getDefaultSphereNameSet(): Set<string> {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Temporal, weekDates } from './calendar'
-import { DsChip, DsIcon, DsInspectorSlot, useInspectorTask, useIsDesktopLayout } from './ds/components'
+import { DsChip, DsIcon, DsIconButton, DsInspectorSlot, useInspectorTask, useIsDesktopLayout } from './ds/components'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { database } from './data/client'
 import { usePlannerCommands, useTaskBoard } from './data/queries'
@@ -379,6 +379,7 @@ export function DayView({
     }
   }, [monthTodayRequest])
 
+  const shiftWeek = (delta: -1 | 1) => chooseDate(selected.add({ weeks: delta }))
   const {
     weekStripRef,
     weekSwipeOffset,
@@ -388,9 +389,7 @@ export function DayView({
   } = useWeekStripSwipe({
     enabled: mode === 'day',
     taskDragActive: taskDrag.phase !== 'idle',
-    onShiftWeek: delta => {
-      chooseDate(delta > 0 ? selected.add({ days: 7 }) : selected.subtract({ days: 7 }))
-    },
+    onShiftWeek: shiftWeek,
   })
 
   return (
@@ -405,6 +404,9 @@ export function DayView({
           isDesktopLayout ? (
             <>
               <div className="bento-day-week-card">
+                <DsIconButton aria-label={t('weekStrip.previous', undefined, locale)} onClick={() => shiftWeek(-1)}>
+                  <DsIcon name="chevronLeft" size={18} />
+                </DsIconButton>
                 <WeekStrip
                   week={week}
                   current={current}
@@ -417,6 +419,9 @@ export function DayView({
                   onClickCapture={handleClickCapture}
                   onSelectDate={chooseDate}
                 />
+                <DsIconButton aria-label={t('weekStrip.next', undefined, locale)} onClick={() => shiftWeek(1)}>
+                  <DsIcon name="chevronRight" size={18} />
+                </DsIconButton>
               </div>
               <div className="bento-timeline-surface">
                 <ActionQueue date={selected.toString()} zone={timeZone} items={board?.ok ? board.value.all : []} busy={busy} openTask={openQueueTask} returnToNow={returnToNow} complete={id => void complete(id)} />

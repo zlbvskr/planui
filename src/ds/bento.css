@@ -1,4 +1,4 @@
-/* OLED Monochrome Bento System + Adaptive Desktop Shell */
+/* Adaptive desktop shell */
 
 .ds-t-body,
 .ds-t-meta,
@@ -100,7 +100,7 @@
   flex: 1;
   min-height: 0;
   width: 100%;
-  max-width: 1440px;
+  max-width: 1680px;
   margin-inline: auto;
   padding: 16px;
   display: grid;
@@ -113,17 +113,19 @@
 
 @media (min-width: 1200px) {
   .bento-shell {
-    padding: 18px 24px;
-    grid-template-columns: 232px minmax(0, 1fr) 344px;
-    gap: 18px;
+    --sidebar-width: clamp(232px, 17vw, 260px);
+    --inspector-width: clamp(342px, 26vw, 408px);
+    padding: clamp(14px, 1.4vw, 24px);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--inspector-width);
+    gap: clamp(14px, 1.25vw, 22px);
   }
 
   .bento-shell[data-assistant-docked='true'] {
-    grid-template-columns: 232px minmax(0, 1fr) 400px;
+    --inspector-width: clamp(392px, 29vw, 448px);
   }
 
   .bento-shell[data-has-inspector='false'][data-assistant-docked='false'] {
-    grid-template-columns: 232px minmax(0, 1fr);
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   }
 }
 
@@ -132,10 +134,10 @@
   border: 1px solid var(--ds-line);
   border-radius: var(--ds-r-xl);
   box-shadow: var(--ds-surface-sheen), var(--ds-shadow-surface);
-  padding: 14px;
+  padding: 16px 14px 12px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -146,20 +148,25 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px;
+  padding: 2px 4px 10px;
 }
 
-.bento-brand {
+.plan-brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  font-family: var(--ds-font-display);
+  font-size: 1.25rem;
+  font-weight: 620;
+  letter-spacing: -0.035em;
+  color: var(--ds-text);
 }
 
-.bento-brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--ds-r-sm);
+.plan-brand-mark {
+  width: 1.65em;
+  height: 1.65em;
+  border-radius: 30%;
   background: var(--accent-solid-bg);
   color: var(--accent-solid-fg);
   display: grid;
@@ -167,25 +174,26 @@
   flex-shrink: 0;
 }
 
-.bento-brand-name {
-  font-family: var(--ds-font-display);
-  font-size: 1.0625rem;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--ds-text);
+.sign-in .plan-brand {
+  font-size: 1.5rem;
+}
+
+.plan-brand-mark svg {
+  width: 64%;
+  height: 64%;
 }
 
 .bento-search-trigger {
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border-radius: var(--ds-r-md);
+  min-height: 40px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--ds-r-sm);
   border: 1px solid var(--ds-line);
-  background: var(--ds-surface-3);
+  background: var(--ds-surface-0);
   color: var(--ds-meta);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   text-align: left;
   font-size: 0.8125rem;
 }
@@ -203,7 +211,7 @@
   align-items: center;
   justify-content: center;
   min-height: 20px;
-  padding: 0 6px;
+  padding: 0 5px;
   border-radius: var(--ds-r-xs);
   border: 1px solid var(--ds-line);
   background: var(--ds-card);
@@ -216,10 +224,10 @@
 
 .bento-primary-cta {
   width: 100%;
-  min-height: 40px;
+  min-height: 42px;
   padding: 8px 14px;
   border: 0;
-  border-radius: var(--ds-r-chip);
+  border-radius: var(--ds-r-sm);
   background: var(--accent-solid-bg);
   color: var(--accent-solid-fg);
   box-shadow: var(--ds-surface-sheen);
@@ -238,7 +246,10 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-right: 2px;
+  padding-block: 4px;
+  margin-right: -10px;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
 }
 
 .bento-sidebar-scroll > * {
@@ -256,26 +267,25 @@
   min-height: 38px;
   padding: 7px 10px;
   border: 1px solid transparent;
-  border-radius: var(--ds-r-md);
+  border-radius: var(--ds-r-sm);
   background: transparent;
   color: var(--ds-meta);
   display: flex;
   align-items: center;
   gap: 10px;
   text-align: left;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 500;
 }
 
 .bento-nav-item[aria-current='page'] {
   background: var(--accent-wash);
-  border-color: color-mix(in srgb, var(--accent-ink) 28%, var(--ds-line));
-  color: var(--ds-text);
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
-.bento-nav-item[aria-current='page'] svg {
-  color: var(--accent-ink);
+.bento-sidebar-scroll button:focus-visible {
+  outline-offset: -2px;
 }
 
 .bento-nav-item-label {
@@ -293,29 +303,41 @@
   flex-shrink: 0;
 }
 
+.bento-nav-item .bento-nav-item-count {
+  min-width: 22px;
+  padding: 2px 5px;
+  border-radius: var(--ds-r-xs);
+  background: var(--ds-surface-0);
+  text-align: center;
+  font-size: .6875rem;
+  font-weight: 600;
+}
+
 .bento-nav-item[aria-current='page'] .bento-nav-item-count {
-  color: var(--ds-text);
+  background: var(--accent-solid-bg);
+  color: var(--accent-solid-fg);
 }
 
 .bento-folders-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-top: 10px;
+  gap: 1px;
+  padding-top: 14px;
   border-top: 1px solid var(--ds-line);
 }
 
 .bento-section-title {
-  padding: 0 10px;
-  font-size: 0.75rem;
+  padding: 0 10px 6px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--ds-tertiary);
-  letter-spacing: 0.02em;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
 }
 
 .bento-folder-btn {
   width: 100%;
-  min-height: 34px;
+  min-height: 32px;
   padding: 6px 10px;
   border: 0;
   border-radius: var(--ds-r-sm);
@@ -329,9 +351,9 @@
 }
 
 .bento-folder-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
   flex-shrink: 0;
 }
 
@@ -341,6 +363,12 @@
   overflow-wrap: anywhere;
   white-space: normal;
   text-align: start;
+}
+
+@media (pointer: fine) and (max-height: 940px) {
+  .bento-folder-btn { min-height: 28px; padding-block: 4px; }
+  .bento-sidebar-scroll { gap: 10px; padding-block: 2px; }
+  .bento-folders-section { padding-top: 12px; }
 }
 
 .bento-sidebar-footer {
@@ -361,18 +389,21 @@
 
 .bento-assistant-btn {
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 40px;
+  padding: 6px 12px;
   border: 1px solid var(--ds-line);
-  border-radius: var(--ds-r-md);
-  background: var(--ds-surface-2);
+  border-radius: var(--ds-r-sm);
+  background: var(--ds-surface-0);
   color: var(--ds-text);
+  text-align: start;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 500;
 }
+
+.bento-assistant-btn .ds-icon { color: var(--ds-memory); }
 
 .bento-assistant-status-dot {
   width: 7px;
@@ -405,14 +436,14 @@
 .bento-tool-pill {
   min-height: 34px;
   padding: 5px 10px;
-  border: 1px solid var(--ds-line);
-  border-radius: var(--ds-r-chip);
-  background: var(--ds-surface-2);
+  border: 0;
+  border-radius: var(--ds-r-sm);
+  background: transparent;
   color: var(--ds-meta);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
@@ -433,7 +464,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding: 4px 2px 12px;
+  padding: 2px var(--page-pr) 12px var(--page-pl);
   border-bottom: 1px solid var(--ds-line);
   min-height: 48px;
 }
@@ -441,16 +472,16 @@
 .bento-center-title-wrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 5px;
   min-width: 0;
   flex: 1;
 }
 
 .bento-center-title {
   font-family: var(--ds-font-display);
-  font-size: 1.625rem;
-  font-weight: 500;
-  letter-spacing: -0.024em;
+  font-size: 1.8125rem;
+  font-weight: 550;
+  letter-spacing: -0.03em;
   line-height: 1.18;
   font-optical-sizing: auto;
   color: var(--ds-text);
@@ -467,7 +498,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .bento-center-body {
@@ -559,7 +591,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .bento-search-trigger:hover,
-  .bento-nav-item:hover,
+  .bento-nav-item:not([aria-current]):hover,
   .bento-folder-btn:hover,
   .bento-assistant-btn:hover,
   .bento-tool-pill:hover {
@@ -808,23 +840,37 @@
   }
 }
 
-.bento-date-jump {
+.bento-center-header[data-section="day"] {
+  --title-veil: max(23%, 9rem);
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-r-xl);
+  padding: 14px 20px 6px;
+  background:
+    linear-gradient(90deg, var(--ds-card) 4%, color-mix(in srgb, var(--ds-card) 90%, transparent) var(--title-veil), transparent 66%),
+    url('../auth/carpathians.webp') center 41% / cover no-repeat var(--ds-card);
+}
+
+.bento-center-header[data-section="day"] .bento-center-title-wrap { gap: 0; }
+.bento-center-header[data-section="day"] .bento-center-actions > button {
+  background: var(--ds-card);
+  color: var(--ds-text);
+  box-shadow: var(--ds-shadow-surface);
+}
+
+.bento-today {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px;
-  margin-left: -6px;
+  padding: 8px 12px;
+  min-height: 38px;
   border: 0;
-  border-radius: var(--ds-r-xs);
-  background: transparent;
-  color: var(--ds-meta);
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
-  text-align: left;
+  border-radius: var(--ds-r-sm);
+  font-size: .875rem;
+  font-weight: 550;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .bento-date-jump:hover {
+  .bento-center-header[data-section="day"] .bento-center-actions > button:hover {
     background: var(--ds-hover);
     color: var(--ds-text);
   }
@@ -890,19 +936,27 @@
 
 /* Desktop Day & Timeline Bento wrappers */
 .bento-day-week-card {
+  display: flex;
+  align-items: center;
   flex: none;
   background: var(--ds-card);
   border: 1px solid var(--ds-line);
-  border-radius: var(--ds-r-xl);
+  border-radius: var(--ds-r-card);
   box-shadow: var(--ds-surface-sheen), var(--ds-shadow-surface);
-  padding: 6px 10px;
+  padding: 5px 4px;
   overflow: hidden;
 }
 
 .bento-day-week-card .week-row {
+  flex: 1;
   background: transparent;
   box-shadow: none;
 }
+
+.bento-day-week-card .week-days-track { gap: 4px; }
+.bento-day-week-card .week-day { gap: 2px; padding: 6px 2px; }
+.bento-day-week-card .week-day-num { width: 30px; height: 30px; font-size: 1rem; font-weight: 550; }
+.bento-day-week-card .ds-icon-btn { color: var(--ds-meta); }
 
 .bento-day-week-card .week-shift-stack {
   flex-direction: row;
@@ -932,6 +986,19 @@
 
 .bento-shell .day-content {
   gap: 12px;
+}
+
+.bento-timeline-surface :is(.continuous-timeline, .timeline-window, .timeline-gutter-mask, .day-all-day-bar) {
+  background: var(--ds-card);
+}
+
+@media (max-height: 720px) {
+  .bento-center-header[data-section="day"] { --title-veil: 16rem; padding-block: 8px; }
+  .bento-center-header[data-section="day"] .bento-center-title-wrap { flex-flow: row wrap; align-items: center; gap: 4px 20px; }
+  .bento-center-header[data-section="day"] .bento-center-subtitle { max-width: 100%; }
+  .bento-center-header[data-section="day"] .bento-center-title { font-size: 1.5rem; }
+  .bento-center, .bento-shell .day-content { gap: 8px; }
+  .bento-day-week-card .week-day { padding-block: 2px; }
 }
 
 .bento-timeline-surface .action-queue {
@@ -975,6 +1042,9 @@
   scrollbar-width: thin;
   scrollbar-color: var(--ds-line-strong) transparent;
 }
+
+.bento-day-ready-scroll .personal-add:focus-visible,
+.bento-day-ready-scroll .ready-tools .ds-chip:focus-visible { outline-offset: -2px; }
 
 .bento-day-ready-scroll::-webkit-scrollbar {
   display: block;
@@ -1031,17 +1101,17 @@
 }
 
 .bento-ready-inline-list .ds-row-list {
+  border-radius: 0;
   border-top: 1px solid var(--ds-line);
   border-bottom: 1px solid var(--ds-line);
 }
 
 .bento-ready-inline-list .ds-row-surface {
-  padding-inline: 16px 6px;
-  background: transparent;
+  padding-inline: 12px 8px;
 }
 
 .bento-ready-inline-list .ds-row-stripe {
-  left: 4px;
+  left: 0;
 }
 
 .bento-ready-inline .ready-tools,
@@ -1049,15 +1119,10 @@
   padding-inline: 0;
 }
 
-.bento-ready-inline-list .ds-row-title {
-  -webkit-line-clamp: 3;
-  line-height: 1.38;
-}
-
-.bento-ready-inline-list .ds-row-trailing {
-  align-self: flex-start;
-  margin-top: 2px;
-}
+.bento-ready-inline .ready-tools { padding-block: 0; }
+.bento-ready-inline .ready-tools .ds-chip[data-action-chip] { margin-left: auto; }
+.bento-ready-inline-list .ready-waiting .ds-row-title { -webkit-line-clamp: 3; }
+.bento-ready-inline-list .ready-waiting .ds-row-trailing { align-self: flex-start; }
 
 .bento-ready-inline-list .ds-badge {
   font-size: 0.6875rem;
@@ -1067,11 +1132,12 @@
 .bento-inspector-host .day-routines {
   padding: 0;
   margin-top: 0;
+  background: transparent;
 }
 
 .bento-inspector-host .day-routines-card {
   border-radius: var(--ds-r-md);
-  background: var(--ds-surface-1);
+  background: var(--ds-surface-0);
   border: 1px solid var(--ds-line);
   box-shadow: none;
 }

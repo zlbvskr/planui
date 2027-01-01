@@ -19,6 +19,7 @@ function DataComparison({ local, cloud }: { local: FirstSignInSummary; cloud: Fi
     ['data.summaryProjectsGoals', 'projects', 'goals'],
     ['data.summaryWishesFolders', 'wishes', 'wishFolders'],
     ['sync.routinesMarks', 'routines', 'routineMarks'],
+    ['data.summaryLearning', 'learningTracks', 'learningTopics'],
     ['sync.chatsMessages', 'assistantThreads', 'assistantMessages'],
     ['sync.memoryEntries', 'assistantMemory'],
     ['data.summaryRecords', 'totalRecords'],

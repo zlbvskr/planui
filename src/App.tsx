@@ -513,7 +513,7 @@ export function App() {
 
     const navItems: BentoNavItem[] = tabs.map(tab => ({
       id: tab.id,
-      label: t(tab.labelKey, undefined, locale),
+      label: t(tab.mobileLabelKey ?? tab.labelKey, undefined, locale),
       icon: tab.icon,
       count: countMap[tab.id],
     }))

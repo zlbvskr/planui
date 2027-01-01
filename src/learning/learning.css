@@ -46,14 +46,14 @@
 
 .learn-toolbar .ds-segmented {
   width: auto;
-  min-width: min(100%, 15rem);
-  max-width: 17.5rem;
-  flex: 0 1 17rem;
+  min-width: min(100%, 19rem);
+  max-width: 23rem;
+  flex: 0 1 21.5rem;
 }
 
 .learn-toolbar .ds-segment {
   min-height: 32px;
-  padding-inline: 10px;
+  padding-inline: 12px;
   font-size: 0.8125rem;
 }
 
@@ -369,18 +369,29 @@
 }
 
 .learn-level-badge {
-  min-width: 48px;
+  width: 82px;
+  min-width: 82px;
   height: 28px;
-  padding-inline: 8px;
+  padding-inline: 6px;
   border-radius: var(--ds-r-sm);
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  font: 650 0.75rem/1 var(--ds-font);
+  font: 650 0.72rem/1 var(--ds-font);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
   background: color-mix(in srgb, var(--folder-color) 18%, var(--ds-card));
   color: var(--folder-ink);
+}
+
+@media (max-width: 480px) {
+  .learn-level-badge {
+    width: 66px;
+    min-width: 66px;
+  }
 }
 
 .learn-level-row[data-status="done"] .learn-level-badge {
@@ -416,6 +427,11 @@
   font-size: 0.75rem;
   color: var(--ds-meta);
   font-variant-numeric: tabular-nums;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  line-clamp: 1;
+  overflow: clip;
 }
 
 .learn-level-trailing {
@@ -474,7 +490,7 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--ds-line-strong) transparent;
-  padding: 0 2px calc(32px + env(safe-area-inset-bottom, 0px));
+  padding: 0 2px calc(40px + env(safe-area-inset-bottom, 0px));
 }
 
 .learn-mobile-level-bar {
@@ -516,13 +532,25 @@
 /* Right Bento Curriculum Rail */
 .learn-rail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding-bottom: 12px;
+}
+
+.learn-rail > *,
+.learn-rail li,
+.learn-inspector > * {
   min-width: 0;
 }
 
 .learn-rail-level-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--ds-line);
 }
@@ -531,6 +559,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .learn-rail-level-top .ds-icon-btn {
@@ -556,7 +585,9 @@
 
 .learn-rail-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
 .learn-rail-section h4 {
@@ -572,12 +603,19 @@
   padding-top: 4px;
 }
 
+.learn-rail-actions .ds-btn {
+  flex: 1 1 7.5rem;
+  justify-content: center;
+}
+
 .learn-topic-spine {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .learn-topic-step {
@@ -637,6 +675,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
@@ -658,11 +697,16 @@
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .learn-rail-level-switch {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   min-height: 36px;
   display: flex;
   align-items: center;
@@ -690,7 +734,8 @@
 }
 
 .learn-rail-level-code {
-  min-width: 38px;
+  width: 56px;
+  min-width: 56px;
   padding: 2px 6px;
   border-radius: var(--ds-r-xs);
   background: var(--ds-surface-0);
@@ -698,6 +743,8 @@
   font: 600 0.7rem/1.2 var(--ds-font);
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex-shrink: 0;
 }
 
@@ -730,6 +777,7 @@
 /* Full-width Active Topic Stage */
 .learn-topic-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   min-width: 0;
   max-width: 56rem;
@@ -842,7 +890,9 @@
 
 .learn-step-inner {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  min-width: 0;
   padding-top: 2px;
 }
 
@@ -944,6 +994,7 @@
   flex: 1;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -1181,7 +1232,9 @@
   background: var(--ds-surface-0);
   border: 1px solid var(--ds-line);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .learn-callout strong {
@@ -1664,7 +1717,10 @@
 /* Board Right Inspector */
 .learn-inspector {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+  min-width: 0;
+  padding-bottom: 12px;
 }
 
 .learn-inspector-metrics {
@@ -1684,7 +1740,21 @@
 
 .learn-inspector-actions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+}
+
+.learn-inspector-secondary-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.learn-inspector-secondary-row .ds-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 0.8125rem;
+  border-radius: var(--ds-r-sm);
 }
 
 @media (hover: hover) and (pointer: fine) {

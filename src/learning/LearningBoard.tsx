@@ -178,13 +178,37 @@ export function LearningBoard({
             <h2 className="ds-t-card">{selectedTrack.track.title}</h2>
             {selectedTrack.track.description && <p className="ds-t-body">{selectedTrack.track.description}</p>}
           </div>
-          <div className="learn-format-row">
-            {selectedTrack.track.profile.preferredFormats.map(tag => (
-              <span key={tag} className="learn-tag" data-accent="true">
-                {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
-              </span>
-            ))}
+          <div className="learn-inspector-actions">
+            {selectedTrack.activeLevel && selectedTrack.activeLevel.state !== 'locked' && (
+              <DsPrimaryButton
+                onClick={() => {
+                  setMobileSheetOpen(false)
+                  onOpenLevel(selectedTrack.track.id, selectedTrack.activeLevel!.level.id)
+                }}
+              >
+                {`${t('learning.board.openLevel', undefined, locale)}: ${selectedTrack.activeLevel.level.code || selectedTrack.activeLevel.level.title}`}
+              </DsPrimaryButton>
+            )}
+            <div className="learn-inspector-secondary-row">
+              <DsButton variant="secondary" onClick={() => { setMobileSheetOpen(false); onAddLevel(selectedTrack.track.id) }}>
+                <DsIcon name="plus" size={16} />
+                <span>{t('learning.newLevel', undefined, locale)}</span>
+              </DsButton>
+              <DsButton variant="secondary" onClick={() => { setMobileSheetOpen(false); onEditTrack(selectedTrack.track.id) }}>
+                <DsIcon name="edit" size={16} />
+                <span>{t('learning.editTrack', undefined, locale)}</span>
+              </DsButton>
+            </div>
           </div>
+          {selectedTrack.track.profile.preferredFormats.length > 0 && (
+            <div className="learn-format-row">
+              {selectedTrack.track.profile.preferredFormats.map(tag => (
+                <span key={tag} className="learn-tag" data-accent="true">
+                  {t(`learning.format.${tag}` as TranslationKey, undefined, locale)}
+                </span>
+              ))}
+            </div>
+          )}
           {selectedTrack.track.profile.goal && (
             <div className="learn-callout">
               <strong>{t('learning.board.goalHeading', undefined, locale)}</strong>
@@ -228,26 +252,6 @@ export function LearningBoard({
               <p>{selectedTrack.track.profile.methodologySummary}</p>
             </div>
           )}
-          <div className="learn-inspector-actions">
-            {selectedTrack.activeLevel && selectedTrack.activeLevel.state !== 'locked' && (
-              <DsPrimaryButton
-                onClick={() => {
-                  setMobileSheetOpen(false)
-                  onOpenLevel(selectedTrack.track.id, selectedTrack.activeLevel!.level.id)
-                }}
-              >
-                {`${t('learning.board.openLevel', undefined, locale)}: ${selectedTrack.activeLevel.level.code || selectedTrack.activeLevel.level.title}`}
-              </DsPrimaryButton>
-            )}
-            <DsButton variant="secondary" onClick={() => { setMobileSheetOpen(false); onAddLevel(selectedTrack.track.id) }}>
-              <DsIcon name="plus" size={16} />
-              <span>{t('learning.newLevel', undefined, locale)}</span>
-            </DsButton>
-            <DsButton variant="secondary" onClick={() => { setMobileSheetOpen(false); onEditTrack(selectedTrack.track.id) }}>
-              <DsIcon name="edit" size={16} />
-              <span>{t('learning.editTrack', undefined, locale)}</span>
-            </DsButton>
-          </div>
         </>
       ) : (
         <>
@@ -417,8 +421,7 @@ export function LearningBoard({
                         >
                           <strong>{track.title}</strong>
                           <span className="learn-track-meta">
-                            <span>{t('learning.board.levelsCount', { done: resolvedTrack.doneLevels, total: resolvedTrack.totalLevels }, locale)}</span>
-                            <span>{t('learning.board.topicsCount', { done: resolvedTrack.doneTopics, total: resolvedTrack.totalTopics }, locale)}</span>
+                            <span>{`${t('learning.board.levelsCount', { done: resolvedTrack.doneLevels, total: resolvedTrack.totalLevels }, locale)} · ${t('learning.board.topicsCount', { done: resolvedTrack.doneTopics, total: resolvedTrack.totalTopics }, locale)}`}</span>
                             {resolvedTrack.goal && (
                               <span className="learn-link-pill">
                                 <DsIcon name="goals" size={12} />
@@ -487,9 +490,9 @@ export function LearningBoard({
                                     <strong>{levelItem.level.title}</strong>
                                     <small>
                                       {levelItem.state === 'locked'
-                                        ? t('learning.board.levelLockedHint', {
+                                        ? (levelItem.level.outcome || levelItem.level.summary || t('learning.board.levelLockedHint', {
                                             code: levelItem.blockedByLevel?.code || levelItem.blockedByLevel?.title || '',
-                                          }, locale)
+                                          }, locale))
                                         : t('learning.board.topicsCount', { done: levelItem.doneTopics, total: levelItem.totalTopics }, locale)}
                                     </small>
                                   </span>
